@@ -466,8 +466,40 @@ fn the_board_can_be_read_and_changed_entirely_from_the_command_line() {
         .collect();
     assert_eq!(
         lanes,
-        ["new", "qa_failed", "in_progress", "agent_done", "wait", "github"],
-        "six lanes, in drawn order, the same as the web board"
+        ["new", "qa_failed", "in_progress", "agent_done"],
+        "four lanes by default: Wait and GitHub are off until they are turned on (task-3135)"
+    );
+    // Turned on, they are drawn after Agent Done, the web board's order, and a renamed lane carries its name.
+    did(&mut harness, "plugins run agent-tasks statuses lane wait on");
+    did(&mut harness, "plugins run agent-tasks statuses lane github on");
+    did(&mut harness, "plugins run agent-tasks statuses name wait Parked");
+    let six = did(&mut harness, "plugins view agent-tasks");
+    let lanes: Vec<(&str, &str)> = six["lanes"]
+        .as_array()
+        .expect("the lanes")
+        .iter()
+        .filter_map(|lane| Some((lane["status"].as_str()?, lane["label"].as_str()?)))
+        .collect();
+    assert_eq!(
+        lanes.iter().map(|(status, _)| *status).collect::<Vec<_>>(),
+        ["new", "qa_failed", "in_progress", "agent_done", "wait", "github"]
+    );
+    assert_eq!(lanes[4].1, "Parked");
+    // Moved to the front, GitHub is the first lane drawn.
+    did(&mut harness, "plugins run agent-tasks statuses move github 0");
+    let moved_first = did(&mut harness, "plugins view agent-tasks");
+    assert_eq!(moved_first["lanes"][0]["status"], "github");
+    // The Settings view is where a person does the same, and it draws.
+    did(&mut harness, "plugins run agent-tasks view settings");
+    harness.step();
+    harness.step();
+    did(&mut harness, "plugins run agent-tasks statuses reset");
+    did(&mut harness, "plugins run agent-tasks view board");
+    let back = did(&mut harness, "plugins view agent-tasks");
+    assert_eq!(
+        back["lanes"].as_array().expect("the lanes").len(),
+        4,
+        "reset puts the defaults back"
     );
 
     let made = did(&mut harness, "plugins run agent-tasks new-task Rewrite the importer");
@@ -6230,4 +6262,64 @@ fn the_agents_question_is_a_card_above_the_prompt_and_a_press_answers_it() {
     assert!(answered["said"].as_str().unwrap_or_default().starts_with("Denied"), "{answered}");
     steady(&mut harness);
     assert!(harness.query_by_label("1  Allow").is_none(), "nothing is left to answer");
+}
+
+/// `task-3135`: a picture goes into a ticket's description and into the comment being written, as a Markdown image
+/// on a line of its own, and the file it links to holds the picture. Pasting and dropping reach the same
+/// `AgentTasks::put_a_picture` this does.
+#[test]
+fn a_picture_goes_into_a_tickets_description_and_its_comment_box() {
+    let mut harness = harness("");
+    did(&mut harness, "plugins pane agent-tasks/board --show");
+    did(&mut harness, "plugins run agent-tasks new-task Draw the chart");
+    did(&mut harness, "plugins run agent-tasks describe task-1 The chart is wrong.");
+    let folder =
+        std::env::temp_dir().join(format!("unluminous-3135-picture-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).expect("a folder");
+    let picture = folder.join("shot.png");
+    let mut bytes = Vec::new();
+    image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+        4,
+        3,
+        image::Rgba([200, 30, 30, 255]),
+    ))
+    .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)
+    .expect("a png");
+    std::fs::write(&picture, &bytes).expect("the picture");
+
+    let put = did(
+        &mut harness,
+        &format!("plugins run agent-tasks picture task-1 description {}", picture.display()),
+    );
+    let link = put["link"].as_str().expect("the link").to_owned();
+    assert!(link.starts_with("![shot.png](<"), "{link}");
+    let kept = link.trim_start_matches("![shot.png](<").trim_end_matches(">)");
+    assert_eq!(
+        std::fs::read(kept).expect("the kept picture"),
+        bytes,
+        "the link names a copy of the picture"
+    );
+    let task = did(&mut harness, "plugins run agent-tasks task task-1");
+    let description = task["description"].as_str().expect("the description");
+    assert_eq!(
+        description,
+        format!("The chart is wrong.\n\n{link}\n"),
+        "on a line of its own, after the words"
+    );
+
+    // The comment box is the open ticket's.
+    let refused = run(
+        &mut harness,
+        &format!("plugins run agent-tasks picture task-1 comment {}", picture.display()),
+    );
+    let said = format!("{} {:?}", refused.message, refused.error);
+    assert!(!refused.ok && said.contains("open the ticket first"), "{said}");
+    did(&mut harness, "plugins run agent-tasks open task-1");
+    did(
+        &mut harness,
+        &format!("plugins run agent-tasks picture task-1 comment {}", picture.display()),
+    );
+    let draft = did(&mut harness, "plugins view agent-tasks")["detail"]["draft"].clone();
+    assert!(draft.as_str().is_some_and(|text| text.contains("![shot.png](<")), "{draft}");
+    let _ = std::fs::remove_dir_all(&folder);
 }

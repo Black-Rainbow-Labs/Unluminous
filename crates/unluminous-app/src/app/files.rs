@@ -925,6 +925,25 @@ impl OpenFiles {
             .collect()
     }
 
+    /// The tabs left of a tab and right of it in the strip it is drawn in, a pane's or a node's, as indices into
+    /// the open files. What the tab menu's `Close Tabs to the Left` and `to the Right` close. `task-3135`.
+    /// @param index - the tab the menu is about
+    pub fn tabs_beside(&self, index: usize) -> (Vec<usize>, Vec<usize>) {
+        let Some(home) = self.files.get(index).map(|file| file.home) else {
+            return (Vec::new(), Vec::new());
+        };
+        let strip: Vec<usize> = self
+            .files
+            .iter()
+            .enumerate()
+            .filter(|(_, file)| file.home == home)
+            .map(|(at, _)| at)
+            .collect();
+        let left = strip.iter().copied().filter(|at| *at < index).collect();
+        let right = strip.iter().copied().filter(|at| *at > index).collect();
+        (left, right)
+    }
+
     /// Which tab is showing in `pane`: the one in it that was shown most recently.
     pub fn showing_in(&self, pane: usize) -> Option<usize> {
         self.showing_at(Home::Pane(pane))

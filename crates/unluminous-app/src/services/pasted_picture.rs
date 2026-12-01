@@ -29,31 +29,20 @@ pub fn is_markdown(path: &Path) -> bool {
     })
 }
 
-/// The picture on the clipboard as PNG bytes, or `None` when there is text on it or no picture at all.
+/// The picture on the clipboard as its bytes and the extension to write them under, or `None` when there is
+/// text on it or no picture at all. Text that only names a picture, which Finder puts beside a copied picture
+/// file and a browser can put beside a copied image, does not count as text (`task-3135`).
 ///
 /// A picture that is there and cannot be read is a refusal, because a person pasting it has every reason to
 /// expect it to appear.
-pub fn from_the_clipboard() -> Result<Option<Vec<u8>>, String> {
-    let mut clipboard = arboard::Clipboard::new()
-        .map_err(|problem| format!("the clipboard could not be opened: {problem}"))?;
-    if clipboard.get_text().is_ok_and(|text| !text.is_empty()) {
+pub fn from_the_clipboard() -> Result<Option<(Vec<u8>, String)>, String> {
+    let text = arboard::Clipboard::new()
+        .and_then(|mut clipboard| clipboard.get_text())
+        .unwrap_or_default();
+    if !crate::services::picture::text_only_names_a_picture(&text) {
         return Ok(None);
     }
-    let held = match clipboard.get_image() {
-        Ok(held) => held,
-        Err(arboard::Error::ContentNotAvailable) => return Ok(None),
-        Err(problem) => {
-            return Err(format!("the picture on the clipboard could not be read: {problem}"))
-        }
-    };
-    let buffer =
-        image::RgbaImage::from_raw(held.width as u32, held.height as u32, held.bytes.into_owned())
-            .ok_or_else(|| "the picture on the clipboard could not be read.".to_owned())?;
-    let mut bytes = Vec::new();
-    image::DynamicImage::ImageRgba8(buffer)
-        .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)
-        .map_err(|problem| format!("the picture could not be encoded: {problem}"))?;
-    Ok(Some(bytes))
+    Ok(crate::services::picture::clipboard_picture()?.map(|found| (found.bytes, found.extension)))
 }
 
 /// The picture in a file, as the bytes to write and the extension to write them under.

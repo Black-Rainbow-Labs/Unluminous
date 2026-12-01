@@ -58,7 +58,7 @@ pub fn in_a_well(
     let font = egui::FontId::proportional(look.font_size);
     let row = ui.ctx().fonts_mut(|fonts| fonts.row_height(&font));
     let margin = crate::components::controls::margin_between(well, inside);
-    let changed = egui::ScrollArea::vertical()
+    let (changed, focused) = egui::ScrollArea::vertical()
         .id_salt("agent-tasks-description-scroll")
         .auto_shrink([false, false])
         .max_height(well.height())
@@ -80,7 +80,7 @@ pub fn in_a_well(
                     .font(font.clone())
                     .text_color(ink),
             );
-            response.changed()
+            (response.changed(), response.has_focus())
         })
         .inner;
     if changed && board.detail().task.as_ref().is_some_and(|task| task.description != text) {
@@ -88,6 +88,15 @@ pub fn in_a_well(
             requests.push(Request::Message(problem));
         }
     }
+    // A picture pasted or dropped into the description (`task-3135`).
+    requests.extend(super::pictures_for_a_box(
+        board,
+        ui,
+        well,
+        crate::services::agent_tasks::PicturePlace::Description,
+        description_id,
+        focused,
+    ));
     requests
 }
 

@@ -136,6 +136,8 @@ impl UnluminousApp {
             pane: self.files.focused_pane(),
             tab_is_on_a_node: self.files.home_of(self.files.active_index()).node().is_some(),
             tabs_in_pane: self.files.tabs_in(self.files.focused_pane()).len(),
+            tabs_left: self.files.tabs_beside(self.files.active_index()).0.len(),
+            tabs_right: self.files.tabs_beside(self.files.active_index()).1.len(),
             in_repository: self.repository_controls_apply(),
             has_file: self.document().path().is_some(),
             annotated: self.files.active().blame.is_some(),
@@ -279,6 +281,9 @@ impl UnluminousApp {
             | Action::ResetFontSize
             | Action::ToggleTerminal
             | Action::CloseTab
+            | Action::CloseOtherTabs
+            | Action::CloseTabsToTheLeft
+            | Action::CloseTabsToTheRight
             | Action::NextTab
             | Action::PreviousTab
             | Action::SplitRight
@@ -1004,7 +1009,21 @@ impl UnluminousApp {
                 // over as a paste event. A menu entry has no event behind it, so the clipboard is read
                 // here. Typing the shortcut still goes through the event, which is why the clipboard
                 // entries are marked as not coming from the keyboard.
-                match arboard::Clipboard::new().and_then(|mut clipboard| clipboard.get_text()) {
+                let held = arboard::Clipboard::new().and_then(|mut clipboard| clipboard.get_text());
+                // **A copied picture file is a picture, not its name** (`task-3135`). Finder puts a copied file's
+                // name on the clipboard as text beside its address, so a picture copied in Finder pasted its name.
+                if self.focus == Focus::Editor
+                    && self.markdown_file_showing().is_some()
+                    && held.as_ref().is_ok_and(|text| {
+                        !text.is_empty()
+                            && crate::services::picture::text_only_names_a_picture(text)
+                    })
+                    && self.paste_a_picture_from_the_clipboard()
+                {
+                    crate::app::note_a_paste_release_was_sent(ctx);
+                    return;
+                }
+                match held {
                     Ok(text) if !text.is_empty() => {
                         if self.focus == Focus::Terminal {
                             let mode =
@@ -1181,6 +1200,9 @@ impl UnluminousApp {
                 let index = self.files.active_index();
                 self.close_tab(index);
             }
+            Action::CloseOtherTabs => self.close_tabs_beside(true, true),
+            Action::CloseTabsToTheLeft => self.close_tabs_beside(true, false),
+            Action::CloseTabsToTheRight => self.close_tabs_beside(false, true),
             // A tab keeps what was laid out for it while it is hidden; see `show_tab`.
             Action::NextTab => self.files.next(),
             Action::PreviousTab => self.files.previous(),

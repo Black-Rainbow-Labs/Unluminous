@@ -775,7 +775,8 @@ pub(crate) fn comment_section(
             Err(problem) => requests.push(Request::Message(problem)),
         }
     }
-    let (posting, sending) = the_composer(board, rux, order, area, box_top, (post, send));
+    let (posting, sending, pictures) = the_composer(board, rux, order, area, box_top, (post, send));
+    requests.extend(pictures);
     if posting || sending {
         match board.post_the_comment(sending) {
             Ok(said) if !said.is_empty() => requests.push(Request::Message(said)),
@@ -801,7 +802,7 @@ fn the_composer(
     area: Rect,
     top: f32,
     buttons: (rux::components::PillButton<'static>, rux::components::PillButton<'static>),
-) -> (bool, bool) {
+) -> (bool, bool, Vec<Request>) {
     let (post, send) = buttons;
     let theme = rux.theme();
     let chat = theme.chat;
@@ -862,6 +863,15 @@ fn the_composer(
     if response.changed() {
         board.detail_mut().draft = draft.clone();
     }
+    // A picture pasted or dropped into the comment being written (`task-3135`).
+    let pictures = super::pictures_for_a_box(
+        board,
+        rux.ui,
+        reach,
+        crate::services::agent_tasks::PicturePlace::Comment,
+        draft_id,
+        response.has_focus(),
+    );
     // Not limited to the room below the box: the budget gives a taller box its room on the next frame.
     let least = comment_box_for(COMMENT_BOX_LEAST_LINES);
     let most = comment_box_for(COMMENT_BOX_MOST_LINES);
@@ -888,7 +898,7 @@ fn the_composer(
         rux.ui.memory_mut(|memory| memory.surrender_focus(draft_id));
     }
     let sending = send.enabled(written).show(rux, send_at).clicked();
-    (posting, sending)
+    (posting, sending, pictures)
 }
 
 /// The mark in the comment box's bottom right corner that makes the box taller or shorter, answering the height

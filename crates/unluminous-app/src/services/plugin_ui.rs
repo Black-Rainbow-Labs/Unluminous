@@ -495,6 +495,10 @@ pub enum Request {
     /// `Message` for everything else — a provider that made every message a notice would be a provider
     /// whose notices nobody reads.
     Notice { text: String, kind: crate::components::toast::Kind },
+    /// Ask the operating system to draw the person's attention to the window when it is not in front: the Dock
+    /// icon bounces once on macOS and the taskbar button flashes on Windows (`task-3135`). For something only a
+    /// person can do, such as answering an agent's permission prompt.
+    Attention,
     /// Show this plugin's own tab in the editing area.
     ShowTab,
     /// Show or hide this plugin's pane.

@@ -22,6 +22,9 @@ pub enum View {
     Backlog,
     Completed,
     Epics,
+    /// The board's own settings: which statuses are lanes and which the Status dropdown offers, and what they
+    /// are called (`task-3135`).
+    Settings,
 }
 
 impl View {
@@ -32,7 +35,8 @@ impl View {
     ///
     /// The table itself is still there and `store::schedules` still reads it. Dropping a table is deleting
     /// data, and this schema has never dropped anything.
-    pub const ALL: [View; 4] = [View::Board, View::Backlog, View::Completed, View::Epics];
+    pub const ALL: [View; 5] =
+        [View::Board, View::Backlog, View::Completed, View::Epics, View::Settings];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -40,6 +44,7 @@ impl View {
             View::Backlog => "backlog",
             View::Completed => "completed",
             View::Epics => "epics",
+            View::Settings => "settings",
         }
     }
 
@@ -49,6 +54,7 @@ impl View {
             View::Backlog => "Backlog",
             View::Completed => "Completed",
             View::Epics => "Epics",
+            View::Settings => "Settings",
         }
     }
 
@@ -163,6 +169,8 @@ pub struct Configuration {
     pub supervisor_model: Option<String>,
     /// The effort the supervisor is started with. `None` is the agent's own default.
     pub supervisor_effort: Option<String>,
+    /// Which statuses are lanes, which the Status dropdown offers, their names and order (`task-3135`).
+    pub statuses: statuses::Statuses,
 }
 
 impl Default for Configuration {
@@ -182,6 +190,7 @@ impl Default for Configuration {
             supervisor_endpoint: None,
             supervisor_model: None,
             supervisor_effort: None,
+            statuses: statuses::Statuses::default(),
         }
     }
 }
@@ -233,6 +242,7 @@ impl Configuration {
             supervisor_model: said("supervisor-model"),
             supervisor_effort: said("supervisor-effort")
                 .filter(|level| EFFORTS.contains(&level.as_str())),
+            statuses: statuses::Statuses::read(&values),
         }
     }
 
@@ -262,6 +272,7 @@ impl Configuration {
         set("supervisor-endpoint", self.supervisor_endpoint.clone());
         set("supervisor-model", self.supervisor_model.clone());
         set("supervisor-effort", self.supervisor_effort.clone());
+        self.statuses.write(&mut values);
         values.set("agent", self.agent.name());
         values.set("lease", self.lease_minutes.to_string());
         std::fs::create_dir_all(folder)
@@ -277,7 +288,9 @@ impl Configuration {
                  added after them; empty means the command Unluminous builds itself. `supervisor-endpoint`, \
                  `supervisor-model` and `supervisor-effort` are what the board's supervisor is started with; empty \
                  means the board's endpoint and that endpoint's model. `board-source` is `file`, this plugin's own board \
-                 file and the default, or `service`, the board agent-tasks-service keeps, which the phone shows.",
+                 file and the default, or `service`, the board agent-tasks-service keeps, which the phone shows. \
+                 `status-order`, `status-lanes` and `status-offered` are comma lists of statuses: their order, the \
+                 ones drawn as lanes and the ones the Status dropdown offers. `status-name.<status>` renames one.",
                 )
                 .as_bytes(),
         )

@@ -255,6 +255,12 @@ pub enum Action {
     ConvertToPython(PathBuf),
     /// Close the file tab that is showing.
     CloseTab,
+    /// Close every tab beside the one showing in its pane or node, as a browser's tab menu does. `task-3135`.
+    CloseOtherTabs,
+    /// Close the tabs to the left of the one showing, in its pane or node.
+    CloseTabsToTheLeft,
+    /// Close the tabs to the right of the one showing, in its pane or node.
+    CloseTabsToTheRight,
     /// Show the next file tab in this pane, wrapping round at the end.
     NextTab,
     /// Show the previous file tab in this pane.
@@ -1398,6 +1404,10 @@ pub struct MenuState {
     /// How many tabs are in the pane that has the keyboard, which is what decides whether the tab
     /// entries can be used and what `Split Right` will do.
     pub tabs_in_pane: usize,
+    /// How many tabs are left of the one showing, in its pane or node, and how many are right of it. What
+    /// decides whether `Close Tabs to the Left` and `Close Tabs to the Right` can be used. `task-3135`.
+    pub tabs_left: usize,
+    pub tabs_right: usize,
     /// How many passages are marked in the file that is showing, which is what decides whether
     /// `Clear All Highlights` can be used.
     pub highlights: usize,
@@ -2695,6 +2705,14 @@ fn split_menu(state: &MenuState) -> Vec<Entry> {
 pub fn tab_menu(state: &MenuState) -> Vec<Entry> {
     let mut entries = vec![
         Entry::item("Close", Action::CloseTab).enabled(state.open_files > 1),
+        // A browser's three (`task-3135`), about the tabs beside this one in its own strip.
+        Entry::item("Close Other Tabs", Action::CloseOtherTabs)
+            .enabled(state.tabs_left + state.tabs_right > 0),
+        Entry::item("Close Tabs to the Left", Action::CloseTabsToTheLeft)
+            .enabled(state.tabs_left > 0),
+        Entry::item("Close Tabs to the Right", Action::CloseTabsToTheRight)
+            .enabled(state.tabs_right > 0),
+        Entry::Separator,
         Entry::item("Select Opened File", Action::SelectOpenFile),
         Entry::Separator,
         // The editor's `New Tab` list, here too (`task-2336`).

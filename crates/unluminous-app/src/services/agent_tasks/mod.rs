@@ -44,6 +44,7 @@ pub mod keychain;
 pub mod model;
 pub mod native_session;
 pub mod screen_choice;
+pub mod statuses;
 pub mod store;
 pub mod ticket_chat;
 pub mod watchdog;
@@ -523,6 +524,8 @@ pub struct AgentTasks {
     lane_scroll: f32,
     /// How far each lane is scrolled down, by lane. Four at most, so a list rather than a map.
     lane_downs: Vec<(Status, f32)>,
+    /// What is typed in the Settings view's name field for each status, until it is written (`task-3135`).
+    status_drafts: Vec<(Status, String)>,
     /// How far the Backlog or Completed listing is scrolled down. One of the two is showing at a time.
     listing_down: f32,
     /// How far the open ticket's todo list is scrolled down.
@@ -1367,6 +1370,22 @@ impl AgentTasks {
         // behind so its last screen can still be read, and refusing on that meant a Claude ticket whose agent had
         // exited could not be resumed at all — which is the one thing Resume session exists for.
         if self.terminal_for(task.id).is_some_and(|terminal| terminal.session.is_running()) {
+            // task-3135: play on a card in Agent Done whose agent is still at its prompt. The agent is told to read
+            // the ticket again, and the ticket goes back to In Progress, which is what starting it means.
+            if task.status == Status::AgentDone {
+                if let Some(terminal) = self
+                    .terminals
+                    .iter_mut()
+                    .find(|terminal| terminal.task_id == task.id && terminal.session.is_running())
+                {
+                    terminal.queue(&agent::resumed(agent, key));
+                }
+                self.store()?.move_task(task.id, Status::InProgress, 0, &clock::now())?;
+                self.message = format!("{key} resumed in its open terminal");
+                return Ok(
+                    Answer::said(self.message.clone()).with(json!({"task": key, "reused": true}))
+                );
+            }
             return Ok(Answer::said(format!("{key} already has an agent running")));
         }
         // The dead one is dropped first, or two objects would claim one ticket.
@@ -1642,6 +1661,96 @@ impl AgentTasks {
         self.refresh()
     }
 
+    /// Keep a picture for a ticket and answer the Markdown that shows it (`task-3135`).
+    ///
+    /// On agent-tasks-service's board it is uploaded with `POST /tasks/:id/attachments`, which is how the web board
+    /// and the phone keep a pasted picture, and the service's own link comes back. On this plugin's own board it
+    /// is written to `attachments/<ticket>/` beside the board's settings, and the link is the file's full path,
+    /// which an agent working the ticket can open.
+    /// @param task - the ticket's id
+    /// @param name - the picture's file name
+    /// @param bytes - the encoded picture
+    pub fn keep_a_picture(
+        &mut self,
+        task: i64,
+        name: &str,
+        bytes: &[u8],
+    ) -> Result<String, String> {
+        let name = safe_picture_name(name);
+        if let Some(service) = self.service_board() {
+            return service
+                .client()
+                .upload_image(task, &name, bytes)
+                .map(|stored| stored.markdown)
+                .map_err(|problem| {
+                    format!("the picture could not be sent to the board: {problem}")
+                });
+        }
+        let root = self
+            .folder
+            .clone()
+            .unwrap_or_else(|| std::env::temp_dir().join("unluminous-agent-tasks"));
+        let folder = root.join("attachments").join(format!("task-{task}"));
+        std::fs::create_dir_all(&folder)
+            .map_err(|problem| format!("{} could not be made: {problem}", folder.display()))?;
+        let millis = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|since| since.as_millis())
+            .unwrap_or_default();
+        let path = folder.join(format!("{millis}-{name}"));
+        std::fs::write(&path, bytes)
+            .map_err(|problem| format!("{} could not be written: {problem}", path.display()))?;
+        let shown =
+            unluminous_terminal::paths::plain(&path).display().to_string().replace('\\', "/");
+        Ok(format!("![{name}](<{shown}>)"))
+    }
+
+    /// Keep a picture and put its link in a ticket's description or in the comment being written, on a line of
+    /// its own at `at`, a character index, or at the end.
+    /// @param place - the description or the comment box
+    /// @param task - the ticket's id
+    /// @param at - the character the caret was at, or `None` for the end
+    /// @param name - the picture's file name
+    /// @param bytes - the encoded picture
+    pub fn put_a_picture(
+        &mut self,
+        place: PicturePlace,
+        task: i64,
+        at: Option<usize>,
+        name: &str,
+        bytes: &[u8],
+    ) -> Result<String, String> {
+        let open = self.detail.task.as_ref().map(|open| open.id) == Some(task);
+        if place == PicturePlace::Comment && !open {
+            return Err("the comment box is the open ticket's; open the ticket first".to_owned());
+        }
+        let link = self.keep_a_picture(task, name, bytes)?;
+        let current = match place {
+            PicturePlace::Description if open => self.description_text(),
+            PicturePlace::Description => {
+                self.store()?.task(task)?.map(|task| task.description).unwrap_or_default()
+            }
+            PicturePlace::Comment => self.detail.draft.clone(),
+        };
+        let chars = current.chars().count();
+        let at = at.unwrap_or(chars).min(chars);
+        let split = current.char_indices().nth(at).map(|(byte, _)| byte).unwrap_or(current.len());
+        let (before, after) = current.split_at(split);
+        let inserted = crate::services::pasted_picture::on_a_line_of_its_own(&link, before, after);
+        let text = format!("{before}{inserted}{after}");
+        match place {
+            PicturePlace::Description if open => self.save_the_description(&text)?,
+            PicturePlace::Description => {
+                let edit = TaskEdit { description: Some(text), ..TaskEdit::default() };
+                self.store()?.edit_task(task, &edit, &clock::now())?;
+                self.refresh()?;
+            }
+            PicturePlace::Comment => self.detail.draft = text,
+        }
+        self.message = format!("the picture was added to the {}", place.name());
+        Ok(link)
+    }
+
     /// Delete the ticket that is open, which is what `Discard` and `Delete` both do.
     pub fn discard_the_ticket(&mut self) -> Result<(), String> {
         let Some(id) = self.detail.task.as_ref().map(|task| task.id) else {
@@ -1899,6 +2008,65 @@ impl AgentTasks {
         }
     }
 
+    /// The statuses this board draws as lanes, in order (`task-3135`).
+    pub fn shown_lanes(&self) -> Vec<Status> {
+        self.configuration.statuses.lanes()
+    }
+
+    /// What this board calls a status: the name chosen in the Statuses view, or the status's own.
+    /// @param status - the status
+    pub fn status_name(&self, status: Status) -> String {
+        self.configuration.statuses.name_of(status)
+    }
+
+    /// The name being typed for a status in the Settings view, which starts as the status's name on this board.
+    /// @param status - the status
+    pub fn status_draft(&mut self, status: Status) -> &mut String {
+        let at = match self.status_drafts.iter().position(|(known, _)| *known == status) {
+            Some(at) => at,
+            None => {
+                let name = self.status_name(status);
+                self.status_drafts.push((status, name));
+                self.status_drafts.len() - 1
+            }
+        };
+        &mut self.status_drafts[at].1
+    }
+
+    /// Write a status's typed name, when it differs from its name now. Empty puts the status's own name back.
+    /// @param status - the status
+    pub fn keep_the_status_draft(&mut self, status: Status) -> Result<(), String> {
+        let Some(at) = self.status_drafts.iter().position(|(known, _)| *known == status) else {
+            return Ok(());
+        };
+        let typed = self.status_drafts.remove(at).1;
+        if typed.trim() == self.status_name(status) {
+            return Ok(());
+        }
+        self.change_the_statuses(|statuses| {
+            statuses.rename(status, &typed);
+            Ok(())
+        })
+    }
+
+    /// Change how this board shows its statuses and write it down. One function, so the Statuses view and
+    /// `plugins run agent-tasks statuses` are the same change.
+    /// @param change - what to do to the statuses
+    pub fn change_the_statuses(
+        &mut self,
+        change: impl FnOnce(&mut statuses::Statuses) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let mut changed = self.configuration.clone();
+        change(&mut changed.statuses)?;
+        self.status_drafts.clear();
+        // The ring stays only on a lane that is still drawn.
+        let lanes = changed.statuses.lanes();
+        if self.chosen.is_some_and(|(lane, _)| !lanes.contains(&lane)) {
+            self.chosen = None;
+        }
+        self.change_the_configuration(changed)
+    }
+
     /// Write a changed configuration to the plugin's own settings file.
     ///
     /// One function, so seven controls on the Settings page are seven calls to one place. Nothing here is a
@@ -2082,14 +2250,21 @@ impl AgentTasks {
             self.chosen = Some((first, 0));
             return;
         };
-        let mut at = Status::ALL.iter().position(|one| *one == lane).unwrap_or(0) as i64;
+        // The lanes in the order they are drawn, which is the order `lane_counts` gives them (`task-3135`).
+        let order: Vec<Status> = counts.iter().map(|(lane, _)| *lane).collect();
+        if order.is_empty() {
+            self.chosen = None;
+            return;
+        }
+        let last = order.len() as i64 - 1;
+        let mut at = order.iter().position(|one| *one == lane).unwrap_or(0) as i64;
         let mut row = row as i64;
         if across != 0 {
             // Past the last lane stops at the last lane rather than wrapping. Wrapping in a row of four lanes
             // means a press that looks like it goes right sends the ring back to the left, which nobody expects.
             let held = |at: i64| {
-                Status::ALL
-                    .get(at.clamp(0, Status::ALL.len() as i64 - 1) as usize)
+                order
+                    .get(at.clamp(0, last) as usize)
                     .and_then(|lane| counts.iter().find(|(one, _)| one == lane))
                     .map(|(_, held)| *held)
                     .unwrap_or(0)
@@ -2099,7 +2274,7 @@ impl AgentTasks {
             // pressing right twice to get past `QA FAILED 0`.
             loop {
                 let next = moved + across;
-                if next < 0 || next >= Status::ALL.len() as i64 {
+                if next < 0 || next > last {
                     break;
                 }
                 moved = next;
@@ -2110,7 +2285,7 @@ impl AgentTasks {
             }
             row = row.min(held(at) as i64 - 1).max(0);
         }
-        let lane = Status::ALL[at.clamp(0, Status::ALL.len() as i64 - 1) as usize];
+        let lane = order[at.clamp(0, last) as usize];
         let held =
             counts.iter().find(|(one, _)| *one == lane).map(|(_, held)| *held).unwrap_or(0) as i64;
         if held == 0 {
@@ -2260,7 +2435,7 @@ impl AgentTasks {
     /// moving right had to be able to move the board under it. Without this, the ring could only reach a lane
     /// that happened to be showing, and pressing right on the last visible one did nothing.
     pub fn show_the_lane(&mut self, lane: Status, lane_width: f32, gap: f32, room: f32, most: f32) {
-        let index = Status::ALL.iter().position(|one| *one == lane).unwrap_or(0) as f32;
+        let index = self.shown_lanes().iter().position(|one| *one == lane).unwrap_or(0) as f32;
         let left = index * (lane_width + gap);
         let right = left + lane_width;
         // Scrolled only as far as it takes, and in whichever direction is needed: a lane off the left edge comes
@@ -2278,7 +2453,7 @@ impl AgentTasks {
     /// All four lanes, not the ones on screen. Counting only what was drawn is what stopped the ring reaching a
     /// lane the board had scrolled past.
     pub fn lane_counts(&self) -> Vec<(Status, usize)> {
-        Status::ALL
+        self.shown_lanes()
             .into_iter()
             .map(|status| {
                 let held = self
@@ -2416,6 +2591,14 @@ impl AgentTasks {
                     posted = true;
                 }
             }
+            // **And a notice that stays, and the Dock**, because a comment on a ticket nobody has open is not
+            // seen (`task-3135`: an agent waited fourteen minutes on a Bash permission prompt while its ticket
+            // looked like a command that was still running).
+            self.asking.push(Request::Notice {
+                text: waiting_notice(key.as_deref().unwrap_or("A ticket"), &choice),
+                kind: crate::components::toast::Kind::Problem,
+            });
+            self.asking.push(Request::Attention);
             self.menus_posted.retain(|(id, _)| *id != task);
             self.menus_posted.push((task, choice));
         }
@@ -2423,6 +2606,12 @@ impl AgentTasks {
             let _ = self.refresh();
         }
         posted
+    }
+
+    /// Whether the agent of `task` is stopped on a menu in its terminal, such as a permission prompt, which this
+    /// window has posted on the ticket and nobody has answered yet (`task-3135`). The card says so.
+    pub fn is_waiting_on_a_menu(&self, task: i64) -> bool {
+        self.menus_posted.iter().any(|(id, _)| *id == task)
     }
 
     /// The agent that works `task`: its own assignee, or for a ticket assigned to a person the endpoint the
@@ -2930,6 +3119,92 @@ impl AgentTasks {
 /// id. `task-2270`.
 pub const PICK_FOLDER: &str = "pick-folder:";
 
+/// The notice raised when a ticket's agent stops on a menu: which ticket, what it asks, and what it is about.
+/// @param key - the ticket's key
+/// @param choice - the menu on its screen
+fn waiting_notice(key: &str, choice: &screen_choice::Choice) -> String {
+    let asked = match choice.question.trim().is_empty() {
+        true => "an answer in its terminal".to_owned(),
+        false => choice.question.trim().to_owned(),
+    };
+    let about = choice.context.iter().take(2).cloned().collect::<Vec<_>>().join(": ");
+    let about = match about.is_empty() {
+        true => String::new(),
+        false => format!(" ({about})"),
+    };
+    format!(
+        "{key} is waiting for you: {asked}{about}. Open the ticket to answer it on its Chat tab or in its terminal."
+    )
+}
+
+/// What a ticket's description or comment box asks the window for a picture on the clipboard with (`task-3135`):
+/// `ticket-picture:<description|comment>:<ticket id>:<character the caret was at>`.
+pub const TICKET_PICTURE: &str = "ticket-picture:";
+
+/// Where in a ticket a picture goes: its description or the comment being written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PicturePlace {
+    Description,
+    Comment,
+}
+
+impl PicturePlace {
+    pub fn name(self) -> &'static str {
+        match self {
+            PicturePlace::Description => "description",
+            PicturePlace::Comment => "comment",
+        }
+    }
+
+    pub fn parse(word: &str) -> Option<PicturePlace> {
+        match word.trim() {
+            "description" => Some(PicturePlace::Description),
+            "comment" => Some(PicturePlace::Comment),
+            _ => None,
+        }
+    }
+}
+
+/// The id a picture paste is asked for with. See [`TICKET_PICTURE`].
+/// @param place - the description or the comment box
+/// @param task - the ticket's id
+/// @param at - the character the caret is at
+pub fn picture_request(place: PicturePlace, task: i64, at: usize) -> String {
+    format!("{TICKET_PICTURE}{}:{task}:{at}", place.name())
+}
+
+/// The parts of a [`picture_request`] id.
+fn read_picture_request(id: &str) -> Option<(PicturePlace, i64, usize)> {
+    let mut parts = id.strip_prefix(TICKET_PICTURE)?.split(':');
+    let place = PicturePlace::parse(parts.next()?)?;
+    let task = parts.next()?.parse().ok()?;
+    let at = parts.next()?.parse().ok()?;
+    Some((place, task, at))
+}
+
+/// Whether a path names a picture a ticket can hold, by its extension.
+/// @param path - the file
+pub fn is_a_picture(path: &std::path::Path) -> bool {
+    matches!(
+        path.extension().and_then(|kind| kind.to_str()).map(str::to_lowercase).as_deref(),
+        Some("png" | "jpg" | "jpeg" | "gif" | "webp")
+    )
+}
+
+/// `name` with anything a file name or a Markdown link would trip on made a dash.
+fn safe_picture_name(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(
+            |c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' { c } else { '-' },
+        )
+        .collect();
+    match cleaned.trim_matches('-').is_empty() {
+        true => "picture.png".to_owned(),
+        false => cleaned,
+    }
+}
+
 impl UiProvider for AgentTasks {
     fn id(&self) -> &'static str {
         "agent-tasks"
@@ -3060,17 +3335,20 @@ impl UiProvider for AgentTasks {
                 "status": sprint.status.name(),
             })),
             "total": self.board.total(),
+            // The lanes this board draws, in its order and with its names (`task-3135`). A status turned off in
+            // the Statuses view is not drawn, so it is not here either; `statuses` lists all six.
             "lanes": self
-                .board
-                .lanes
-                .iter()
+                .shown_lanes()
+                .into_iter()
+                .filter_map(|status| self.board.lane(status))
                 .map(|lane| json!({
                     "status": lane.status.name(),
-                    "label": lane.status.label(),
+                    "label": self.status_name(lane.status),
                     "count": lane.count(),
                     "cards": lane.tasks.iter().map(card_json).collect::<Vec<serde_json::Value>>(),
                 }))
                 .collect::<Vec<serde_json::Value>>(),
+            "statuses": statuses_json(&self.configuration.statuses),
             "epics": self
                 .board
                 .epics
@@ -3171,6 +3449,28 @@ impl UiProvider for AgentTasks {
     /// The folder the window's picker answered with, for a ticket's `Other folder...`. A picker somebody
     /// cancelled leaves the ticket as it was. `task-2270`.
     fn answered(&mut self, id: &str, answer: Result<serde_json::Value, String>) {
+        // A picture on the clipboard, for a ticket's description or comment box (`task-3135`). `null` is a
+        // clipboard with no picture, which is what an ordinary text paste also asks about, so it does nothing.
+        if let Some((place, task, at)) = read_picture_request(id) {
+            let picture = match answer {
+                Ok(serde_json::Value::Null) => return,
+                Ok(picture) => picture,
+                Err(problem) => {
+                    self.message = problem;
+                    return;
+                }
+            };
+            let name = picture["name"].as_str().unwrap_or("pasted.png").to_owned();
+            let Some(bytes) = picture["data"].as_str().and_then(unluminous_chat::base64::decode)
+            else {
+                self.message = "the picture on the clipboard could not be read".to_owned();
+                return;
+            };
+            if let Err(problem) = self.put_a_picture(place, task, Some(at), &name, &bytes) {
+                self.message = problem;
+            }
+            return;
+        }
         let Some(task) = id.strip_prefix(PICK_FOLDER).and_then(|task| task.parse::<i64>().ok())
         else {
             return;
@@ -3247,6 +3547,8 @@ impl AgentTasks {
                 "cursor": choice.cursor + 1,
             })),
             "titleMissing": self.detail.title_missing,
+            // The comment being written, which a pasted or dropped picture is put in (`task-3135`).
+            "draft": self.detail.draft,
             "fieldsShut": self.fields_shut,
             "descriptionShut": self.description_shut,
             "commentsShut": self.comments_shut,
@@ -3279,6 +3581,25 @@ impl AgentTasks {
                 .collect::<Vec<serde_json::Value>>(),
         })
     }
+}
+
+/// Every status as the Statuses view shows it: its word, its name, and whether it is a lane and offered.
+/// @param statuses - the board's choices
+fn statuses_json(statuses: &statuses::Statuses) -> serde_json::Value {
+    serde_json::Value::Array(
+        statuses
+            .choices
+            .iter()
+            .map(|choice| {
+                json!({
+                    "status": choice.status.name(),
+                    "name": choice.shown_name(),
+                    "lane": choice.lane,
+                    "offered": choice.offered,
+                })
+            })
+            .collect(),
+    )
 }
 
 fn card_json(task: &Task) -> serde_json::Value {
@@ -3340,10 +3661,11 @@ mod tests_task_28 {
     /// table with when each next runs. Nothing on this board ever writes such a row, so it was a view of a
     /// table that is always empty.
     #[test]
-    fn the_board_has_four_views_and_schedule_is_not_one_of_them() {
-        assert_eq!(View::ALL.len(), 4);
+    fn the_board_has_five_views_and_schedule_is_not_one_of_them() {
+        // `task-3135` added Settings, right of Epics, where the statuses are chosen.
+        assert_eq!(View::ALL.len(), 5);
         let names: Vec<&str> = View::ALL.iter().map(|view| view.name()).collect();
-        assert_eq!(names, ["board", "backlog", "completed", "epics"]);
+        assert_eq!(names, ["board", "backlog", "completed", "epics", "settings"]);
         assert!(View::parse("schedule").is_none(), "there is no schedule view to ask for");
         for name in names {
             assert!(View::parse(name).is_some(), "{name} is asked for by its own name");

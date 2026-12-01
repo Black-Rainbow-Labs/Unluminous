@@ -2801,6 +2801,39 @@ its own custom layout (same behavior as if they were open in different windows).
   Tab`, `Next Project Tab` and `Previous Project Tab` (`Ctrl`/`Cmd`+`Alt`+`PageDown`/`PageUp`) are the agent's half.
   `tests/project_tabs.rs` is the tests.
 
+## What `task-3135` changed, and the rules it left
+
+- **Which statuses are lanes, which the Status dropdown offers, their names and their order are the board's
+  Settings view**, the last entry of the view switch (`components::agent_tasks::settings_view`), and
+  `services::agent_tasks::statuses` is the model. The statuses themselves are still the six `Status` values: the
+  file board's check constraint, the service and ai-service all read those words. The choices are lines of the
+  plugin's `settings.conf` (`status-order`, `status-lanes`, `status-offered`, `status-name.<status>`), written only
+  when they differ from the defaults, so each computer chooses its own. **Wait and GitHub are off by default.**
+  Draw lanes from `AgentTasks::shown_lanes` and name a status with `AgentTasks::status_name`, never `Status::ALL`
+  and `Status::label`. `plugins run agent-tasks statuses` is the agent's half, and `plugins view agent-tasks` lists
+  the shown lanes and every status under `statuses`.
+- **A card in Agent Done offers play, never pause**, even while its terminal is open. Play there types the resumed
+  line into the open terminal and moves the ticket to In Progress.
+- **A ticket's description and comment box take a pasted or dropped picture** (`components::agent_tasks::
+  pictures_for_a_box`, `AgentTasks::put_a_picture`): uploaded with `POST /tasks/:id/attachments` on the service's
+  board, written to `attachments/task-<id>/` beside the plugin's settings on the file board, and linked as a
+  Markdown image on a line of its own. `plugins run agent-tasks picture` is the agent's half.
+- **A picture on the clipboard is read through `picture::clipboard_picture`**: a picture file on the clipboard
+  first (Finder puts a copied file's icon there as image data), then the image data. Text that is only a picture's
+  name or an address (`picture::text_only_names_a_picture`) does not stop a picture paste.
+- **On macOS `system_files::pointer` divides the screen position by egui's zoom factor** before taking off the
+  window's origin, which egui keeps in zoomed points. Without it every drop low or right in the window missed
+  the pane it was dropped on.
+- **A menu option that wraps onto more lines is one option** (`screen_choice::is_a_wrapped_line`). When a ticket's
+  agent stops on a menu the window raises a notice that stays, bounces the Dock once (`Request::Attention`), and the
+  card's title starts with `Waiting for you` (`AgentTasks::is_waiting_on_a_menu`).
+- **On macOS dictation asks for the microphone before it opens the stream**, and a stream is given 6 s of exact
+  zeros before it counts as silent (1.5 s on Windows). `access::silent_stream` names the device and what the system
+  says about access.
+- **The file tab menu has `Close Other Tabs`, `Close Tabs to the Left` and `Close Tabs to the Right`**
+  (`OpenFiles::tabs_beside`, `UnluminousApp::close_tabs_beside`), about the strip the tab is in, a pane's or a
+  node's. Each tab is closed by `close_tab`, so a modified file is saved first.
+
 ## What `task-2634` changed, and the rules it left
 
 - **A picture pasted into a Markdown file is written beside it, under `images/`, and linked at the caret.**

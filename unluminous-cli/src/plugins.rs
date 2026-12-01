@@ -158,7 +158,21 @@ pub const AGENT_TASKS: &[(&str, &str)] = &[
          `show description markdown`, `show comment 12 raw`.",
     ),
     ("open-pane", "Show the board's pane."),
-    ("view", "Show one of board, backlog, completed or epics."),
+    ("view", "Show one of board, backlog, completed, epics or settings, where the statuses are chosen."),
+    (
+        "picture",
+        "Put a picture file in a ticket's description, or in the comment being written in the open ticket, as a \
+         Markdown image on a line of its own at the end: `picture task-3 description shot.png`. On \
+         agent-tasks-service's board it is uploaded to the board; on this plugin's own board it is kept beside the \
+         board's settings. What pasting or dropping a picture on the box does.",
+    ),
+    (
+        "statuses",
+        "Which statuses the board draws as lanes, which the Status dropdown offers, their names and their order. \
+         `statuses` lists them; `statuses lane wait on`, `statuses offer github off`, `statuses name wait Parked` \
+         (no name puts the status's own back), `statuses move github 0` and `statuses reset`. Wait and GitHub are \
+         off until they are turned on. Written to this window's settings, so each computer chooses its own.",
+    ),
     ("task", "One ticket, with its description, its todos and its comments."),
     (
         "new-task",

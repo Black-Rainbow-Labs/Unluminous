@@ -379,7 +379,22 @@ mod platform {
     pub fn pointer(context: &egui::Context) -> Option<egui::Pos2> {
         let inside = context.input(|input| input.viewport().inner_rect)?;
         let at = pointer_on_screen()?;
-        Some(egui::pos2(at.x - inside.min.x, at.y - inside.min.y))
+        Some(window_point(at, inside.min, context.zoom_factor()))
+    }
+
+    /// A point on the screen, in the system's points, as a point in the window's egui points.
+    ///
+    /// `task-3135`: *"I'm also unable to drag and drop an image into those, even though a green plus is shown."*
+    /// egui's points are the system's divided by the interface zoom (`appearance.ui.font.size`, 1.12 at the
+    /// default), and the window's own origin is already in egui's points, so the screen position is divided by the
+    /// zoom before the origin is taken off. Without that a drop low or far right in the window was placed below or
+    /// right of where it landed, outside the composer it was dropped on, and thrown away.
+    /// @param at - the pointer on the screen, in the system's points
+    /// @param origin - the window's inner top left, in egui points
+    /// @param zoom - egui's zoom factor
+    pub(super) fn window_point(at: egui::Pos2, origin: egui::Pos2, zoom: f32) -> egui::Pos2 {
+        let zoom = if zoom > 0.0 { zoom } else { 1.0 };
+        egui::pos2(at.x / zoom - origin.x, at.y / zoom - origin.y)
     }
 
     pub fn pointer_on_screen() -> Option<egui::Pos2> {
@@ -429,6 +444,20 @@ mod platform {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `task-3135`: a point on the screen is divided by the interface zoom before the window's origin, which is in
+    /// egui's points, is taken off.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_screen_point_is_a_window_point_at_any_interface_zoom() {
+        let origin = egui::pos2(100.0, 50.0);
+        let at = platform::window_point(egui::pos2(1120.0, 1120.0), origin, 1.12);
+        assert!((at.x - 900.0).abs() < 0.01 && (at.y - 950.0).abs() < 0.01, "{at:?}");
+        assert_eq!(
+            platform::window_point(egui::pos2(300.0, 200.0), origin, 1.0),
+            egui::pos2(200.0, 150.0)
+        );
+    }
 
     /// The fragment of a CF_HTML block is found by its byte offsets, and plain markup is left alone.
     #[test]

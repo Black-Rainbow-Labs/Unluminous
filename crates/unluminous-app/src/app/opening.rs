@@ -860,6 +860,31 @@ impl UnluminousApp {
 
     /// Close a tab without writing it, which is what deleting its file means and what
     /// `unluminous-cli tab close --discard` asks for.
+    /// Close the tabs beside the one showing, in its own pane or node: the left ones, the right ones, or both.
+    /// Each is closed by [`Self::close_tab`], so a modified file is saved first, as closing it by hand saves it.
+    /// The highest index goes first, so the indices still to close do not move. An unsaved tab with no file
+    /// opens the Save dialog and stops the run there, because the dialog holds one tab at a time. `task-3135`.
+    /// @param left - close the tabs to the left
+    /// @param right - close the tabs to the right
+    pub fn close_tabs_beside(&mut self, left: bool, right: bool) {
+        let keep = self.files.active_index();
+        let (on_the_left, on_the_right) = self.files.tabs_beside(keep);
+        let mut closing: Vec<usize> = Vec::new();
+        if left {
+            closing.extend(on_the_left);
+        }
+        if right {
+            closing.extend(on_the_right);
+        }
+        closing.sort_unstable_by(|a, b| b.cmp(a));
+        for index in closing {
+            self.close_tab(index);
+            if self.save_dialog.is_some() {
+                break;
+            }
+        }
+    }
+
     pub fn close_tab_without_saving(&mut self, index: usize) {
         if let Some(id) =
             self.files.get(index).and_then(|file| file.browser.as_ref()).map(|tab| tab.id)

@@ -237,7 +237,7 @@ list and the two cannot answer differently. What it adds is *whose* conversation
 
 ## Agent-Tasks
 
-A board whose tickets are worked by an agent in a terminal Unluminous owns. Four lanes, cards with
+A board whose tickets are worked by an agent in a terminal Unluminous owns. Lanes of cards with
 todos and comments, a terminal for each ticket, and a session that is resumed by the agent's own
 conversation id rather than by a process that outlives the editor.
 
@@ -255,7 +255,25 @@ The board and the ticket modal follow the Agent-Tasks design, drawn with `rux`. 
 in the header beside the sprint's ring and counts, the search well and `Add Task`. A lane is a carved well
 the whole height of the board and a card is as tall as its title. A card's round button is play for a
 ticket that can be started or resumed, and pause while its agent is running, which interrupts the agent and
-keeps the terminal.
+keeps the terminal. A card in Agent Done always shows play: its agent has finished, and play tells the agent in
+its open terminal to read the ticket again and moves the ticket back to In Progress.
+
+### Choosing the statuses
+
+The last entry of the view switch, Settings, is where the board's statuses are chosen. One card lists the six
+statuses the board knows: New, QA failed, In progress, Agent done, Wait and GitHub. For each there are two
+round buttons that move it up and down the order, its name in a field that renames it, a Column switch for
+whether it is a lane, a Dropdown switch for whether the ticket's Status dropdown offers it, and how many
+tickets of the sprint are in it. Wait and GitHub are off until they are turned on. The choices are this
+computer's own, kept in the plugin's `settings.conf`, so the PC can show Wait and GitHub while a laptop does
+not. `plugins run agent-tasks statuses` lists and changes the same choices.
+
+A picture pasted or dropped into a ticket's description or comment box goes in as a Markdown image on a line
+of its own. On agent-tasks-service's board it is uploaded to the board, as the web board and the phone do.
+
+When a ticket's agent stops on a menu in its terminal, such as a permission prompt, the window posts the
+question on the ticket, raises a notice that stays until it is dismissed, bounces the Dock once when the
+window is not in front, and the card's title starts with `Waiting for you`.
 
 ### The board agent-tasks-service keeps
 

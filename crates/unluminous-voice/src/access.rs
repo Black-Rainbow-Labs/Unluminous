@@ -62,6 +62,29 @@ pub fn open_settings() -> Result<(), String> {
 /// The sentence for a stream that delivers nothing but zeros.
 pub const SILENT_STREAM: &str = "The microphone is sending silence. Access to it may be turned off in the system's privacy settings, or it may be muted.";
 
+/// The sentence for a stream that delivered nothing but zeros, naming the device and what the system says about
+/// access, so the person knows which of the two causes it is. `task-3135`: on macOS the sentence was the same
+/// whether access was refused or the chosen device was the silent one.
+/// @param access - what the system says now
+/// @param device - the device that was opened, as `voice status` describes it
+pub fn silent_stream(access: &Access, device: Option<&str>) -> String {
+    let from = device.map(|device| format!(" ({device})")).unwrap_or_default();
+    match access {
+        Access::Refused(why) => format!("The microphone{from} is sending silence. {why}"),
+        Access::NotAsked => format!(
+            "The microphone{from} is sending silence because the system has not been asked yet. Allow Unluminous \
+             to use the microphone, then press the microphone again."
+        ),
+        Access::Allowed => format!(
+            "The microphone{from} is sending silence, though Unluminous is allowed to use it. It may be muted, or \
+             another input may be the one you speak into: Settings, Voice, Microphone chooses it. If Unluminous was \
+             started from a terminal, the system asks about that terminal instead: start Unluminous from the Dock \
+             or Finder."
+        ),
+        Access::Unknown => format!("The microphone{from} is sending silence. It may be muted, or access to it may be turned off in the system's privacy settings."),
+    }
+}
+
 #[cfg(windows)]
 mod platform {
     use super::Access;

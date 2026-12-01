@@ -533,7 +533,7 @@ impl UnluminousApp {
         let picture = match request.text("from-file") {
             Some(named) => crate::services::pasted_picture::from_a_file(&self.cli_path(&named)),
             None => match crate::services::pasted_picture::from_the_clipboard() {
-                Ok(Some(bytes)) => Ok((bytes, "png".to_owned())),
+                Ok(Some(found)) => Ok(found),
                 Ok(None) => Err("there is no picture on the clipboard, or it holds text as well. \
                      Give a picture with --from-file."
                     .to_owned()),

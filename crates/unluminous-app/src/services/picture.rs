@@ -261,15 +261,92 @@ pub(crate) fn shrink_to_fit(image: egui::ColorImage, limit: usize) -> egui::Colo
 /// every time somebody pasted a sentence into it. Nothing to attach is not a fault; a picture that is
 /// there and cannot be read still is, and still says so.
 pub fn from_the_clipboard() -> Result<serde_json::Value, String> {
+    let Some(found) = clipboard_picture()? else {
+        return Ok(serde_json::Value::Null);
+    };
+    // As PNG whatever it arrived as, because the Word tab and a chat message both take PNG.
+    let png = match found.extension.as_str() {
+        "png" => found.bytes,
+        _ => {
+            let decoded = image::load_from_memory(&found.bytes).map_err(|problem| {
+                format!("the picture on the clipboard could not be read: {problem}")
+            })?;
+            let mut bytes = Vec::new();
+            decoded
+                .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)
+                .map_err(|problem| format!("the picture could not be encoded: {problem}"))?;
+            bytes
+        }
+    };
+    let name = match found.name.rsplit_once('.') {
+        Some((stem, _)) => format!("{stem}.png"),
+        None => format!("{}.png", found.name),
+    };
+    Ok(serde_json::json!({
+        "media": "image/png",
+        "name": name,
+        "data": unluminous_chat::base64::encode(&png),
+    }))
+}
+
+/// A picture found on the clipboard: its encoded bytes, the extension they are in, and a file name for it.
+pub struct ClipboardPicture {
+    pub bytes: Vec<u8>,
+    pub extension: String,
+    pub name: String,
+}
+
+/// Whether text on the clipboard says nothing a text paste would want: a single line that is a picture file's
+/// name or an address. Finder puts a copied file's name on the clipboard as text beside its address, and a
+/// browser's Copy Image can put the picture's address there, so the picture is what was meant (`task-3135`).
+/// @param text - the clipboard's text
+pub fn text_only_names_a_picture(text: &str) -> bool {
+    let text = text.trim();
+    if text.is_empty() {
+        return true;
+    }
+    if text.contains('\n') {
+        return false;
+    }
+    let lower = text.to_lowercase();
+    let pictured = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".tif", ".tiff", ".heic", ".bmp"]
+        .iter()
+        .any(|kind| lower.ends_with(kind));
+    pictured
+        || ((lower.starts_with("http://") || lower.starts_with("https://")) && !text.contains(' '))
+}
+
+/// The picture on the clipboard, or `None` when there is none (`task-3135`).
+///
+/// **A picture file on the clipboard comes first**, as the file's own bytes. Copying a picture in Finder puts
+/// the file's address on the clipboard together with the file's icon as image data, so reading the image data
+/// pasted a small icon of the file. Then the image data itself, as PNG, which is what a screenshot or a
+/// browser's Copy Image puts there.
+///
+/// **`None` for "there is none", a refusal for "there is one and it will not read".** `arboard` tells the two
+/// apart, so a picture the platform could not convert is a refusal rather than a silent nothing. Found by the
+/// `task-1771` review.
+pub fn clipboard_picture() -> Result<Option<ClipboardPicture>, String> {
+    for path in crate::services::system_files::clipboard_files() {
+        let extension = path
+            .extension()
+            .and_then(|kind| kind.to_str())
+            .map(str::to_lowercase)
+            .unwrap_or_default();
+        if !matches!(extension.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp") {
+            continue;
+        }
+        let bytes = std::fs::read(&path)
+            .map_err(|problem| format!("{} could not be read: {problem}", path.display()))?;
+        let name =
+            path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        return Ok(Some(ClipboardPicture { bytes, extension, name }));
+    }
     let mut clipboard = arboard::Clipboard::new()
         .map_err(|problem| format!("the clipboard could not be opened: {problem}"))?;
     let held = match clipboard.get_image() {
         Ok(held) => held,
-        // **`null` for "there is none", a refusal for "there is one and it will not read".** `arboard`
-        // tells the two apart and this used to throw the distinction away, so a picture the platform could
-        // not convert was reported as no picture at all — a silent nothing where a person had every reason
-        // to expect an attachment. Found by the `task-1771` review.
-        Err(arboard::Error::ContentNotAvailable) => return Ok(serde_json::Value::Null),
+        Err(arboard::Error::ContentNotAvailable) => return Ok(None),
         Err(problem) => {
             return Err(format!("the picture on the clipboard could not be read: {problem}"))
         }
@@ -282,11 +359,26 @@ pub fn from_the_clipboard() -> Result<serde_json::Value, String> {
     image::DynamicImage::ImageRgba8(buffer)
         .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)
         .map_err(|problem| format!("the picture could not be encoded: {problem}"))?;
-    Ok(serde_json::json!({
-        "media": "image/png",
-        "name": format!("pasted-{width}x{height}.png"),
-        "data": unluminous_chat::base64::encode(&bytes),
+    Ok(Some(ClipboardPicture {
+        bytes,
+        extension: "png".to_owned(),
+        name: format!("pasted-{width}x{height}.png"),
     }))
+}
+
+#[cfg(test)]
+mod clipboard_text_tests {
+    use super::text_only_names_a_picture;
+
+    /// `task-3135`: Finder's file name and a picture's address are not text a paste wants; a sentence is.
+    #[test]
+    fn a_file_name_or_an_address_beside_a_picture_is_not_text() {
+        assert!(text_only_names_a_picture(""));
+        assert!(text_only_names_a_picture("Screenshot 2026-12-01 at 10.12.03.png"));
+        assert!(text_only_names_a_picture("https://example.com/a/picture"));
+        assert!(!text_only_names_a_picture("fix the button"));
+        assert!(!text_only_names_a_picture("first line\nsecond.png"));
+    }
 }
 
 /// Read a picture file into pixels egui can upload.

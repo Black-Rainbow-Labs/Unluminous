@@ -783,6 +783,15 @@ impl UnluminousApp {
             // show the same message at the bottom bar of the app. We don't want that."*). The toast carries the
             // whole text and a `Copy` button.
             Request::Notice { text, kind } => self.toasts.say(text, kind),
+            // Only while the window is not the one in front, because a window somebody is looking at has
+            // the notice already. `Informational` bounces the Dock icon once rather than until it is clicked.
+            Request::Attention => {
+                if !ctx.input(|input| input.focused) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
+                        egui::UserAttentionType::Informational,
+                    ));
+                }
+            }
             Request::ShowTab => {
                 let key = self
                     .plugin_ui

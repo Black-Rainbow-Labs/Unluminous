@@ -51,24 +51,24 @@ use crate::theme::icon;
 /// `task-2241`. The board's lanes and cards are `rux::components::board`; a listing is the same board seen as a
 /// list, so a group is a well carved into the page as a lane is, a row is a chip raised out of it, an epic is a
 /// card, and a field is a small carved well. One value handed down rather than four recipes repeated.
-struct Deco<'a> {
-    chrome: &'a rux::Chrome,
-    chat: rux::theme::Chat,
+pub(super) struct Deco<'a> {
+    pub(super) chrome: &'a rux::Chrome,
+    pub(super) chat: rux::theme::Chat,
 }
 
 impl Deco<'_> {
     /// A well carved into the page: `--in`.
-    fn well(&self, rect: Rect, radius: f32) {
+    pub(super) fn well(&self, rect: Rect, radius: f32) {
         self.chrome.surface(rect, radius, self.chat.well, self.chat.carved());
     }
 
     /// A small well for a field: `--in-sm`.
-    fn field(&self, rect: Rect, radius: f32) {
+    pub(super) fn field(&self, rect: Rect, radius: f32) {
         self.chrome.surface(rect, radius, self.chat.well, self.chat.carved_sm());
     }
 
     /// A card extruded from the page: `--card` with `--out`.
-    fn card(&self, rect: Rect, radius: f32) {
+    pub(super) fn card(&self, rect: Rect, radius: f32) {
         self.chrome.surface(
             rect,
             radius,
@@ -78,7 +78,7 @@ impl Deco<'_> {
     }
 
     /// A chip, flatter than a card: `--chip` with the board's `--out-sm`.
-    fn chip(&self, rect: Rect, radius: f32) {
+    pub(super) fn chip(&self, rect: Rect, radius: f32) {
         self.chrome.surface(
             rect,
             radius,
@@ -88,7 +88,7 @@ impl Deco<'_> {
     }
 
     /// A surface of a colour the data chose, lit along its diagonal, raised as a chip.
-    fn coloured(&self, rect: Rect, radius: f32, tint: egui::Color32) {
+    pub(super) fn coloured(&self, rect: Rect, radius: f32, tint: egui::Color32) {
         let fill = rux::Fill::Linear {
             from: rect.left_top(),
             to: rect.right_bottom(),
@@ -110,7 +110,7 @@ impl Deco<'_> {
 }
 
 /// The action pill a listing's strip ends in: `Add epic`, in white on the action's gradient.
-fn action_pill(
+pub(super) fn action_pill(
     ui: &mut egui::Ui,
     look: &Look<'_>,
     deco: &Deco<'_>,
@@ -412,6 +412,7 @@ fn groups_in(
     // few hundred rows of small values, rebuilt only when the board changes.
     let groups: Vec<Group> = board.groups().to_vec();
     let epics = board.board().epics.clone();
+    let statuses = board.configuration().statuses.clone();
     if groups.is_empty()
         || groups.iter().all(|group| group.tasks.is_empty() && group.sprint.is_none())
     {
@@ -483,7 +484,14 @@ fn groups_in(
             deco,
             at,
             group,
-            GroupLook { epics: &epics, finished, folded, landing, asked: board.sprint_to_delete() },
+            GroupLook {
+                epics: &epics,
+                statuses: &statuses,
+                finished,
+                folded,
+                landing,
+                asked: board.sprint_to_delete(),
+            },
             &mut pressed,
         );
     }
@@ -525,6 +533,8 @@ struct GroupLook<'a> {
     /// The epics, so a row can name and colour its own: a `Task` carries an `epic_id` and nothing else, and
     /// the board is what turns one into a name — which is the rule a card on the board already follows.
     epics: &'a [crate::services::agent_tasks::model::Epic],
+    /// What this board calls each status (`task-3135`), so a row's lane chip says the lane's own name.
+    statuses: &'a crate::services::agent_tasks::statuses::Statuses,
     finished: bool,
     folded: bool,
     landing: bool,
@@ -582,7 +592,8 @@ fn one_group(
             Vec2::new(head.width(), row_height(look)),
         );
         pen += row_height(look) + ROW_GAP * scale;
-        row(ui, look, deco, at, task, how.epics, !how.finished, pressed);
+        let lane = how.statuses.name_of(task.status);
+        row(ui, look, deco, at, task, how.epics, &lane, !how.finished, pressed);
     }
 }
 
@@ -789,7 +800,7 @@ fn quiet_button(
 /// test and an agent find a control by. Three sprints each drawing a button that says `Complete` are three
 /// controls called the same thing, so what is *written* on the button stays short and what it is *called*
 /// carries the thing it is about.
-fn quiet_button_named(
+pub(super) fn quiet_button_named(
     ui: &mut egui::Ui,
     look: &Look<'_>,
     right: f32,
@@ -839,6 +850,7 @@ fn row(
     area: Rect,
     task: &Task,
     epics: &[crate::services::agent_tasks::model::Epic],
+    lane: &str,
     draggable: bool,
     pressed: &mut Pressed,
 ) {
@@ -899,7 +911,7 @@ fn row(
     let mut right = area.max.x - 10.0 * scale;
     right -= avatar(&painter, look, Pos2::new(right, middle), task);
     right -= 10.0 * scale;
-    right -= lane_chip(&painter, look, Pos2::new(right, middle), task.status);
+    right -= lane_chip(&painter, look, Pos2::new(right, middle), task.status, lane);
     if let Some(epic) = epic {
         right -= 10.0 * scale;
         right -= epic_chip(&painter, look, Pos2::new(right, middle), &epic.name, Some(&epic.color));
@@ -936,7 +948,13 @@ fn row(
 }
 
 /// The lane a ticket is in, as a chip. Answers how wide it drew, right aligned at `at`.
-fn lane_chip(painter: &egui::Painter, look: &Look<'_>, at: Pos2, status: Status) -> f32 {
+fn lane_chip(
+    painter: &egui::Painter,
+    look: &Look<'_>,
+    at: Pos2,
+    status: Status,
+    name: &str,
+) -> f32 {
     let tint = match status {
         Status::New => look.palette.text_dim,
         Status::QaFailed => look.palette.unsaved,
@@ -945,7 +963,7 @@ fn lane_chip(painter: &egui::Painter, look: &Look<'_>, at: Pos2, status: Status)
         Status::Wait | Status::GitHub => look.palette.text_dim,
     };
     let galley = painter.crisp_layout_no_wrap(
-        status.label().to_owned(),
+        name.to_uppercase(),
         egui::FontId::proportional(look.less(3.0)),
         tint,
     );

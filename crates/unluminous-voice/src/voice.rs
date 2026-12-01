@@ -282,8 +282,11 @@ impl Dictation {
 const RECENT: usize = 48_000;
 /// How far before the hop that fired the pre roll starts: 1.8 s, which holds "hey Sable" said slowly.
 const WORD_BEFORE_THE_HOP: usize = 28_800;
-/// A newly opened microphone that delivers only zeros for this long is taken as refused: 1.5 s.
-const SILENT: usize = 24_000;
+/// A newly opened microphone that delivers only zeros for this long is taken as refused: 1.5 s on Windows,
+/// where a refused desktop program is handed zeros from the first block. 6 s elsewhere (`task-3135`): on macOS
+/// a microphone delivers exact zeros while the system's permission prompt is open and while a Bluetooth headset
+/// switches to its microphone profile, and 1.5 s gave up on a microphone that was about to work.
+const SILENT: usize = if cfg!(windows) { 24_000 } else { 96_000 };
 /// Silence added after a file, so its last segment ends at a pause: 1 s.
 const FILE_TAIL: usize = 16_000;
 
@@ -600,7 +603,11 @@ impl Worker {
         self.zeros = Some(seen + samples.len());
         if seen + samples.len() >= SILENT {
             self.zeros = None;
-            self.give_up_the_microphone(access::SILENT_STREAM.to_owned());
+            let device = self.microphone.as_ref().map(|m| m.description.clone());
+            self.give_up_the_microphone(access::silent_stream(
+                &access::status(),
+                device.as_deref(),
+            ));
             self.settle();
             return false;
         }

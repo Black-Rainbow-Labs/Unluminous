@@ -20,6 +20,7 @@ mod kit;
 mod lanes;
 pub(crate) mod listings;
 mod settings_page;
+mod settings_view;
 pub mod supervisor_modal;
 pub mod ticket_modal;
 
@@ -241,6 +242,8 @@ fn body_for(
         View::Backlog => listings::groups(board, state, ui, look, inset, View::Backlog, spare),
         View::Completed => listings::groups(board, state, ui, look, inset, View::Completed, spare),
         View::Epics => listings::epics(board, state, ui, look, inset, spare),
+        // The board's own settings (`task-3135`): which statuses are lanes and which the dropdown offers.
+        View::Settings => settings_view::show(board, state, ui, look, inset, spare),
     }
 }
 
@@ -251,6 +254,7 @@ fn view_icon(view: View) -> rux::Icon {
         View::Backlog => rux::Icon::Layers,
         View::Completed => rux::Icon::Check,
         View::Epics => rux::Icon::Cube,
+        View::Settings => rux::Icon::Settings,
     }
 }
 
@@ -583,6 +587,82 @@ pub(crate) fn text(
     let width = galley.size().x;
     painter.crisp_galley(at, galley, tint);
     width
+}
+
+/// Pictures for a ticket's description or comment box (`task-3135`): *"On mac, I'm unable to paste images from
+/// clipboard into description, comment of agent tasks ... I'm also unable to drag and drop an image into those."*
+///
+/// A paste while the box has the keyboard asks the window for the clipboard's picture, by the paste chord's key
+/// going up, which is the one report of the chord a picture paste makes (see `agent_chat::is_a_paste_chord`); on
+/// macOS the menu's `Paste` sends that release to the box. The answer reaches `AgentTasks::answered`. A picture
+/// file dropped on the box is kept at once. Either way the link goes in at the caret, on a line of its own.
+/// @param board - the board, whose open ticket the box belongs to
+/// @param ui - the `Ui` the box was drawn in
+/// @param well - the box's rectangle, in `ui`'s points
+/// @param place - the description or the comment box
+/// @param field - the box's id
+/// @param focused - whether the box has the keyboard this frame
+pub(crate) fn pictures_for_a_box(
+    board: &mut AgentTasks,
+    ui: &egui::Ui,
+    well: Rect,
+    place: crate::services::agent_tasks::PicturePlace,
+    field: egui::Id,
+    focused: bool,
+) -> Vec<Request> {
+    let Some(task) = board.detail().task.as_ref().map(|task| task.id) else {
+        return Vec::new();
+    };
+    let at = egui::text_edit::TextEditState::load(ui.ctx(), field)
+        .and_then(|state| state.cursor.char_range())
+        .map(|range| range.primary.index.0);
+    let mut requests = Vec::new();
+    if focused
+        && ui.ctx().input(|input| crate::components::agent_chat::is_a_paste_chord(&input.events))
+    {
+        let at = at.unwrap_or(usize::MAX);
+        requests.push(Request::ClipboardPicture {
+            id: crate::services::agent_tasks::picture_request(place, task, at),
+        });
+    }
+    // A drop: the pointer is asked of the system first, because egui is told nothing while a file is carried
+    // over the window on macOS, and is mapped into this box's layer, which a zoomed modal transforms.
+    let dropped: Vec<std::path::PathBuf> = ui.ctx().input(|input| {
+        input.raw.dropped_files.iter().map(|file| file.path().to_path_buf()).collect()
+    });
+    let pictures: Vec<std::path::PathBuf> = dropped
+        .into_iter()
+        .filter(|path| crate::services::agent_tasks::is_a_picture(path))
+        .collect();
+    if pictures.is_empty() {
+        return requests;
+    }
+    let pointer = crate::services::system_files::pointer(ui.ctx())
+        .or_else(|| ui.ctx().input(|input| input.pointer.hover_pos()))
+        .map(|at| match ui.ctx().layer_transform_to_global(ui.layer_id()) {
+            Some(to_global) => to_global.inverse() * at,
+            None => at,
+        });
+    if !pointer.is_some_and(|at| well.contains(at)) {
+        return requests;
+    }
+    ui.ctx().input_mut(|input| {
+        input
+            .raw
+            .dropped_files
+            .retain(|file| !pictures.iter().any(|taken| taken.as_path() == file.path()))
+    });
+    for path in pictures {
+        let name =
+            path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        let kept = std::fs::read(&path)
+            .map_err(|problem| format!("{} could not be read: {problem}", path.display()))
+            .and_then(|bytes| board.put_a_picture(place, task, at, &name, &bytes));
+        if let Err(problem) = kept {
+            requests.push(Request::Message(problem));
+        }
+    }
+    requests
 }
 
 /// Take Enter out of the frame when a single-line field has just acted on it.

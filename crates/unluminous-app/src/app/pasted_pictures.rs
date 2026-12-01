@@ -21,15 +21,15 @@ impl UnluminousApp {
         let Some(document) = self.markdown_file_showing() else {
             return false;
         };
-        let bytes = match pasted_picture::from_the_clipboard() {
-            Ok(Some(bytes)) => bytes,
+        let (bytes, extension) = match pasted_picture::from_the_clipboard() {
+            Ok(Some(found)) => found,
             Ok(None) => return false,
             Err(problem) => {
                 self.message = Some(format!("The picture was not pasted: {problem}"));
                 return true;
             }
         };
-        if let Err(problem) = self.paste_a_picture(&document, &bytes, "png") {
+        if let Err(problem) = self.paste_a_picture(&document, &bytes, &extension) {
             self.message = Some(format!("The picture was not pasted: {problem}"));
         }
         true

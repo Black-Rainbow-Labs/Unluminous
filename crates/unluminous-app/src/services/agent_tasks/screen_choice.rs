@@ -116,9 +116,28 @@ pub fn read(screen: &str) -> Option<Choice> {
     if lines[last + 1..].iter().any(|line| is_a_plain_rule(line)) {
         return None;
     }
-    let options: Vec<String> =
-        (first..=last).map(|at| without_a_number(option_text(&lines[at], column))).collect();
-    if options.iter().any(|option| option.is_empty()) {
+    // An option too long for the terminal wraps onto lines indented under its words, and those lines are more
+    // of the option above them (`task-3135`: a Bash prompt whose second option named a long folder was read with
+    // its third option missing). The cursor counts options, not lines.
+    let mut options: Vec<String> = Vec::new();
+    let mut cursor = 0;
+    for (at, line) in lines.iter().enumerate().take(last + 1).skip(first) {
+        match is_an_option_line(line, column) {
+            true => {
+                if at == cursor_at {
+                    cursor = options.len();
+                }
+                options.push(without_a_number(option_text(line, column)));
+            }
+            false => {
+                if let Some(previous) = options.last_mut() {
+                    previous.push(' ');
+                    previous.push_str(line.trim());
+                }
+            }
+        }
+    }
+    if options.len() < 2 || options.iter().any(|option| option.is_empty()) {
         return None;
     }
     let asked_at =
@@ -139,7 +158,7 @@ pub fn read(screen: &str) -> Option<Choice> {
         }
         context.reverse();
     }
-    Some(Choice { question, options, cursor: cursor_at - first, context })
+    Some(Choice { question, options, cursor, context })
 }
 
 /// The keys that move the cursor from `choice.cursor` to `option` and press Enter, one write each.
@@ -183,20 +202,40 @@ fn cursor_column(line: &str) -> Option<usize> {
 
 /// The first and last line of the options around the cursor's line: the lines next to it whose words start in the
 /// same column, with nothing but spaces in front.
+///
+/// A line indented further than an option's words, straight under an option, is that option wrapped, and is in
+/// the block too; one above the first option is the lines the menu is about, and is not.
 fn the_block(lines: &[String], cursor_at: usize, column: usize) -> (usize, usize) {
-    let is_an_option = |line: &String| {
-        let indent = line.chars().take_while(|c| c.is_whitespace()).count();
-        indent == column + 2 || indent == column + 1
-    };
+    let in_the_block =
+        |line: &String| is_an_option_line(line, column) || is_a_wrapped_line(line, column);
     let mut first = cursor_at;
-    while first > 0 && is_an_option(&lines[first - 1]) {
+    while first > 0 && in_the_block(&lines[first - 1]) {
         first -= 1;
     }
+    // The block starts at an option, never at a wrapped line, which above the first option is context.
+    while first < cursor_at && !is_an_option_line(&lines[first], column) {
+        first += 1;
+    }
     let mut last = cursor_at;
-    while last + 1 < lines.len() && is_an_option(&lines[last + 1]) {
+    while last + 1 < lines.len() && in_the_block(&lines[last + 1]) {
         last += 1;
     }
     (first, last)
+}
+
+/// A line whose words start where an option's do: one or two columns past the cursor's.
+fn is_an_option_line(line: &str, column: usize) -> bool {
+    if cursor_column(line) == Some(column) {
+        return true;
+    }
+    let indent = line.chars().take_while(|c| c.is_whitespace()).count();
+    !line.trim().is_empty() && (indent == column + 2 || indent == column + 1)
+}
+
+/// A line indented further than an option's words, which is an option that wrapped.
+fn is_a_wrapped_line(line: &str, column: usize) -> bool {
+    let indent = line.chars().take_while(|c| c.is_whitespace()).count();
+    !line.trim().is_empty() && indent > column + 2
 }
 
 /// An option's words: the line after the cursor's column, with the cursor taken off when it is there.
@@ -278,6 +317,27 @@ mod tests {
         let choice = read(menu).expect("a menu");
         assert_eq!(choice.options.len(), 3);
         assert_eq!(choice.question, "Do you want to make this edit?");
+    }
+
+    /// `task-3135`: an option too long for the terminal wraps, and its wrapped line is more of it rather than the
+    /// end of the menu, so the third option is still read and the cursor still counts options.
+    #[test]
+    fn an_option_that_wraps_is_one_option() {
+        let screen = " Bash command\n\n   gh pr merge 833 --squash --auto\n   Merge the pull request\n\n Do you want to proceed?\n   1. Yes\n ❯ 2. Yes, and don't ask again for gh pr merge commands in /Users/someone/dev/a-very-long-\n      project-name\n   3. No, and tell Claude what to do differently (esc)\n\n Esc to cancel · Tab to amend\n";
+        let choice = read(screen).expect("a menu");
+        assert_eq!(choice.options.len(), 3, "{:?}", choice.options);
+        assert_eq!(choice.cursor, 1);
+        assert!(
+            choice.options[1].ends_with("a-very-long- project-name"),
+            "{:?}",
+            choice.options[1]
+        );
+        assert_eq!(choice.question, "Do you want to proceed?");
+        assert_eq!(
+            choice.context,
+            ["Bash command", "gh pr merge 833 --squash --auto", "Merge the pull request"]
+        );
+        assert_eq!(keys_for(&choice, 2).unwrap(), vec![b"\x1b[B".to_vec(), b"\r".to_vec()]);
     }
 
     #[test]

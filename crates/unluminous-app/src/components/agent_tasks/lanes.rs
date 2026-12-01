@@ -40,20 +40,8 @@ const LANE_HEADING: f32 = 14.0 + 2.0 + 30.0 + 14.0;
 /// How round a lane is, for the clip its cards are cut to while it is scrolled.
 const LANE_RADIUS: f32 = 26.0;
 
-/// What a lane is called on the board: the design writes them in sentence case.
-fn lane_name(status: Status) -> &'static str {
-    match status {
-        Status::New => "New",
-        Status::QaFailed => "QA failed",
-        Status::InProgress => "In progress",
-        Status::AgentDone => "Agent done",
-        Status::Wait => "Wait",
-        Status::GitHub => "GitHub",
-    }
-}
-
 /// The mark in a lane's chip.
-fn lane_mark(status: Status) -> rux::components::LaneMark {
+pub(super) fn lane_mark(status: Status) -> rux::components::LaneMark {
     match status {
         Status::New => rux::components::LaneMark::New,
         Status::QaFailed => rux::components::LaneMark::Failed,
@@ -72,6 +60,15 @@ fn cards_tall(heights: &[f32], look: &Look<'_>) -> f32 {
     }
 }
 
+/// A card's title, with `Waiting for you` in front while its agent is stopped on a menu in its terminal, such
+/// as a permission prompt (`task-3135`), so a ticket that is waiting does not look like one that is working.
+fn shown_title(board: &AgentTasks, task: &Task) -> String {
+    match board.is_waiting_on_a_menu(task.id) {
+        true => format!("Waiting for you \u{00B7} {}", task.card_title()),
+        false => task.card_title(),
+    }
+}
+
 /// What the window knows about a ticket that its row does not: whether its agent is running here, and
 /// whether Start would do anything.
 fn live_for(board: &AgentTasks, task: &Task) -> Live {
@@ -79,6 +76,9 @@ fn live_for(board: &AgentTasks, task: &Task) -> Live {
         board.terminal_for(task.id).is_some_and(|terminal| terminal.session.is_running());
     Live {
         attached,
+        // task-3135: a ticket in Agent Done is finished, so its card offers play even while the agent's terminal
+        // is still open at its prompt. Pause there interrupted an agent that was doing nothing.
+        finished: task.status == Status::AgentDone,
         // Start claims an unclaimed ticket. One that already has a session is resumed instead, and one
         // assigned to a person is handed to the configured agent — which is still a start, so it counts.
         //
@@ -113,10 +113,17 @@ pub struct Live {
     pub can_start: bool,
     /// The ticket has a conversation its agent can be brought back into.
     pub can_resume: bool,
+    /// The ticket is in Agent Done, so its agent has finished even when its terminal is still open.
+    pub finished: bool,
 }
 
 /// What the round button on a card does: the design's play and pause.
 fn card_action(live: Live) -> (rux::components::CardAction, &'static str) {
+    // A finished ticket with its terminal still open is resumed: the agent is at its prompt and is told to
+    // read the ticket again, which is what play means on a card in Agent Done.
+    if live.finished && live.attached {
+        return (rux::components::CardAction::Start, "resume");
+    }
     match (live.attached, live.can_start, live.can_resume) {
         // Pause is an interrupt: the agent stops what it is doing and its terminal stays, so the work can be
         // carried on with a word. Closing the terminal is the modal's `Stop`.
@@ -161,7 +168,9 @@ pub fn show(
     let scale = look.scale();
     let side = super::SIDE * scale;
     let room = area.width() - side * 2.0;
-    let lanes = Status::ALL.len() as f32;
+    // The lanes the Statuses view turned on, in its order (`task-3135`).
+    let shown = board.shown_lanes();
+    let lanes = shown.len().max(1) as f32;
     let gap = GAP * scale;
     // The lanes share the width, which is what the design's grid does, and are squeezed no narrower than
     // `LANE_MIN`: past that the board scrolls sideways.
@@ -188,7 +197,7 @@ pub fn show(
     let top = area.min.y + ABOVE * scale;
     let bottom = (area.max.y - BELOW * scale).max(top);
     let mut geometry: Vec<(Status, Rect, Vec<f32>)> = Vec::new();
-    for (index, status) in Status::ALL.into_iter().enumerate() {
+    for (index, status) in shown.iter().copied().enumerate() {
         let left = area.min.x + side + index as f32 * (lane_width + gap) - scroll;
         if left > area.max.x || left + lane_width < area.min.x {
             continue;
@@ -206,7 +215,7 @@ pub fn show(
                         rux::components::TaskCard::height_of(
                             ui.painter(),
                             scale,
-                            &task.card_title(),
+                            &shown_title(board, task),
                             card_width,
                         )
                     })
@@ -294,7 +303,7 @@ pub fn show(
         // beside it. It is clipped to the pane, so a lane half off the edge is cut by it.
         let pane_clip = ui.clip_rect().intersect(area);
         kit::layer(state, ui, ("lane", status.name()), lane_area, gap / 2.0, |rux| {
-            rux::components::Lane::new(lane_name(status), cards.len(), lane_mark(status))
+            rux::components::Lane::new(&board.status_name(status), cards.len(), lane_mark(status))
                 .show(rux, lane_area);
             // **The cards are cut to the lane while it is scrolled**, both what `egui` draws and the
             // decoration, so a card scrolled up under the heading does not draw its body over the lane's name.
@@ -349,7 +358,7 @@ pub fn show(
                     Assignee::Human => rux::components::Assignee::Person,
                     _ => rux::components::Assignee::Agent(agent),
                 };
-                let title = task.card_title();
+                let title = shown_title(board, task);
                 let pressed = rux::components::TaskCard::new(&title, &task.key)
                     .todos(task.todo_done_count.max(0) as u32, task.todo_count.max(0) as u32)
                     .assignee(who)
@@ -598,13 +607,17 @@ mod tests {
     #[test]
     fn a_running_agent_is_paused_and_a_finished_one_is_resumed() {
         use rux::components::CardAction;
-        let running = Live { attached: true, can_start: false, can_resume: false };
+        let running = Live { attached: true, can_start: false, can_resume: false, finished: false };
         assert_eq!(card_action(running), (CardAction::Pause, "interrupt"));
-        let fresh = Live { attached: false, can_start: true, can_resume: false };
+        let fresh = Live { attached: false, can_start: true, can_resume: false, finished: false };
         assert_eq!(card_action(fresh), (CardAction::Start, "start"));
-        let finished = Live { attached: false, can_start: false, can_resume: true };
+        let finished =
+            Live { attached: false, can_start: false, can_resume: true, finished: false };
         assert_eq!(card_action(finished), (CardAction::Start, "resume"));
         assert_eq!(card_action(Live::default()).0, CardAction::None);
+        // task-3135: an Agent Done ticket whose terminal is still open shows play, not pause.
+        let done_and_open = Live { attached: true, finished: true, ..Live::default() };
+        assert_eq!(card_action(done_and_open), (CardAction::Start, "resume"));
         assert_eq!(action_label("resume", "task-7"), "Resume task-7");
     }
 

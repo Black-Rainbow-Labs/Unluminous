@@ -235,6 +235,18 @@ impl UnluminousApp {
                 }
             };
         }
+        // task-3135: on macOS a stream opened before the person has answered the system's prompt delivers zeros
+        // until they do, and dictation gave up on it as silent. The prompt is raised here and the stream is opened
+        // by the next press, once the answer is in.
+        if cfg!(target_os = "macos")
+            && unluminous_voice::access::status() == unluminous_voice::access::Access::NotAsked
+            && self.voice.microphone_allowed
+        {
+            unluminous_voice::access::request();
+            return Err("macOS is asking whether Unluminous may use the microphone. Allow it, then press the \
+                        microphone again."
+                .to_owned());
+        }
         if let unluminous_voice::access::Access::Refused(why) = unluminous_voice::access::status() {
             self.voice.dialog = Some(VoiceDialog::Microphone(why.clone()));
             self.voice.dialog_for = Some(target);

@@ -1745,9 +1745,14 @@ fn field_column(
     }
 
     // ---------------------------------------------------------------- what the ticket is
-    let options: Vec<(String, String)> = Status::ALL
-        .iter()
-        .map(|status| (status.name().to_owned(), status_name(*status).to_owned()))
+    // The statuses the Statuses view offers, with this board's names for them (`task-3135`). The ticket's own
+    // status is always among them, so a ticket in a lane nobody offers still shows where it is.
+    let options: Vec<(String, String)> = board
+        .configuration()
+        .statuses
+        .offered(task.status)
+        .into_iter()
+        .map(|status| (status.name().to_owned(), board.status_name(status)))
         .collect();
     if let Some(chosen) = choice(
         rux,
@@ -1954,18 +1959,6 @@ fn delete_button(rux: &mut rux::Rux<'_>, at: Rect) -> egui::Response {
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Delete task"));
     response
-}
-
-/// What the modal calls a status: the lane's name in the design's sentence case.
-fn status_name(status: Status) -> &'static str {
-    match status {
-        Status::New => "New",
-        Status::QaFailed => "QA failed",
-        Status::InProgress => "In progress",
-        Status::AgentDone => "Agent done",
-        Status::Wait => "Wait",
-        Status::GitHub => "GitHub",
-    }
 }
 
 /// The mark a status is drawn with, which is its lane's.

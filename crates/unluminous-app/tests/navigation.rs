@@ -2544,3 +2544,58 @@ fn the_tab_strip_scrolls_sideways_under_the_wheel() {
     assert!(harness.query_by_label(&last).is_some(), "the wheel moved the strip to the last tab");
     assert_eq!(harness.state().files.active().name(), names[0], "and showed nothing new");
 }
+
+/// `task-3135`: *"in file viewer pane, if I right click a tab, i want a menu item added to the popup that allows me
+/// to choose options to close other tabs, close tabs to left, close tabs to right, similar to chrome."* The three
+/// entries are on the tab's right click menu and are actions, so this drives them as the menu does.
+#[test]
+fn the_tab_menu_closes_the_other_tabs_and_the_tabs_to_either_side() {
+    let folder = fixture(
+        "unluminous-3135-close-tabs",
+        &[("a.md", "a\n"), ("b.md", "b\n"), ("c.md", "c\n"), ("d.md", "d\n")],
+    );
+    let mut harness = harness_in(&folder);
+    let open_all = |harness: &mut Harness<'static, UnluminousApp>| {
+        for name in ["a.md", "b.md", "c.md", "d.md"] {
+            did(harness, &format!("tab open {name} --permanent"));
+        }
+    };
+    let names = |harness: &Harness<'static, UnluminousApp>| -> Vec<String> {
+        harness
+            .state()
+            .files
+            .iter()
+            .filter_map(|file| file.path())
+            .filter_map(|path| path.file_name().map(|name| name.to_string_lossy().into_owned()))
+            .collect()
+    };
+    let ctx = harness.ctx.clone();
+
+    open_all(&mut harness);
+    did(&mut harness, "tab show b.md");
+    harness.state_mut().run_action(Action::CloseTabsToTheRight, &ctx);
+    harness.step();
+    assert_eq!(names(&harness), ["a.md", "b.md"], "c and d were right of b");
+
+    open_all(&mut harness);
+    did(&mut harness, "tab show c.md");
+    harness.state_mut().run_action(Action::CloseTabsToTheLeft, &ctx);
+    harness.step();
+    let left = names(&harness);
+    assert!(left.starts_with(&["c.md".to_owned()]), "a and b were left of c: {left:?}");
+    assert!(!left.contains(&"a.md".to_owned()) && !left.contains(&"b.md".to_owned()), "{left:?}");
+
+    open_all(&mut harness);
+    did(&mut harness, "tab show d.md");
+    harness.state_mut().run_action(Action::CloseOtherTabs, &ctx);
+    harness.step();
+    assert_eq!(names(&harness), ["d.md"], "only the tab the menu was about is left");
+
+    // The menu offers them only where they can do something.
+    let menu = unluminous_app::app::actions::tab_menu(&harness.state().menu_state());
+    let offered = |name: &str| {
+        menu.iter().any(|entry| matches!(entry, unluminous_app::app::actions::Entry::Item { name: item, enabled: true, .. } if item == name))
+    };
+    assert!(!offered("Close Other Tabs"), "one tab, so there are no others");
+    assert!(!offered("Close Tabs to the Left") && !offered("Close Tabs to the Right"));
+}

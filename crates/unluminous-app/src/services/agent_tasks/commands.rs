@@ -70,6 +70,96 @@ pub fn run(tasks: &mut AgentTasks, command: &str, arguments: &[String]) -> Resul
     Err(tasks.refuse(command))
 }
 
+/// `statuses`: list how the board shows its statuses, or change it (`task-3135`). The same change the Statuses
+/// view makes, through `AgentTasks::change_the_statuses`.
+/// @param tasks - the board
+/// @param arguments - `lane|offer <status> on|off`, `name <status> [words]`, `move <status> <place>`, `reset`
+fn statuses_command(tasks: &mut AgentTasks, arguments: &[String]) -> Result<Answer, String> {
+    let argument = |index: usize| plugin_ui::argument(arguments, index).unwrap_or_default();
+    let status_at = |index: usize| {
+        Status::parse(argument(index).trim()).ok_or_else(|| {
+            format!(
+                "`{}` is not a status: {}",
+                argument(index),
+                Status::ALL.iter().map(|status| status.name()).collect::<Vec<&str>>().join(", ")
+            )
+        })
+    };
+    let on_at = |index: usize| match argument(index).trim() {
+        "on" | "true" | "yes" => Ok(true),
+        "off" | "false" | "no" => Ok(false),
+        other => Err(format!("`{other}` is not on or off")),
+    };
+    let said = match argument(0).trim() {
+        "" | "list" => "the statuses".to_owned(),
+        "lane" => {
+            let (status, on) = (status_at(1)?, on_at(2)?);
+            tasks.change_the_statuses(|statuses| statuses.set_lane(status, on))?;
+            format!(
+                "{} is {} a lane",
+                tasks.status_name(status),
+                if on { "now" } else { "no longer" }
+            )
+        }
+        "offer" => {
+            let (status, on) = (status_at(1)?, on_at(2)?);
+            tasks.change_the_statuses(|statuses| statuses.set_offered(status, on))?;
+            format!(
+                "the Status dropdown {} {}",
+                if on { "offers" } else { "no longer offers" },
+                tasks.status_name(status)
+            )
+        }
+        "name" => {
+            let status = status_at(1)?;
+            let name = plugin_ui::rest(arguments, 2).trim().to_owned();
+            tasks.change_the_statuses(|statuses| {
+                statuses.rename(status, &name);
+                Ok(())
+            })?;
+            format!("{} is called {}", status.name(), tasks.status_name(status))
+        }
+        "move" => {
+            let status = status_at(1)?;
+            let to = argument(2)
+                .trim()
+                .parse::<usize>()
+                .map_err(|_| format!("`{}` is not a place counted from 0", argument(2)))?;
+            tasks.change_the_statuses(|statuses| {
+                statuses.move_to(status, to);
+                Ok(())
+            })?;
+            format!("{} moved", tasks.status_name(status))
+        }
+        "reset" => {
+            tasks.change_the_statuses(|statuses| {
+                *statuses = super::statuses::Statuses::default();
+                Ok(())
+            })?;
+            "the statuses are back to their defaults".to_owned()
+        }
+        other => {
+            return Err(format!(
+                "`statuses {other}` is not a change: `lane`, `offer`, `name`, `move` or `reset`"
+            ))
+        }
+    };
+    Ok(Answer::said(said).with(json!({
+        "statuses": tasks
+            .configuration()
+            .statuses
+            .choices
+            .iter()
+            .map(|choice| json!({
+                "status": choice.status.name(),
+                "name": choice.shown_name(),
+                "lane": choice.lane,
+                "offered": choice.offered,
+            }))
+            .collect::<Vec<_>>(),
+    })))
+}
+
 /// The board itself, and what is not about one particular ticket: opening and closing the pane, the two
 /// clocks (`reload`, `tick`/`watchdog`), and `clear`, `sync`.
 fn board_and_pane(
@@ -101,6 +191,23 @@ fn board_and_pane(
             Ok(Answer::said("the board was read again"))
         })(),
         "clear" => clear(tasks, argument(0)),
+        "statuses" => statuses_command(tasks, arguments),
+        "picture" => (|| {
+            let task = tasks.by_key(argument(0))?;
+            let place = super::PicturePlace::parse(argument(1)).ok_or_else(|| {
+                format!("`{}` is not where a picture goes: `description` or `comment`", argument(1))
+            })?;
+            let path = std::path::PathBuf::from(plugin_ui::rest(arguments, 2).trim());
+            if !super::is_a_picture(&path) {
+                return Err(format!("{} is not a picture: png, jpg, gif or webp", path.display()));
+            }
+            let bytes = std::fs::read(&path)
+                .map_err(|problem| format!("{} could not be read: {problem}", path.display()))?;
+            let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+            let link = tasks.put_a_picture(place, task.id, None, &name, &bytes)?;
+            Ok(Answer::said(format!("the picture is in {}'s {}", task.key, place.name()))
+                .with(json!({ "task": task.key, "link": link })))
+        })(),
         // Where the board comes from: this plugin's own file, or agent-tasks-service, the board the phone shows.
         // The projects a ticket can be in, and on agent-tasks-service's board the folder whose every folder is one.
         "projects" => Ok(projects_answer(tasks)),
