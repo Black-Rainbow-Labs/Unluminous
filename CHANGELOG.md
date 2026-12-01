@@ -6,6 +6,10 @@ Written by `tools/changelog.mjs` from the git history, and rewritten by `tools/r
 `tools/release.sh` on every release, so it cannot fall behind. One line per ticket; the version
 bumps the release script makes are left out, because they are the boundaries rather than the work.
 
+## 1.35.3 — 2026-12-01
+
+- The login shell probe cannot hang or stop its caller, launch detaches, a quiet turn says so (`task-3105`)
+
 ## 1.35.2 — 2026-11-27
 
 - The Mac label goes in front of the card's title, since the key was cut to 'task-2934 · M…' (`task-2932`)
