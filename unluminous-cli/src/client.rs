@@ -212,6 +212,31 @@ pub fn unluminous_program() -> PathBuf {
     PathBuf::from(name)
 }
 
+/// Start the window in a session of its own, with nothing of the caller's terminal.
+///
+/// GitHub issue 5 (`task-3105`): a window started from a program that owned a terminal inherited that
+/// terminal, an interactive shell the window started read from it, and `SIGTTIN` stopped the whole
+/// foreground group, which included the agent that ran `unluminous-cli launch`. The window also held the
+/// caller's output pipes open, so a tool waiting for the end of this command's output waited for the window
+/// to close. A session of its own and no inherited standard streams is what `open -a` gives a window on
+/// macOS. On Windows a window is already a process with no console of its own, so nothing more is done.
+#[cfg(unix)]
+fn detach(command: &mut std::process::Command) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: `setsid` is async signal safe and touches nothing of this process's memory, which is all
+    // `pre_exec` asks of what runs between `fork` and `exec`.
+    unsafe {
+        command.pre_exec(|| match libc::setsid() {
+            -1 => Err(std::io::Error::last_os_error()),
+            _ => Ok(()),
+        });
+    }
+}
+
+/// See the Unix version. A window on Windows has no console to share.
+#[cfg(not(unix))]
+fn detach(_command: &mut std::process::Command) {}
+
 /// Start an Unluminous on `folder`, and wait until it is answering.
 ///
 /// Waiting is the point. A script that starts a window and sends it a command straight away used to
@@ -224,8 +249,14 @@ pub fn launch(
 ) -> Result<(Option<Instance>, u32), Unreachable> {
     let before: Vec<u32> = instances::listed().iter().map(|instance| instance.pid).collect();
     let program = unluminous_program();
-    let child = std::process::Command::new(&program)
+    let mut command = std::process::Command::new(&program);
+    command
         .arg(folder)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    detach(&mut command);
+    let child = command
         .spawn()
         .map_err(|problem| {
             Unreachable::new(
@@ -289,6 +320,20 @@ mod tests {
             "the first tab there is"
         );
         assert_eq!(one_window(&[tab(5, 0, true), tab(6, 0, true)]), None);
+    }
+
+    /// GitHub issue 5: a window started by `launch` has no controlling terminal, so nothing it starts can stop
+    /// the caller with `SIGTTIN`.
+    #[test]
+    #[cfg(unix)]
+    fn a_launched_window_has_no_controlling_terminal() {
+        let mut command = std::process::Command::new("/bin/sh");
+        command
+            .args(["-c", "if : </dev/tty 2>/dev/null; then echo yes; else echo no; fi"])
+            .stdin(std::process::Stdio::null());
+        detach(&mut command);
+        let said = command.output().expect("sh runs");
+        assert_eq!(String::from_utf8_lossy(&said.stdout).trim(), "no");
     }
 
     #[test]

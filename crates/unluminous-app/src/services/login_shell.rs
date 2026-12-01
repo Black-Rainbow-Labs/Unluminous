@@ -67,6 +67,11 @@
 //! arrives. Why each read failed is written to `login-shell.log` in the settings folder and is what
 //! [`problem`] answers, so the next time this happens it can be explained.
 //!
+//! **The shell runs in a session of its own, and the read ends when the shell ends** (`task-3105`, GitHub
+//! issue 5). A zsh profile on a Mac left a subshell holding the output pipe, so the read waited for the end
+//! of the pipe for ever, and an interactive shell sharing the terminal of whoever launched the window
+//! stopped them both with `SIGTTIN`. `read_a_shell` says how each is prevented.
+//!
 //! **Nothing runs a person's profile unless [`start_reading`] was called**, which only the released
 //! binary does. That is the rule `load_settings` and `restore_project` already keep, and it matters
 //! more here: a test that ran the profile would depend on the machine it ran on, would take a second
@@ -385,60 +390,157 @@ const ENV: &str = "/usr/bin/env";
 
 /// Run the login shell and read the environment it reports, or say why it could not be read.
 ///
-/// **The output is read on a thread of its own while the shell runs**, rather than once it has exited. A
-/// pipe holds 64 KB on macOS, and an environment with a long `PATH`, a few certificates in it and a banner in
-/// front of it can be more than that: the shell then waited for ever on a pipe nobody was reading, was
-/// killed at the deadline, and read as a profile that hangs. Whether that is what happened on the machine
-/// `task-2253` was reported from is not known, which is why the reason is now written down.
+/// The shell is `$SHELL`, given [`PATIENCE`]. [`read_a_shell`] is what does the work, told which shell and
+/// how long, so a test can hand it a script of its own instead of the person's shell.
 #[cfg(not(windows))]
 fn read_the_login_shell() -> Result<Vec<(String, String)>, String> {
     let shell = std::env::var("SHELL")
         .ok()
         .filter(|shell| !shell.trim().is_empty())
         .ok_or_else(|| "SHELL is not set, so there is no shell to ask".to_owned())?;
-    let mut child = std::process::Command::new(&shell)
+    read_a_shell(&shell, PATIENCE)
+}
+
+/// How long the output is waited for once the shell has exited, or once it has been stopped.
+///
+/// The shell's own output has arrived by then: `env -0` wrote it before the shell exited. What can still
+/// be holding the pipe is something the profile started and left running, which is why this is short.
+#[cfg(not(windows))]
+const AFTER_THE_SHELL: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Run `shell -ilc` and read the environment it reports, giving up after `patience`.
+///
+/// Three things in it were each reported from a Mac (GitHub issue 5, `task-3105`), and each is a rule:
+///
+/// - **The shell starts in a session of its own** (`setsid` before `exec`). It is an interactive shell, so
+///   zsh opens `/dev/tty` and takes the terminal's job control. An Unluminous started by `unluminous-cli
+///   launch` from a terminal used to share that terminal, and a shell that is not in the terminal's
+///   foreground group sends `SIGTTIN` to its own group, which was the window's and the caller's. That
+///   stopped the window and the agent that had launched it. In a session of its own the shell has no
+///   controlling terminal, so `/dev/tty` cannot be opened and nothing is signalled.
+/// - **Whatever the profile left running is stopped once the shell has exited.** The new session is a
+///   process group with the shell's id, so `killpg` reaches everything the profile started in it and did
+///   not move elsewhere. A zsh profile with powerlevel10k left a subshell blocked in `open()` on a fifo and
+///   a `gitstatusd` behind every read, 34 of them after a few hours.
+/// - **The output is never waited for longer than [`AFTER_THE_SHELL`] after the shell ends.** The reading
+///   threads used to read to the end of the pipe, and a leftover that holds the pipe (zsh keeps the
+///   original output on a file descriptor above 10 while it redirects) meant the end never came. The read
+///   never finished, so every later question waited out [`PATIENCE`] on the first read for the life of the
+///   window. The output is now collected as it arrives and what has arrived is what is used.
+///
+/// The output is read on threads while the shell runs, rather than once it has exited, because a pipe holds
+/// 64 KB on macOS and an environment can be more than that.
+#[cfg(not(windows))]
+fn read_a_shell(
+    shell: &str,
+    patience: std::time::Duration,
+) -> Result<Vec<(String, String)>, String> {
+    use std::os::unix::process::CommandExt;
+    let mut command = std::process::Command::new(shell);
+    command
         .args(["-ilc", &format!("printf '{MARKER}\\0'; {ENV} -0")])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .map_err(|problem| format!("{shell} could not be started: {problem}"))?;
-    let mut stdout = child.stdout.take().ok_or("the shell's output could not be read")?;
-    let mut stderr = child.stderr.take().ok_or("the shell's errors could not be read")?;
-    let output = std::thread::spawn(move || {
-        let mut said = Vec::new();
-        let _ = std::io::Read::read_to_end(&mut stdout, &mut said);
-        said
-    });
-    let errors = std::thread::spawn(move || {
-        let mut said = Vec::new();
-        let _ = std::io::Read::read_to_end(&mut stderr, &mut said);
-        said
-    });
+        .stderr(std::process::Stdio::piped());
+    // SAFETY: `setsid` is async signal safe and touches nothing of this process's memory, which is all
+    // `pre_exec` asks of what runs between `fork` and `exec`.
+    unsafe {
+        command.pre_exec(|| match libc::setsid() {
+            -1 => Err(std::io::Error::last_os_error()),
+            _ => Ok(()),
+        });
+    }
+    let mut child =
+        command.spawn().map_err(|problem| format!("{shell} could not be started: {problem}"))?;
+    let group = child.id() as libc::pid_t;
+    let stdout = child.stdout.take().ok_or("the shell's output could not be read")?;
+    let stderr = child.stderr.take().ok_or("the shell's errors could not be read")?;
+    let said = Collected::start(stdout);
+    let complained = Collected::start(stderr);
     let started = std::time::Instant::now();
     // Waited for by asking rather than by `wait`, so a profile that hangs is given up on instead of
-    // holding this thread for the life of the process. The child is killed when the patience runs
-    // out, or it would go on holding the pipe.
+    // holding this thread for the life of the process.
     let status = loop {
         match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if started.elapsed() < PATIENCE => {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if started.elapsed() < patience => {
                 std::thread::sleep(std::time::Duration::from_millis(25));
             }
-            Ok(None) => {
-                let _ = child.kill();
+            Ok(None) => break None,
+            Err(problem) => {
+                stop_the_group(group);
                 let _ = child.wait();
-                return Err(format!(
-                    "{shell} -ilc did not finish in {} seconds and was stopped",
-                    PATIENCE.as_secs()
-                ));
+                return Err(format!("waiting for {shell} failed: {problem}"));
             }
-            Err(problem) => return Err(format!("waiting for {shell} failed: {problem}")),
         }
     };
-    let said = output.join().unwrap_or_default();
-    let complained = errors.join().unwrap_or_default();
-    parse(&said).ok_or_else(|| why_it_said_nothing(&shell, status, &said, &complained, started))
+    // Everything left in the shell's session goes, whether the shell finished or was given up on: what is
+    // still there was started for a shell whose only job was to print its environment.
+    stop_the_group(group);
+    let Some(status) = status else {
+        let _ = child.wait();
+        return Err(format!(
+            "{shell} -ilc did not finish in {} seconds and was stopped",
+            patience.as_secs_f32()
+        ));
+    };
+    let said = said.wait_for(AFTER_THE_SHELL);
+    let complained = complained.wait_for(AFTER_THE_SHELL);
+    parse(&said).ok_or_else(|| why_it_said_nothing(shell, status, &said, &complained, started))
+}
+
+/// Stop every process in a process group, which for the login shell is its whole session.
+#[cfg(not(windows))]
+fn stop_the_group(group: libc::pid_t) {
+    if group > 1 {
+        // SAFETY: a plain system call with no memory passed to it. A group that has already gone answers
+        // `ESRCH`, which is the answer wanted.
+        unsafe {
+            libc::killpg(group, libc::SIGKILL);
+        }
+    }
+}
+
+/// What a pipe has delivered so far, read on a thread of its own.
+#[cfg(not(windows))]
+struct Collected {
+    bytes: Arc<Mutex<Vec<u8>>>,
+    done: std::sync::mpsc::Receiver<()>,
+}
+
+#[cfg(not(windows))]
+impl Collected {
+    /// Start reading `pipe` into a buffer that can be looked at before the pipe ends.
+    fn start(mut pipe: impl std::io::Read + Send + 'static) -> Collected {
+        let bytes = Arc::new(Mutex::new(Vec::new()));
+        let (finished, done) = std::sync::mpsc::channel();
+        let filling = bytes.clone();
+        std::thread::spawn(move || {
+            let mut chunk = [0u8; 16 * 1024];
+            loop {
+                match pipe.read(&mut chunk) {
+                    Ok(0) => break,
+                    Ok(read) => filling
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .extend_from_slice(&chunk[..read]),
+                    Err(problem) if problem.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(_) => break,
+                }
+            }
+            let _ = finished.send(());
+        });
+        Collected { bytes, done }
+    }
+
+    /// What has arrived, once the pipe has ended or `grace` has passed, whichever is first.
+    ///
+    /// A thread still reading after `grace` is left to finish on its own: something outside the shell's
+    /// session holds the pipe, and the bytes this needs have arrived already.
+    fn wait_for(self, grace: std::time::Duration) -> Vec<u8> {
+        let _ = self.done.recv_timeout(grace);
+        self.bytes.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    }
 }
 
 /// The sentence for a shell that ran and gave back nothing that could be read: how it exited, how long it
@@ -516,6 +618,85 @@ mod tests {
         }
         bytes.push(0);
         bytes
+    }
+
+    /// A script that stands in for `$SHELL`: it is handed `-ilc <command>` and ignores both.
+    #[cfg(unix)]
+    fn a_shell(name: &str, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let folder =
+            std::env::temp_dir().join(format!("unluminous-login-shell-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("a folder under the temporary folder");
+        let script = folder.join(name);
+        std::fs::write(&script, format!("#!/bin/sh\n{body}\n")).expect("the script");
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
+            .expect("runnable");
+        script
+    }
+
+    /// GitHub issue 5: a profile that leaves something running which holds the output pipe. The read used to
+    /// wait for the end of the pipe for ever. It now answers as soon as the shell has exited and stops what
+    /// the profile left behind.
+    #[test]
+    #[cfg(unix)]
+    fn a_leftover_holding_the_pipe_neither_holds_the_read_nor_outlives_it() {
+        let pid_file =
+            std::env::temp_dir().join(format!("unluminous-leftover-{}", std::process::id()));
+        let shell = a_shell(
+            "leaves-a-child",
+            &format!("sleep 60 &\necho $! > {}\nprintf '{MARKER}\\0A=1\\0'", pid_file.display()),
+        );
+        let started = std::time::Instant::now();
+        let read = read_a_shell(&shell.to_string_lossy(), std::time::Duration::from_secs(10))
+            .expect("the variables were written before the shell exited");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "took {:?}",
+            started.elapsed()
+        );
+        assert_eq!(read, vec![("A".to_owned(), "1".to_owned())]);
+        let leftover: libc::pid_t = std::fs::read_to_string(&pid_file)
+            .expect("the script wrote its child's id")
+            .trim()
+            .parse()
+            .expect("a process id");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        // SAFETY: `kill` with signal 0 only asks whether the process exists.
+        let alive = unsafe { libc::kill(leftover, 0) } == 0;
+        assert!(!alive, "the profile's leftover {leftover} is still running");
+        let _ = std::fs::remove_file(&pid_file);
+    }
+
+    /// A profile that never finishes is given up on at the deadline, and its process is stopped.
+    #[test]
+    #[cfg(unix)]
+    fn a_shell_that_never_finishes_is_given_up_on() {
+        let shell = a_shell("hangs", "sleep 60");
+        let started = std::time::Instant::now();
+        let problem = read_a_shell(&shell.to_string_lossy(), std::time::Duration::from_secs(1))
+            .expect_err("nothing was written");
+        assert!(problem.contains("did not finish"), "{problem}");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(4),
+            "took {:?}",
+            started.elapsed()
+        );
+    }
+
+    /// The shell runs in a session of its own, so it has no controlling terminal: `/dev/tty` cannot be opened,
+    /// and an interactive shell cannot stop the window or whoever launched it with `SIGTTIN`.
+    #[test]
+    #[cfg(unix)]
+    fn the_shell_has_no_controlling_terminal() {
+        let shell = a_shell(
+            "asks-for-the-terminal",
+            &format!(
+                "if : </dev/tty 2>/dev/null; then t=yes; else t=no; fi\nprintf '{MARKER}\\0TTY=%s\\0' \"$t\""
+            ),
+        );
+        let read = read_a_shell(&shell.to_string_lossy(), std::time::Duration::from_secs(10))
+            .expect("the script answers");
+        assert_eq!(read, vec![("TTY".to_owned(), "no".to_owned())]);
     }
 
     #[test]

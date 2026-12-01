@@ -2911,6 +2911,20 @@ its own custom layout (same behavior as if they were open in different windows).
   in that folder ask for `acceptEdits` (`AgentChat::bypass_refused`, `instead_of_a_refused_bypass`), kept for the
   life of the window only. `tasks/task-2737-claude-bypass-refused-tdd.md` has the measurements.
 
+## What `task-3105` changed (GitHub issue 5)
+
+- **The login shell probe runs in a session of its own** (`login_shell::read_a_shell`, `setsid` before `exec`), so
+  an interactive shell has no controlling terminal and cannot stop the window or its caller with `SIGTTIN`.
+  Everything left in that session is stopped with `killpg` when the shell ends, and its output is collected as it
+  arrives and waited for at most `AFTER_THE_SHELL` after the shell ends, never read to the end of the pipe: a zsh
+  profile left a subshell and `gitstatusd` holding the pipe, and the first read then never finished.
+- **`unluminous-cli launch` starts the window detached** (`client::detach`: `setsid`, no inherited standard
+  streams), the way `open -a` does.
+- **A turn that hears nothing from its agent for `agent_chat::QUIET_FOR` (five minutes) says so**: `state` answers
+  `quietSeconds`, `loginShell` and a `problem` sentence, and the pane raises it once as a notice. The turn is not
+  stopped, because a tool running a long command is quiet too. A login shell that could not be read is said once
+  as a notice when an agent starts.
+
 ## What `task-2392` changed, and the rules it left
 
 - **An endpoint has a mode, in the agent's own words** (`Provider::mode`, `ai.provider.<n>.mode`), chosen from

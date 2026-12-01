@@ -78,6 +78,14 @@ pub const VOICE: &str = "voice:";
 /// directories, and the commonest thing to happen next is an install finishing.
 pub const READINESS: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// How long a turn may hear nothing from its agent before the pane says so (`task-3105`, GitHub issue 5).
+///
+/// A command line agent writes nothing while one of its own tools runs, so a long build is quiet as well, and
+/// this is a sentence rather than a failure: the turn is not stopped. What was reported was a turn that sat in
+/// `waiting-for-tools` with `problem` empty for good, so a client driving the window could not tell it from
+/// slow work. Five minutes is longer than most single commands an agent runs.
+pub const QUIET_FOR: std::time::Duration = std::time::Duration::from_secs(300);
+
 /// The plugin's own settings, in `plugins/agent-chat/settings.conf` beside its manifest.
 ///
 /// Read by the same `store::Values` the window's own settings are read by, in the same
@@ -911,6 +919,12 @@ pub struct AgentChat {
     /// [`unluminous_chat::agent::INSTEAD_OF_BYPASS`] (`task-2737`). Not written down, so a policy that is lifted
     /// takes effect at the next start.
     pub bypass_refused: Vec<Option<PathBuf>>,
+    /// When the turn in flight last heard anything from the agent, or was sent. See [`AgentChat::stalled`].
+    heard_at: Option<std::time::Instant>,
+    /// Whether the turn in flight has already raised the notice that it has gone quiet.
+    told_quiet: bool,
+    /// Whether this pane has already said that the login shell could not be read.
+    told_login_shell: bool,
 }
 
 /// The request that runs `voice <verb> [state]` through `UnluminousApp::run_cli`. `task-2290`.
@@ -1036,6 +1050,9 @@ impl AgentChat {
             shapes_taken: None,
             dictating: None,
             bypass_refused: Vec::new(),
+            heard_at: None,
+            told_quiet: false,
+            told_login_shell: false,
         }
     }
 
@@ -1911,7 +1928,10 @@ impl AgentChat {
             self.session.reply(unluminous_chat::Reply::Failed(why));
             return;
         }
+        self.heard_at = Some(std::time::Instant::now());
+        self.told_quiet = false;
         if provider.is_a_program() {
+            self.say_the_login_shell_problem();
             let ask = self.what_to_ask_the_agent();
             let provider = self.instead_of_a_refused_bypass(provider, &ask);
             self.client.ask(&provider, ask);
@@ -1929,6 +1949,65 @@ impl AgentChat {
             true,
         );
         self.client.send(provider, body.to_string(), true, &Self::the_environment());
+    }
+
+    /// How long the turn in flight has heard nothing from its agent, or `None` when no turn is in flight.
+    pub fn quiet_for(&self) -> Option<std::time::Duration> {
+        match self.session.is_busy() {
+            true => self.heard_at.map(|heard| heard.elapsed()),
+            false => None,
+        }
+    }
+
+    /// The sentence for a turn that has heard nothing from its agent for [`QUIET_FOR`] while nothing is waiting
+    /// for the person, or `None`. `state` answers it as `problem` and the pane raises it once as a notice.
+    pub fn stalled(&self) -> Option<String> {
+        let quiet = self.quiet_for()?;
+        if quiet < QUIET_FOR || !self.session.asking.is_empty() {
+            return None;
+        }
+        Some(Self::quiet_sentence(quiet.as_secs(), crate::services::login_shell::problem()))
+    }
+
+    /// The words for a quiet turn. Pure, so a test can read them without waiting five minutes.
+    pub fn quiet_sentence(seconds: u64, login_shell: Option<String>) -> String {
+        let mut text = format!(
+            "The agent has written nothing for {} minutes. A tool running a long command is quiet too; if nothing              is running, the agent may be waiting for something it cannot get, and Stop ends the turn.",
+            seconds / 60
+        );
+        if let Some(why) = login_shell {
+            text.push_str(&format!(" The login shell could not be read: {why}"));
+        }
+        text
+    }
+
+    /// Raise the quiet turn's notice, once a turn.
+    fn say_a_quiet_turn(&mut self) {
+        if self.told_quiet {
+            return;
+        }
+        if let Some(text) = self.stalled() {
+            self.told_quiet = true;
+            self.asking
+                .push(Request::Notice { text, kind: crate::components::toast::Kind::Problem });
+        }
+    }
+
+    /// Say once, as a notice, that the person's login shell could not be read, because the agent is then
+    /// started with what this process has rather than what their profile sets (GitHub issue 5).
+    fn say_the_login_shell_problem(&mut self) {
+        if self.told_login_shell {
+            return;
+        }
+        if let Some(why) = crate::services::login_shell::problem() {
+            self.told_login_shell = true;
+            self.asking.push(Request::Notice {
+                text: format!(
+                    "The login shell could not be read, so the agent was started with this window's own                      environment rather than what your profile sets: {why}"
+                ),
+                kind: crate::components::toast::Kind::Problem,
+            });
+        }
     }
 
     /// The row a turn runs, with `acceptEdits` in place of `bypassPermissions` where Claude Code has refused the
@@ -2246,6 +2325,10 @@ impl AgentChat {
     fn take_the_replies(&mut self) -> bool {
         let replies = self.client.take();
         let anything = !replies.is_empty();
+        if anything {
+            self.heard_at = Some(std::time::Instant::now());
+            self.told_quiet = false;
+        }
         let mut ask_again = false;
         for reply in replies {
             // **An agent that no longer has the session is asked again with the conversation written out**
@@ -2818,7 +2901,11 @@ impl UiProvider for AgentChat {
                 "characters": self.session.chat.last().map(|last| last.text().len()).unwrap_or(0),
                 // How many questions are waiting their turn behind this answer. `task-2060`.
                 "queued": self.queued.len(),
-                "problem": self.problem,
+                "problem": self.problem.clone().or_else(|| self.stalled()),
+                // How long the turn in flight has heard nothing from its agent, and why the login shell could
+                // not be read, if it could not (`task-3105`).
+                "quietSeconds": self.quiet_for().map(|quiet| quiet.as_secs()),
+                "loginShell": crate::services::login_shell::problem(),
                 // How the turn started: `resume`, `fresh`, `replay`, or `retried` after the agent refused to
                 // resume (`task-2285`).
                 "restore": self.restored,
@@ -3012,7 +3099,9 @@ impl UiProvider for AgentChat {
 
     fn catch_up(&mut self) -> bool {
         let ticket = self.follow_the_ticket();
-        self.take_the_replies() | ticket
+        let replies = self.take_the_replies();
+        self.say_a_quiet_turn();
+        replies | ticket
     }
 
     fn asking(&mut self) -> Vec<Request> {
@@ -3414,6 +3503,39 @@ mod tests {
         assert!(problem.contains("codex"), "{problem}");
         configuration.choose("codex").expect("chosen");
         assert_eq!(configuration.provider().expect("one").name, "codex");
+    }
+
+    /// GitHub issue 5 (`task-3105`): a turn that hears nothing from its agent for [`QUIET_FOR`] says so in
+    /// `state`'s `problem` and once as a notice, and a turn that hears something stops saying it.
+    #[test]
+    fn a_turn_that_hears_nothing_for_five_minutes_says_so() {
+        let mut chat = opened("quiet");
+        assert_eq!(chat.stalled(), None, "nothing is in flight");
+        chat.session.ask(Message::said(0, Role::User, "List the files."));
+        chat.heard_at = Some(std::time::Instant::now());
+        assert_eq!(chat.stalled(), None, "the turn has only just been sent");
+        chat.heard_at =
+            std::time::Instant::now().checked_sub(QUIET_FOR + std::time::Duration::from_secs(1));
+        let said = chat.stalled().expect("five minutes of nothing");
+        assert!(said.contains("written nothing for 5 minutes"), "{said}");
+        let state = chat.command("state", &[]).expect("state answers");
+        assert_eq!(state.value["problem"].as_str(), Some(said.as_str()));
+        assert!(state.value["quietSeconds"].as_u64().is_some_and(|quiet| quiet >= 300));
+        chat.say_a_quiet_turn();
+        chat.say_a_quiet_turn();
+        let notices = chat
+            .asking
+            .iter()
+            .filter(|request| matches!(request, Request::Notice { text, .. } if text == &said))
+            .count();
+        assert_eq!(notices, 1, "the notice is raised once a turn");
+        chat.session.reply(unluminous_chat::Reply::Text("Here they are.".to_owned()));
+        chat.heard_at = Some(std::time::Instant::now());
+        assert_eq!(chat.stalled(), None, "the agent spoke");
+        let with_the_shell =
+            AgentChat::quiet_sentence(600, Some("zsh -ilc was stopped".to_owned()));
+        assert!(with_the_shell.contains("10 minutes"), "{with_the_shell}");
+        assert!(with_the_shell.contains("zsh -ilc was stopped"), "{with_the_shell}");
     }
 
     #[test]
