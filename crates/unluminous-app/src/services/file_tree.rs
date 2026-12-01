@@ -33,6 +33,9 @@ pub struct Entry {
     /// Why it cannot be opened, when it cannot, so the row can say which reason it is.
     pub refusal: Option<Refusal>,
     pub expanded: bool,
+    /// Where a symbolic link points, as the link itself says it, or `None` when this entry is not a link.
+    /// The row shows it when the pointer rests on it, so a linked folder can be told from a real one.
+    pub link: Option<PathBuf>,
     /// The children of a directory, or `None` when they have not been read yet.
     pub children: Option<Vec<Entry>>,
 }
@@ -45,7 +48,7 @@ impl Entry {
     /// its own `metadata` call and then, for a name with an unknown extension, **opens the file and reads
     /// it**. That is what froze the window on a large folder and hung on `/dev`, where a read from a FIFO
     /// never returns.
-    fn new(path: PathBuf, kind: Kind, size: Option<u64>) -> Self {
+    fn new(path: PathBuf, kind: Kind, size: Option<u64>, link: Option<PathBuf>) -> Self {
         let name = path
             .file_name()
             .and_then(|name| name.to_str())
@@ -57,7 +60,7 @@ impl Entry {
             false => file_kind::openable_in_a_listing(&path, kind, size).err(),
         };
         let openable = !is_directory && refusal.is_none();
-        Self { path, name, is_directory, openable, refusal, expanded: false, children: None }
+        Self { path, name, is_directory, openable, refusal, expanded: false, link, children: None }
     }
 }
 
@@ -478,13 +481,20 @@ fn walk_files(root: &Path, depth: usize, ignores: &Ignores) -> Walked {
                 Err(_) => String::new(),
             };
             if entry.is_directory {
+                // A linked folder is listed and opens out in the tree, and the search walk does not go
+                // into it (GitHub issue 6). That is ripgrep's rule and the code index's, so `Go to File`
+                // and `Find in Files` agree with `search`, and a link to a folder above it cannot walk
+                // the same files over and over until the depth runs out.
+                if entry.link.is_some() {
+                    continue;
+                }
                 // `.gitignore` first, and the three build folder names only where the project has
                 // not said -- which is what `skips_folder` decides. `task-1804` §7.3.
                 if !relative.is_empty() && ignores.skips_folder(&relative, &entry.name) {
                     continue;
                 }
                 walk(root, &entry.path, remaining - 1, ignores, out);
-            } else if entry.refusal != Some(Refusal::NotAFile) {
+            } else if !matches!(entry.refusal, Some(Refusal::NotAFile | Refusal::BrokenLink)) {
                 // Regular files only. A device, a pipe or a socket is drawn in the explorer because the
                 // panel is a picture of the folder, and it is not a file anybody searches for by name.
                 if !relative.is_empty() && ignores.ignores(&relative, false) {
@@ -520,8 +530,15 @@ fn walk_files(root: &Path, depth: usize, ignores: &Ignores) -> Walked {
 /// **listed and not openable**, because the explorer is a picture of the folder and hiding most of one is
 /// what this file's own opening comment refuses to do.
 ///
-/// `DirEntry::metadata` does not follow symlinks, which is exactly what `DirEntry::file_type` did not do
-/// either, so a link to a folder is drawn as an entry rather than opened out, as it always was.
+/// ## A symbolic link is what it points at
+///
+/// `DirEntry::metadata` does not follow a symbolic link, so a link to a folder used to be listed as
+/// something that is not a file: no triangle, and a click did nothing (GitHub issue 6). A link is now asked
+/// about with `std::fs::metadata`, which follows it, so a link to a folder is a folder and a link to a file
+/// is a file. That is a second call for a link and for nothing else. A link whose target is not there is a
+/// [`Kind::BrokenLink`], which says so rather than calling it a device. A folder that links to one above it
+/// opens out one level for each click, because a folder is read only when it is opened.
+///
 /// The two folders the explorer never lists.
 const HIDDEN: [&str; 2] = [".git", ".unluminous"];
 
@@ -549,15 +566,26 @@ fn read_directory(path: &Path) -> std::io::Result<Vec<Entry>> {
         }
         // A child whose metadata cannot be read at all is listed as something that is not a file, which is
         // the honest answer: something is there and Unluminous cannot say what.
-        let (kind, size) = match entry.metadata() {
+        let is_link = entry.file_type().is_ok_and(|kind| kind.is_symlink());
+        let described = match is_link {
+            true => std::fs::metadata(&path),
+            false => entry.metadata(),
+        };
+        let (kind, size) = match described {
             Ok(data) if data.is_dir() => (Kind::Directory, None),
             Ok(data) if data.is_file() => (Kind::File, Some(data.len())),
             Ok(_) => (Kind::Other, None),
+            Err(_) if is_link => (Kind::BrokenLink, None),
             Err(_) => (Kind::Other, None),
         };
+        // What the link says, which may be relative to the folder it is in. Read only for a link.
+        let link = match is_link {
+            true => Some(std::fs::read_link(&path).unwrap_or_default()),
+            false => None,
+        };
         match kind {
-            Kind::Directory => directories.push(Entry::new(path, kind, size)),
-            _ => files.push(Entry::new(path, kind, size)),
+            Kind::Directory => directories.push(Entry::new(path, kind, size, link)),
+            _ => files.push(Entry::new(path, kind, size, link)),
         }
     }
     let by_name = |a: &Entry, b: &Entry| a.name.to_lowercase().cmp(&b.name.to_lowercase());
@@ -1112,5 +1140,106 @@ mod tests {
         let tree = FileTree::new(&missing);
         assert!(tree.rows().is_empty());
         assert!(tree.last_error.is_some(), "the reason should be reported");
+    }
+}
+
+/// GitHub issue 6: a symbolic link to a folder was listed as something that is not a file, so it had no
+/// triangle and a click did nothing.
+#[cfg(test)]
+mod tests_links {
+    use super::*;
+
+    /// Make a link to a folder, or answer `false` where this machine does not let a test make one: Windows
+    /// asks for Developer Mode or an administrator before it makes a symbolic link.
+    pub(crate) fn link_folder(target: &Path, link: &Path) -> bool {
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink(target, link);
+        #[cfg(windows)]
+        let made = std::os::windows::fs::symlink_dir(target, link);
+        made.map_err(|error| eprintln!("no symbolic link could be made here: {error}")).is_ok()
+    }
+
+    fn link_file(target: &Path, link: &Path) -> bool {
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink(target, link);
+        #[cfg(windows)]
+        let made = std::os::windows::fs::symlink_file(target, link);
+        made.map_err(|error| eprintln!("no symbolic link could be made here: {error}")).is_ok()
+    }
+
+    fn fresh(name: &str) -> PathBuf {
+        let root = std::env::temp_dir()
+            .join(format!("unluminous-tree-links-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("project")).expect("make the project");
+        std::fs::create_dir_all(root.join("library/inner")).expect("make the library");
+        std::fs::write(root.join("library/lib.rs"), "pub fn f() {}").expect("write lib.rs");
+        std::fs::write(root.join("notes.md"), "# notes").expect("write notes.md");
+        root
+    }
+
+    #[test]
+    fn a_link_to_a_folder_is_a_folder_that_opens_out() {
+        let root = fresh("folder");
+        let project = root.join("project");
+        if !link_folder(&root.join("library"), &project.join("linked-dir")) {
+            let _ = std::fs::remove_dir_all(&root);
+            return;
+        }
+        let mut tree = FileTree::new(&project);
+        let linked = tree.find(&project.join("linked-dir")).expect("the link is listed");
+        assert!(linked.is_directory, "a link to a folder is a folder");
+        assert!(linked.refusal.is_none());
+        assert_eq!(
+            linked.link.as_deref(),
+            Some(root.join("library").as_path()),
+            "it says where it points"
+        );
+
+        tree.toggle(&project.join("linked-dir"));
+        let rows = tree.rows();
+        let names: Vec<&str> = rows.iter().map(|row| row.entry.name.as_str()).collect();
+        assert_eq!(names, ["linked-dir", "inner", "lib.rs"], "it opens out onto what it points at");
+        let lib = tree.find(&project.join("linked-dir").join("lib.rs")).expect("lib.rs is listed");
+        assert!(lib.openable, "and the files in it open");
+        assert!(lib.link.is_none(), "a file inside a linked folder is not itself a link");
+
+        assert!(
+            tree.all_files().is_empty(),
+            "the search walk does not go into a linked folder, which is ripgrep's rule"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_link_to_a_file_opens_and_a_broken_link_says_it_is_broken() {
+        let root = fresh("file");
+        let project = root.join("project");
+        if !link_file(&root.join("notes.md"), &project.join("linked.md")) {
+            let _ = std::fs::remove_dir_all(&root);
+            return;
+        }
+        assert!(link_file(&root.join("gone.md"), &project.join("broken.md")));
+        let tree = FileTree::new(&project);
+
+        let linked = tree.find(&project.join("linked.md")).expect("the link is listed");
+        assert!(!linked.is_directory);
+        assert!(linked.openable, "a link to a text file opens");
+        assert!(linked.link.is_some());
+
+        let broken = tree.find(&project.join("broken.md")).expect("a broken link is still listed");
+        assert!(!broken.openable);
+        assert_eq!(
+            broken.refusal,
+            Some(Refusal::BrokenLink),
+            "it says it is broken, not that it is a device"
+        );
+
+        assert_eq!(
+            tree.all_files(),
+            [project.join("linked.md")],
+            "only the link that works is searched"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

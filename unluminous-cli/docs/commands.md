@@ -4434,7 +4434,7 @@ unluminous-cli explorer collapse
 unluminous-cli explorer tree [--limit <number>]
 ```
 
-The rows the explorer is showing, in order, with the depth of each and whether it is a folder.
+The rows the explorer is showing, in order, with the depth of each, whether it is a folder, and where a symbolic link points.
 
 - `--limit <number>` — At most this many rows. 200 by default.
 

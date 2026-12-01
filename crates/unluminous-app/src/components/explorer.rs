@@ -468,7 +468,7 @@ pub fn show(
                     None,
                 )
                 .err();
-                let row = file_row(ui, path, depth, view, refusal, decorate(path));
+                let row = file_row(ui, path, depth, view, refusal, None, decorate(path));
                 row.collect(path, false, &mut drawn, &mut carried, &mut released);
                 row.apply(&mut outcome, path, false);
             }
@@ -517,6 +517,7 @@ pub fn show(
                         row.depth,
                         view,
                         row.entry.refusal,
+                        row.entry.link.as_deref(),
                         decorate(&row.entry.path),
                     );
                     clicked.collect(
@@ -917,6 +918,16 @@ fn name_that_fits(
     ui.painter().crisp_layout_job(job)
 }
 
+/// What a row that is a symbolic link says under the pointer: where it points, then why it cannot be
+/// opened when it cannot.
+fn link_hint(link: &std::path::Path, refusal: Option<Refusal>) -> String {
+    let target = format!("Link to {}", link.display());
+    match refusal {
+        Some(refusal) => format!("{target}. {}", refusal.reason()),
+        None => target,
+    }
+}
+
 /// A folder row: a triangle that points down when open, then the name.
 fn folder_row(
     ui: &mut egui::Ui,
@@ -927,6 +938,10 @@ fn folder_row(
     let name = &entry.name;
     let row = allocate_row(ui, view.at(size::ROW));
     let response = ui.interact(row, ui.id().with(("folder", name, depth)), Sense::click_and_drag());
+    // A linked folder says where it points when the pointer rests on it (GitHub issue 6).
+    if let Some(link) = &entry.link {
+        response.clone().with_hint(link_hint(link, None));
+    }
     let pill = row.shrink2(Vec2::new(view.at(8.0), 1.0));
     let selected = view.selected == Some(entry.path.as_path());
     let chosen = view.chosen.contains(&entry.path);
@@ -995,6 +1010,7 @@ fn file_row(
     depth: usize,
     view: View,
     refusal: Option<Refusal>,
+    link: Option<&std::path::Path>,
     decoration: Decoration,
 ) -> RowClick {
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
@@ -1004,9 +1020,16 @@ fn file_row(
     // (`task-2270`), and it takes a right click and can be carried like any other row.
     let openable = refusal.is_none();
     let response = ui.interact(row, ui.id().with(("file", path)), Sense::click_and_drag());
-    if let Some(refusal) = refusal {
-        // The row says which of the two reasons it is: the file is not text, or it is too large.
-        response.clone().with_hint(refusal.reason());
+    match (link, refusal) {
+        // A link says where it points, and a broken one says that too (GitHub issue 6).
+        (Some(link), refusal) => {
+            response.clone().with_hint(link_hint(link, refusal));
+        }
+        // The row says which of the reasons it is: the file is not text, or it is too large.
+        (None, Some(refusal)) => {
+            response.clone().with_hint(refusal.reason());
+        }
+        (None, None) => {}
     }
     let open = view.current == Some(path);
     let selected = view.selected == Some(path);

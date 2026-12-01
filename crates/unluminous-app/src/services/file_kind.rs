@@ -207,6 +207,8 @@ pub enum Refusal {
     /// It is not a file at all: a device, a pipe, a socket. Listed, because the explorer is a picture of
     /// the folder, and never opened — opening a FIFO with no writer blocks for ever.
     NotAFile,
+    /// It is a symbolic link, and what it points at is not there.
+    BrokenLink,
 }
 
 impl Refusal {
@@ -218,6 +220,7 @@ impl Refusal {
             Refusal::NotAFile => {
                 "This is not a file. It is a device, a pipe or a socket, and Unluminous opens files."
             }
+            Refusal::BrokenLink => "This is a link, and what it points at is not there.",
         }
     }
 }
@@ -225,14 +228,16 @@ impl Refusal {
 /// What a directory entry is, as the directory read itself described it.
 ///
 /// A directory read already knows this, so nothing that has one needs to ask the file system again.
-/// Symlinks are not followed, which is what `std::fs::DirEntry::file_type` does and what the explorer has
-/// always done: a link to a folder is drawn as an entry rather than opened out.
+/// A symbolic link is described by what it points at, so a link to a folder is a folder and opens out, and a
+/// link to a file is a file. A link whose target is not there is a [`Kind::BrokenLink`] (GitHub issue 6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Directory,
     File,
     /// Anything else: a character or block device, a FIFO, a socket.
     Other,
+    /// A symbolic link whose target cannot be reached: it was removed, or it never existed.
+    BrokenLink,
 }
 
 /// Whether Unluminous can open this entry, decided from its name, its kind and its size alone.
@@ -251,6 +256,7 @@ pub fn openable_in_a_listing(path: &Path, kind: Kind, size: Option<u64>) -> Resu
     match kind {
         Kind::Directory => Ok(()),
         Kind::Other => Err(Refusal::NotAFile),
+        Kind::BrokenLink => Err(Refusal::BrokenLink),
         Kind::File => {
             if size.is_some_and(|length| length > SIZE_LIMIT) {
                 return Err(Refusal::TooLarge);

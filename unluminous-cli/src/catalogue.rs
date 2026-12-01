@@ -3714,7 +3714,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         area: "explorer",
         verb: "tree",
-        summary: "The rows the explorer is showing, in order, with the depth of each and whether it is a folder.",
+        summary: "The rows the explorer is showing, in order, with the depth of each, whether it is a folder, and where a symbolic link points.",
         arguments: NO_ARGUMENTS,
         flags: &[whole_option("limit", "number", "At most this many rows. 200 by default.")],
         examples: &["unluminous-cli explorer tree --json"],

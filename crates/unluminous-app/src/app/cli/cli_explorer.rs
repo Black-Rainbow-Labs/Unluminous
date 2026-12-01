@@ -731,6 +731,8 @@ impl UnluminousApp {
                     "folder": row.entry.is_directory,
                     "expanded": row.entry.expanded,
                     "openable": row.entry.openable,
+                    "link": row.entry.link.as_ref().map(|link| link.to_string_lossy()),
+                    "broken": row.entry.refusal == Some(crate::services::file_kind::Refusal::BrokenLink),
                 })
             })
             .collect();
