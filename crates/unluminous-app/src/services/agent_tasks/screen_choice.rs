@@ -67,9 +67,66 @@ pub fn comment_for(choice: &Choice, key: &str) -> String {
         false => format!("```\n{}\n```\n\n", choice.context.join("\n")),
     };
     format!(
-        "{WAITING} \u{b7} {asked}\n\n{context}{}\n\nChoose below, on the Chat tab, or with `plugins run agent-tasks choice {key} <number>`.",
+        "{WAITING} \u{b7} {asked}\n\n{context}{}\n\nChoose below, on the card or the Chat tab, reply `allow`, `always` or `deny`, or run `plugins run agent-tasks choice {key} <number>`.",
         options.join("\n")
     )
+}
+
+/// The option a word answers on a permission menu (`task-3153`), counted from 0, or `None` when the word is not one
+/// of the three or the menu has no such option. `allow` (or `yes`) is the first option that starts with "Yes" and
+/// says nothing about the future; `always` is the one that says "don't ask again" or "always"; `deny` (or `no`) is the
+/// first that starts with "No". This is how a card's buttons and a comment that says `allow` answer Claude Code's
+/// own menu in a ticket's terminal.
+/// @param choice - the menu
+/// @param word - what the person said
+pub fn option_for_word(choice: &Choice, word: &str) -> Option<usize> {
+    let options: Vec<String> = choice.options.iter().map(|option| option.to_lowercase()).collect();
+    let forever = |option: &str| {
+        option.contains("don't ask again")
+            || option.contains("don\u{2019}t ask again")
+            || option.contains("do not ask again")
+            || option.contains("always")
+            || option.contains("for this session")
+    };
+    match answer_in_a_comment(word)? {
+        "allow" => options
+            .iter()
+            .position(|option| option.starts_with("yes") && !forever(option))
+            .or_else(|| options.iter().position(|option| option.starts_with("yes"))),
+        "always" => options.iter().position(|option| option.starts_with("yes") && forever(option)),
+        _ => options.iter().position(|option| option.starts_with("no")),
+    }
+}
+
+/// The word in a person's comment that answers a waiting menu, when the whole comment is one of them: `allow`,
+/// `always` or `deny`, with `yes` and `no` read as the first and the last.
+/// @param body - the comment
+pub fn answer_in_a_comment(body: &str) -> Option<&'static str> {
+    match body.trim().trim_end_matches(['.', '!']).to_lowercase().as_str() {
+        "allow" | "yes" | "approve" => Some("allow"),
+        "always" | "always allow" => Some("always"),
+        "deny" | "no" | "reject" => Some("deny"),
+        _ => None,
+    }
+}
+
+/// The person's reply that answers the newest waiting menu among `comments`, oldest first, as its id and the word it
+/// says, or `None` (`task-3153`). Only a comment by a person, after the comment that asked, and not in `acted_on`.
+/// @param comments - the ticket's comments, oldest first
+/// @param acted_on - the replies already used
+pub fn the_reply(
+    comments: &[super::model::Comment],
+    acted_on: &[i64],
+) -> Option<(i64, &'static str)> {
+    let asked = comments.iter().rposition(|comment| comment.body.starts_with(WAITING))?;
+    if comments[asked..].iter().any(|comment| comment.body.starts_with(ANSWERED)) {
+        return None;
+    }
+    comments[asked + 1..]
+        .iter()
+        .filter(|comment| comment.author == super::model::Author::Human)
+        .filter(|comment| !acted_on.contains(&comment.id))
+        .find_map(|comment| answer_in_a_comment(&comment.body).map(|word| (comment.id, word)))
 }
 
 /// The comment posted when `option` was chosen.
@@ -371,6 +428,50 @@ mod tests {
         assert!(the_newest_is_waiting(["hello", body.as_str()].into_iter()));
         assert!(!the_newest_is_waiting([body.as_str(), answered.as_str(), "thanks"].into_iter()));
         assert!(!the_newest_is_waiting(["nothing about a menu"].into_iter()));
+    }
+
+    /// `task-3153`: `allow`, `always` and `deny`, on a card's buttons or as a reply on the ticket, name the options of
+    /// Claude Code's permission menu.
+    #[test]
+    fn allow_always_and_deny_name_the_options_of_a_permission_menu() {
+        let choice = Choice {
+            question: "Do you want to proceed?".to_owned(),
+            options: vec![
+                "Yes".to_owned(),
+                "Yes, and don't ask again for mcp__unluminous__unluminous_git commands in /a/project".to_owned(),
+                "No, and tell Claude what to do differently (esc)".to_owned(),
+            ],
+            cursor: 0,
+            context: Vec::new(),
+        };
+        assert_eq!(option_for_word(&choice, "allow"), Some(0));
+        assert_eq!(option_for_word(&choice, "Always"), Some(1));
+        assert_eq!(option_for_word(&choice, "deny."), Some(2));
+        assert_eq!(option_for_word(&choice, "maybe"), None);
+        let two = Choice { options: vec!["Yes".to_owned(), "No".to_owned()], ..choice.clone() };
+        assert_eq!(option_for_word(&two, "always"), None, "nothing to always allow");
+
+        let comment = |id: i64, author: super::super::model::Author, body: &str| super::super::model::Comment {
+            id,
+            task_id: 1,
+            author,
+            body: body.to_owned(),
+            created_at: String::new(),
+        };
+        use super::super::model::Author;
+        let asked = comment_for(&choice, "task-1");
+        let comments = vec![
+            comment(1, Author::Human, "allow"),
+            comment(2, Author::System, &asked),
+            comment(3, Author::Claude, "deny"),
+            comment(4, Author::Human, "Allow"),
+        ];
+        assert_eq!(the_reply(&comments, &[]), Some((4, "allow")), "a person, after the question");
+        assert_eq!(the_reply(&comments, &[4]), None, "acted on once");
+        let mut answered = comments.clone();
+        answered.push(comment(5, Author::System, &answered_comment("Yes")));
+        answered.push(comment(6, Author::Human, "deny"));
+        assert_eq!(the_reply(&answered, &[]), None, "the question was answered already");
     }
 
     /// `task-2392`: the lines Claude Code draws above a menu's question, the tool and the command it would run,

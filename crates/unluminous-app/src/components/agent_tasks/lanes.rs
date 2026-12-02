@@ -60,6 +60,13 @@ fn cards_tall(heights: &[f32], look: &Look<'_>) -> f32 {
     }
 }
 
+/// How much taller a card is while its agent waits on a permission menu (`task-3153`): a line saying so and a
+/// row of Allow, Always and Deny, in points before the zoom.
+const APPROVAL_STRIP: f32 = 66.0;
+
+/// The words a card's approval buttons send as `choice <key> <word>`, and what each button says.
+const APPROVAL_ANSWERS: [(&str, &str); 3] = [("allow", "Allow"), ("always", "Always"), ("deny", "Deny")];
+
 /// A card's title, with `Waiting for you` in front while its agent is stopped on a menu in its terminal, such
 /// as a permission prompt (`task-3135`), so a ticket that is waiting does not look like one that is working.
 fn shown_title(board: &AgentTasks, task: &Task) -> String {
@@ -180,6 +187,8 @@ pub fn show(
     let card_width = lane_width - LANE_PAD * scale * 2.0;
     let mut to_open = None;
     let mut to_act: Option<(&'static str, String)> = None;
+    // A card's Allow, Always or Deny (`task-3153`): the ticket's key and the word `choice` takes.
+    let mut to_answer: Option<(String, &'static str)> = None;
     let mut dragged = None;
     let mut dropped: Option<(Status, i64)> = None;
     // In this `Ui`'s own points, because a board drawn on a canvas node is inside a layer carrying the
@@ -212,12 +221,16 @@ pub fn show(
                     .iter()
                     .filter(|task| arithmetic::matches(task, &query))
                     .map(|task| {
+                        let strip = match board.is_waiting_on_a_menu(task.id) {
+                            true => APPROVAL_STRIP * scale,
+                            false => 0.0,
+                        };
                         rux::components::TaskCard::height_of(
                             ui.painter(),
                             scale,
                             &shown_title(board, task),
                             card_width,
-                        )
+                        ) + strip
                     })
                     .collect()
             })
@@ -366,8 +379,18 @@ pub fn show(
                     .hovered(response.hovered() || dragging == Some(task.id))
                     .chosen(ring == Some((status, row)))
                     .show(&mut inner, at);
+                // **An agent waiting on a permission menu is answered from the card** (`task-3153`), so a waiting
+                // ticket is seen and answered from the board without opening it.
+                let mut answered = false;
+                if board.is_waiting_on_a_menu(task.id) {
+                    if let Some(word) = approval_strip(&mut inner, look, at, height, &task.key) {
+                        to_answer = Some((task.key.clone(), word));
+                        answered = true;
+                    }
+                }
                 if pressed.action {
                     to_act = Some((command, task.key.clone()));
+                } else if answered {
                 } else if response.clicked() {
                     to_open = Some(task.id);
                 }
@@ -454,6 +477,13 @@ pub fn show(
     } else if released {
         board.dragging = None;
     }
+    if let Some((key, word)) = to_answer {
+        match board.command_now("choice", &[key, word.to_owned()]) {
+            Ok(answer) => requests.push(Request::Message(answer.message)),
+            Err(problem) => requests.push(Request::Message(problem)),
+        }
+        requests.push(Request::Repaint);
+    }
     if let Some((command, key)) = to_act {
         match board.command_now(command, &[key]) {
             Ok(answer) => requests.push(Request::Message(answer.message)),
@@ -473,6 +503,47 @@ pub fn show(
         }
     }
     requests
+}
+
+/// The strip a waiting card carries above its foot (`task-3153`): `Approval needed`, and Allow, Always and Deny,
+/// which answer the agent's permission menu in its terminal. Answers the word of the button pressed.
+/// @param rux - the cards' layer
+/// @param look - the pane's look
+/// @param card - the whole card
+/// @param height - the card's height, the strip included
+/// @param key - the ticket's key, which names each button
+fn approval_strip(
+    rux: &mut rux::Rux<'_>,
+    look: &Look<'_>,
+    card: Rect,
+    height: f32,
+    key: &str,
+) -> Option<&'static str> {
+    let zoom = rux.z(1.0);
+    let z = |points: f32| points * zoom;
+    let strip = z(APPROVAL_STRIP);
+    // The foot of a card is laid out from its bottom, so the strip sits where the card grew: above the foot.
+    let top = card.top() + height - strip - z(46.0);
+    let inner_left = card.left() + z(16.0);
+    let inner_right = card.right() - z(16.0);
+    let label_at = Pos2::new(inner_left, top + z(12.0));
+    let style = rux.zs(rux::text::Style::sans(11.5).semibold());
+    let galley = rux.text(style, "Approval needed", look.palette.accent);
+    rux::text::draw_left_capitals(rux.painter(), label_at, galley, style, look.palette.accent);
+    let gap = z(6.0);
+    let width = ((inner_right - inner_left) - gap * 2.0) / 3.0;
+    let mut pressed = None;
+    for (at, (word, label)) in APPROVAL_ANSWERS.iter().enumerate() {
+        let left = inner_left + at as f32 * (width + gap);
+        let button = Rect::from_min_size(Pos2::new(left, top + z(26.0)), Vec2::new(width, z(28.0)));
+        let response = rux::components::PillButton::new(label).show(rux, button);
+        let name = format!("{label} {key}");
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name.clone()));
+        if response.clicked() {
+            pressed = Some(*word);
+        }
+    }
+    pressed
 }
 
 /// The bar along the bottom of a board whose lanes run past the edge: drawn, and dragged to scroll them

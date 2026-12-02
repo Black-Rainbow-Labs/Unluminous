@@ -6354,3 +6354,45 @@ fn a_silent_microphone_offers_the_other_inputs_in_place() {
         "choosing an input closes the silent microphone's dialog"
     );
 }
+
+/// `task-3153`: a ticket whose agent waits on a permission menu says `Approval needed` on its card, with Allow,
+/// Always and Deny, which answer the menu through `choice` without opening the ticket.
+#[test]
+fn a_card_waiting_on_a_permission_menu_has_allow_always_and_deny() {
+    use unluminous_app::services::agent_tasks::screen_choice::Choice;
+    let mut harness = harness("");
+    did(&mut harness, "plugins pane agent-tasks/board --show");
+    did(&mut harness, "plugins run agent-tasks new-task List the branches");
+    steady(&mut harness);
+    let provider = harness.state_mut().plugin_ui.provider("agent-tasks").expect("the board is open");
+    let board = provider
+        .as_any_mut()
+        .and_then(|any| any.downcast_mut::<unluminous_app::services::agent_tasks::AgentTasks>())
+        .expect("the Agent-Tasks provider");
+    board
+        .pretend_a_menu_is_waiting(
+        "task-1",
+        Choice {
+            question: "Do you want to proceed?".to_owned(),
+            options: vec![
+                "Yes".to_owned(),
+                "Yes, and don't ask again for mcp__unluminous__unluminous_git".to_owned(),
+                "No, and tell Claude what to do differently (esc)".to_owned(),
+            ],
+            cursor: 0,
+            context: vec!["mcp__unluminous__unluminous_git".to_owned()],
+        },
+    )
+        .expect("the ticket");
+    steady(&mut harness);
+    harness.snapshot(shot("agent_tasks_card_waiting_for_approval").as_str());
+    for name in ["Allow task-1", "Always task-1", "Deny task-1"] {
+        assert_eq!(harness.get_all_by_label(name).count(), 1, "{name}");
+    }
+    harness.get_by_label("Allow task-1").click();
+    for _ in 0..6 {
+        harness.step();
+    }
+    let said = harness.state().message.clone().unwrap_or_default();
+    assert!(said.contains("task-1"), "the press reached `choice task-1 allow`: {said}");
+}

@@ -446,6 +446,9 @@ pub struct AgentTasks {
     /// and not yet twice, so a menu still being drawn is not posted (`task-2392`).
     menus_posted: Vec<(i64, screen_choice::Choice)>,
     menus_seen: Vec<(i64, screen_choice::Choice)>,
+    /// The comments that answered a waiting menu with `allow`, `always` or `deny` (`task-3153`), so one is acted on
+    /// once.
+    replies_acted_on: Vec<i64>,
     /// When the terminals were last looked at for a menu.
     menus_looked_at: Option<std::time::Instant>,
     store: Option<BoardStore>,
@@ -1324,12 +1327,20 @@ impl AgentTasks {
                     .with(json!({"task": task.key, "options": []})),
             });
         }
+        // `allow`, `always` and `deny` name an option of a permission menu (`task-3153`).
+        let by_word = terminal
+            .choice()
+            .and_then(|choice| screen_choice::option_for_word(&choice, option))
+            .map(|at| at + 1);
         let number = option
             .trim()
             .parse::<usize>()
             .ok()
+            .or(by_word)
             .filter(|number| *number > 0)
-            .ok_or_else(|| format!("`{option}` is not an option number: they start at 1"))?;
+            .ok_or_else(|| {
+                format!("`{option}` is not an option number or allow, always or deny: numbers start at 1")
+            })?;
         let choice = terminal.choose(number - 1)?;
         self.message = format!("{key}: chose {}", choice.options[number - 1]);
         // **Said on the ticket**, under the comment that asked, so the ticket's history says what was decided and
@@ -2541,6 +2552,7 @@ impl AgentTasks {
         }
         moved |= self.follow_the_ticket_chat();
         moved |= self.post_the_menus_waiting();
+        moved |= self.answer_the_replies();
         moved | self.notice_another_window()
     }
 
@@ -2606,6 +2618,45 @@ impl AgentTasks {
             let _ = self.refresh();
         }
         posted
+    }
+
+    /// Answer a waiting menu from a person's reply on the ticket (`task-3153`): a comment that says only `allow`,
+    /// `always` or `deny`, written after the comment that asked, chooses that option in the agent's terminal.
+    /// Looked at when the menus are, twice a second.
+    fn answer_the_replies(&mut self) -> bool {
+        let waiting: Vec<i64> = self.menus_posted.iter().map(|(task, _)| *task).collect();
+        let mut answered = false;
+        for task in waiting {
+            let Some(comments) = self.store().ok().and_then(|store| store.comments(task).ok()) else {
+                continue;
+            };
+            let Some(reply) = screen_choice::the_reply(&comments, &self.replies_acted_on) else {
+                continue;
+            };
+            self.replies_acted_on.push(reply.0);
+            let Some(key) =
+                self.store().ok().and_then(|store| store.task(task).ok().flatten()).map(|card| card.key)
+            else {
+                continue;
+            };
+            match self.answer_a_choice(&key, reply.1) {
+                Ok(_) => answered = true,
+                Err(problem) => self.message = format!("{key}: the reply `{}` was not used: {problem}", reply.1),
+            }
+        }
+        answered
+    }
+
+    /// Mark `task` as waiting on `choice` as though its agent had stopped on that menu, for a test whose window has
+    /// no agent running (`task-3153`). The card then draws its approval strip.
+    /// @param key - the ticket's key
+    /// @param choice - the menu
+    #[doc(hidden)]
+    pub fn pretend_a_menu_is_waiting(&mut self, key: &str, choice: screen_choice::Choice) -> Result<(), String> {
+        let task = self.by_key(key)?.id;
+        self.menus_posted.retain(|(id, _)| *id != task);
+        self.menus_posted.push((task, choice));
+        Ok(())
     }
 
     /// Whether the agent of `task` is stopped on a menu in its terminal, such as a permission prompt, which this
