@@ -100,8 +100,18 @@ fn a_refused_bypass_is_said_once_and_later_turns_ask_for_accept_edits() {
     chat.draft = "Edit the file.".to_owned();
     chat.send().expect("sent");
     until_the_turn_ends(&mut chat, 30);
-    let notices: Vec<String> = chat
-        .asking()
+    let asked = chat.asking();
+    // `task-3153`: the rule that allows every Unluminous tool is offered beside the notice.
+    let offers: Vec<&Vec<(String, Vec<String>)>> = asked
+        .iter()
+        .filter_map(|request| match request {
+            Request::Offer { buttons, .. } => Some(buttons),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(offers.len(), 1, "{asked:?}");
+    assert_eq!(offers[0][0].1, vec!["allow-unluminous".to_owned()]);
+    let notices: Vec<String> = asked
         .into_iter()
         .filter_map(|request| match request {
             Request::Notice { text, .. } => Some(text),
@@ -146,4 +156,19 @@ fn a_row_that_names_its_own_mode_is_left_alone() {
     assert_eq!(chat.instead_of_a_refused_bypass(&planned, &ask).mode, "plan");
     let elsewhere = unluminous_chat::Ask { folder: Some(PathBuf::from("/b")), ..ask };
     assert_eq!(chat.instead_of_a_refused_bypass(&claude, &elsewhere).mode, "");
+}
+
+/// `task-3153`: `allow-unluminous` writes the rule into the chat folder's local Claude Code settings, and the offer
+/// is not made again once the folder holds it.
+#[test]
+fn allow_unluminous_writes_the_rule_and_the_offer_goes() {
+    let folder = std::env::temp_dir().join(format!("unluminous-allow-chat-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).expect("a folder");
+    assert!(AgentChat::allow_unluminous_offer(Some(&folder)).is_some());
+    let answer = AgentChat::allow_unluminous_in(&folder).expect("written");
+    assert_eq!(answer.value["changed"], true);
+    assert!(crate::services::claude_allow::is_allowed(&folder));
+    assert!(AgentChat::allow_unluminous_offer(Some(&folder)).is_none());
+    assert_eq!(AgentChat::allow_unluminous_in(&folder).expect("read").value["changed"], false);
+    let _ = std::fs::remove_dir_all(&folder);
 }

@@ -135,6 +135,24 @@ impl UnluminousApp {
             }
             Act::RunSetup => self.act_on_the_setup_notice(true),
             Act::DeclineSetup => self.act_on_the_setup_notice(false),
+            Act::PluginCommand { plugin, words } => self.run_a_plugins_offer(&plugin, &words),
+        }
+    }
+
+    /// A button on a plugin's offer (`task-3153`): one of its own commands, run as `plugins run` runs it, and what
+    /// it answered said in the status bar, or as a problem when it was refused.
+    /// @param plugin - the plugin's id
+    /// @param words - the command and its arguments
+    pub(crate) fn run_a_plugins_offer(&mut self, plugin: &str, words: &[String]) {
+        let Some((command, arguments)) = words.split_first() else { return };
+        let answer = match self.plugin_ui.provider(plugin) {
+            Some(provider) => provider.command(command, arguments),
+            None => Err(format!("the {plugin} plugin is not open")),
+        };
+        match answer {
+            Ok(answer) if !answer.message.is_empty() => self.toasts.say(answer.message, Kind::Done),
+            Ok(_) => {}
+            Err(problem) => self.toasts.say(problem, Kind::Problem),
         }
     }
 

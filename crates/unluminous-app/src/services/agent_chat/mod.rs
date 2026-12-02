@@ -2100,12 +2100,48 @@ impl AgentChat {
             );
         }
         match asking {
-            true => text.push_str(" What the mode does not allow is asked about here."),
+            true => text.push_str(&format!(
+                " What the mode does not allow is asked about here: {}, unless an allow rule names it.",
+                crate::services::claude_allow::ASKED_ABOUT
+            )),
             false => text.push_str(
                 " What the mode does not allow is refused: turn on \"Ask me before what it may not do\" in Settings -> Agent-Chat to be asked instead.",
             ),
         }
         text
+    }
+
+    /// The offer to allow every Unluminous MCP tool in `folder`, or `None` when there is no folder or it allows them
+    /// already (`task-3153`). Its button runs this plugin's `allow-unluminous`.
+    /// @param folder - the folder the agent runs in
+    pub fn allow_unluminous_offer(folder: Option<&std::path::Path>) -> Option<Request> {
+        let folder = folder?;
+        if crate::services::claude_allow::is_allowed(folder) {
+            return None;
+        }
+        Some(Request::Offer {
+            text: format!(
+                "Every Unluminous tool will ask before it runs. Allow them all in {} by adding {} to its                  .claude/settings.local.json?",
+                folder.display(),
+                crate::services::claude_allow::RULE
+            ),
+            buttons: vec![("Allow Unluminous Tools".to_owned(), vec!["allow-unluminous".to_owned()])],
+        })
+    }
+
+    /// Write the rule that allows every Unluminous MCP tool into `folder`'s local Claude Code settings, and say so.
+    /// @param folder - the folder the agent runs in
+    pub fn allow_unluminous_in(folder: &std::path::Path) -> Result<Answer, String> {
+        let (file, changed) = crate::services::claude_allow::allow_the_unluminous_server(folder)?;
+        let said = match changed {
+            true => format!("Unluminous's tools are allowed in {}", file.display()),
+            false => format!("{} already allows Unluminous's tools", file.display()),
+        };
+        Ok(Answer::said(said).with(serde_json::json!({
+            "file": file.display().to_string(),
+            "changed": changed,
+            "rule": crate::services::claude_allow::RULE,
+        })))
     }
 
     /// What one turn asks a command-line agent.
@@ -2416,13 +2452,18 @@ impl AgentChat {
                 let folder = self.working_folder();
                 let falls_back = asked == "bypassPermissions";
                 if falls_back && !self.bypass_refused.contains(&folder) {
-                    self.bypass_refused.push(folder);
+                    self.bypass_refused.push(folder.clone());
                 }
                 let asking = self.configuration.ask;
                 self.asking.push(Request::Notice {
                     text: Self::mode_refused_notice(asked, running, asking, falls_back),
                     kind: crate::components::toast::Kind::Problem,
                 });
+                // **Offer the one rule that stops every Unluminous tool asking** (`task-3153`), once, and only where
+                // the folder does not hold it yet.
+                if let Some(offer) = Self::allow_unluminous_offer(folder.as_deref()) {
+                    self.asking.push(offer);
+                }
             }
             if let unluminous_chat::Reply::Failed(why) = &reply {
                 self.asking.push(Request::Notice {
@@ -2934,6 +2975,12 @@ impl UiProvider for AgentChat {
                 Ok(Answer::said("stopped"))
             }
             "mode" => self.mode_command(rest.trim()),
+            // **Allow every Unluminous MCP tool in the folder the agent runs in** (`task-3153`), by writing
+            // `mcp__unluminous` to that folder's `.claude/settings.local.json`.
+            "allow-unluminous" => {
+                let folder = self.working_folder().ok_or("the chat has no folder to write the rule in")?;
+                Self::allow_unluminous_in(&folder)
+            }
             // **The person's answer to what the agent asked to do** (`task-2392`): `answer allow`, `answer deny`,
             // `answer always`, a choice's number or its label, and the question's id after it when more than one
             // is waiting. `state` lists what is waiting under `asking`.

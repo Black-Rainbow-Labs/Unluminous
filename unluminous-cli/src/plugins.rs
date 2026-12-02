@@ -391,6 +391,10 @@ pub const AGENT_CHAT: &[(&str, &str)] = &[
                 "The mode the chat's agent runs in, in its own words: with nothing it lists the modes, with a name it uses that one, with `follow` it goes back to `chat.permission`. Claude Code has `auto`.",
             ),
             (
+                "allow-unluminous",
+                "Add `mcp__unluminous` to the chat folder's `.claude/settings.local.json`, so Claude Code stops asking before every Unluminous tool. Offered on the notice Agent-Chat raises when Claude Code refuses the mode it was asked for.",
+            ),
+            (
                 "state",
                 "Idle, sending, streaming, waiting-for-tools, finished or failed, and what the agent is asking to be allowed to do.",
             ),

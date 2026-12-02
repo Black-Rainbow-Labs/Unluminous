@@ -495,6 +495,10 @@ pub enum Request {
     /// `Message` for everything else — a provider that made every message a notice would be a provider
     /// whose notices nobody reads.
     Notice { text: String, kind: crate::components::toast::Kind },
+    /// A notice that offers to do something (`task-3153`): each button is a label and the words of one of this
+    /// plugin's own commands, run as `plugins run <plugin> <words>` runs them when it is pressed. It stays until it
+    /// is answered or dismissed, as the update offer does.
+    Offer { text: String, buttons: Vec<(String, Vec<String>)> },
     /// Ask the operating system to draw the person's attention to the window when it is not in front: the Dock
     /// icon bounces once on macOS and the taskbar button flashes on Windows (`task-3135`). For something only a
     /// person can do, such as answering an agent's permission prompt.

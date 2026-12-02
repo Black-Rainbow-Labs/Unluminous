@@ -94,6 +94,9 @@ pub enum Act {
     RunSetup,
     /// Say no to the steps that are left, so they are not offered again.
     DeclineSetup,
+    /// Run one of a plugin's own commands, as `plugins run <plugin> <words>` does (`task-3153`), which is how a
+    /// plugin offers to do something on a notice, such as adding an allow rule.
+    PluginCommand { plugin: String, words: Vec<String> },
 }
 
 /// What a person did to the stack this frame.

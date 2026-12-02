@@ -783,6 +783,19 @@ impl UnluminousApp {
             // show the same message at the bottom bar of the app. We don't want that."*). The toast carries the
             // whole text and a `Copy` button.
             Request::Notice { text, kind } => self.toasts.say(text, kind),
+            Request::Offer { text, buttons } => {
+                let actions = buttons
+                    .into_iter()
+                    .map(|(label, words)| {
+                        let act = crate::components::toast::Act::PluginCommand {
+                            plugin: plugin.to_owned(),
+                            words,
+                        };
+                        (label, act)
+                    })
+                    .collect();
+                self.toasts.offer(text, actions);
+            }
             // Only while the window is not the one in front, because a window somebody is looking at has
             // the notice already. `Informational` bounces the Dock icon once rather than until it is clicked.
             Request::Attention => {
