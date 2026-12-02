@@ -158,6 +158,33 @@ pub struct Plan {
     pub extra: Vec<String>,
 }
 
+/// The mode a Claude ticket asks for once Claude Code on this machine has refused `--dangerously-skip-permissions`
+/// (`task-3153`). Edits run without asking, and every other tool asks on the ticket's card and as a comment.
+pub const INSTEAD_OF_A_REFUSED_BYPASS: &str = "acceptEdits";
+
+/// The mode Claude Code says it is running in, from the first line of a transcript that names one, or `None` when
+/// none does yet. Claude Code writes `permissionMode` on the lines of the conversation it keeps.
+/// @param text - the transcript, one JSON object a line
+pub fn mode_in_a_transcript(text: &str) -> Option<String> {
+    text.lines().find_map(|line| {
+        let value: serde_json::Value = serde_json::from_str(line).ok()?;
+        value["permissionMode"].as_str().filter(|mode| !mode.is_empty()).map(str::to_owned)
+    })
+}
+
+/// The comment posted on a ticket whose agent was started with `--dangerously-skip-permissions` and runs in `mode`.
+/// @param mode - the mode Claude Code says it is in
+pub fn refused_bypass_comment(mode: &str) -> String {
+    format!(
+        "Claude Code was started with --dangerously-skip-permissions and is running in {mode}. A Claude Code settings \
+         file on this machine refuses it, usually permissions.disableBypassPermissionsMode in a company's \
+         managed-settings.json. Every tool the mode does not allow ({}) now waits for an answer: on the ticket's card, \
+         on its Chat tab, or as a reply of allow, always or deny here. Tickets started after this ask for \
+         {INSTEAD_OF_A_REFUSED_BYPASS}.",
+        crate::services::claude_allow::ASKED_ABOUT
+    )
+}
+
 /// The command line for `plan`, or a sentence when the ticket names something that cannot be launched.
 pub fn launch(plan: &Plan) -> Result<Launch, String> {
     match plan.agent {

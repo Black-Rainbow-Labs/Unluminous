@@ -982,6 +982,7 @@ fn agent_commands(
             tasks.send(argument(0), &line)
         }
         "escape" => tasks.escape(argument(0)),
+        "allow-unluminous" => tasks.allow_unluminous_for(argument(0)),
         "to-side-pane" => tasks.to_the_side_pane(argument(0)),
         "interrupt" => (|| {
             let task = tasks.by_key(argument(0))?;

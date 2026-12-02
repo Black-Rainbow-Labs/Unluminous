@@ -222,6 +222,10 @@ pub const AGENT_TASKS: &[(&str, &str)] = &[
     ("interrupt", "Send Ctrl+C to a ticket's agent."),
     ("escape", "Press Escape in a ticket's agent, which stops the turn it is on without asking it to exit."),
     (
+        "allow-unluminous",
+        "Add `mcp__unluminous` to the `.claude/settings.local.json` of the folder a ticket's agent runs in: `allow-unluminous <key>`. Claude Code then stops asking before every Unluminous tool. Offered when Claude Code refuses `--dangerously-skip-permissions`.",
+    ),
+    (
         "to-side-pane",
         "Show a ticket's conversation in the Agent-Chat side pane and close the ticket modal: `to-side-pane <key>`.",
     ),

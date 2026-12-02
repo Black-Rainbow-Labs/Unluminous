@@ -449,6 +449,16 @@ pub struct AgentTasks {
     /// The comments that answered a waiting menu with `allow`, `always` or `deny` (`task-3153`), so one is acted on
     /// once.
     replies_acted_on: Vec<i64>,
+    /// The Claude tickets started with `--dangerously-skip-permissions` whose transcript has not yet said which mode
+    /// Claude Code is really in: the ticket, its session, its folder and when it started (`task-3153`).
+    watching_the_bypass: Vec<(i64, String, PathBuf, std::time::Instant)>,
+    /// When the transcripts in `watching_the_bypass` were last read.
+    bypass_looked_at: Option<std::time::Instant>,
+    /// Whether Claude Code on this machine refused `--dangerously-skip-permissions`, which a company's managed
+    /// settings do with `permissions.disableBypassPermissionsMode`. Later tickets are then started with
+    /// [`agent::INSTEAD_OF_A_REFUSED_BYPASS`], so a tool the mode does not allow asks on the card and the ticket.
+    /// Not written down, so a policy that is lifted takes effect at the next start, as in Agent-Chat.
+    pub bypass_refused: bool,
     /// When the terminals were last looked at for a menu.
     menus_looked_at: Option<std::time::Instant>,
     store: Option<BoardStore>,
@@ -1590,6 +1600,18 @@ impl AgentTasks {
             true => Vec::new(),
             false => vec![handoff],
         };
+        // Watched until its transcript says whether the flag was honored (`task-3153`).
+        if agent_kind == Assignee::Claude
+            && launch.arguments.iter().any(|word| word == "--dangerously-skip-permissions")
+        {
+            self.watching_the_bypass.retain(|(task, ..)| *task != task_id);
+            self.watching_the_bypass.push((
+                task_id,
+                session_id.to_owned(),
+                folder.to_path_buf(),
+                std::time::Instant::now(),
+            ));
+        }
         self.terminals.retain(|terminal| terminal.task_id != task_id);
         self.terminals.push(TicketTerminal {
             task_id,
@@ -2194,6 +2216,10 @@ impl AgentTasks {
                 .map(|one| one.model.trim().to_owned())
                 .filter(|model| !model.is_empty())
         });
+        // **A refused bypass is not asked for again** (`task-3153`): a Claude ticket with no mode of its own asks
+        // for one that puts its questions on the card.
+        let refused = (self.bypass_refused && agent == Assignee::Claude)
+            .then(|| agent::INSTEAD_OF_A_REFUSED_BYPASS.to_owned());
         agent::Plan {
             agent,
             session,
@@ -2204,7 +2230,8 @@ impl AgentTasks {
             mode: endpoint
                 .as_ref()
                 .map(|one| one.mode.trim().to_owned())
-                .filter(|mode| !mode.is_empty()),
+                .filter(|mode| !mode.is_empty())
+                .or(refused),
             extra: endpoint.as_ref().map(|one| one.args.clone()).unwrap_or_default(),
             program: endpoint
                 .map(|one| one.command.trim().to_owned())
@@ -2553,6 +2580,7 @@ impl AgentTasks {
         moved |= self.follow_the_ticket_chat();
         moved |= self.post_the_menus_waiting();
         moved |= self.answer_the_replies();
+        moved |= self.notice_a_refused_bypass();
         moved | self.notice_another_window()
     }
 
@@ -2618,6 +2646,100 @@ impl AgentTasks {
             let _ = self.refresh();
         }
         posted
+    }
+
+    /// Read the transcripts of the Claude tickets started with `--dangerously-skip-permissions` for the mode Claude
+    /// Code really runs in, every few seconds until each says (`task-3153`). A transcript that says another mode
+    /// means a managed setting refused the flag, and Claude Code then stops on its own permission menu in a terminal
+    /// nobody may be watching. That is said once on the ticket and as a notice, with the offer of the allow rule
+    /// for every Unluminous tool, and later tickets ask for a mode that asks on the card instead.
+    fn notice_a_refused_bypass(&mut self) -> bool {
+        const LOOK: std::time::Duration = std::time::Duration::from_secs(3);
+        if self.watching_the_bypass.is_empty() || self.bypass_looked_at.is_some_and(|at| at.elapsed() < LOOK) {
+            return false;
+        }
+        self.bypass_looked_at = Some(std::time::Instant::now());
+        let Some(home) = ticket_chat::claude_home() else { return false };
+        self.read_the_bypass_transcripts(&home)
+    }
+
+    /// [`Self::notice_a_refused_bypass`] against Claude Code's folder `home`, which a test names.
+    /// @param home - Claude Code's own folder
+    fn read_the_bypass_transcripts(&mut self, home: &std::path::Path) -> bool {
+        const GIVE_UP: std::time::Duration = std::time::Duration::from_secs(600);
+        let mut refused = Vec::new();
+        self.watching_the_bypass.retain(|(task, session, folder, started)| {
+            let mode = unluminous_chat::transcript::find_claude_transcript(home, folder, session)
+                .and_then(|file| std::fs::read_to_string(file).ok())
+                .and_then(|text| agent::mode_in_a_transcript(&text));
+            match mode {
+                Some(mode) => {
+                    if mode != "bypassPermissions" {
+                        refused.push((*task, mode, folder.clone()));
+                    }
+                    false
+                }
+                None => started.elapsed() < GIVE_UP,
+            }
+        });
+        if refused.is_empty() {
+            return false;
+        }
+        let first = !self.bypass_refused;
+        self.bypass_refused = true;
+        for (task, mode, folder) in refused {
+            let key = self
+                .store()
+                .ok()
+                .and_then(|store| store.task(task).ok().flatten())
+                .map(|card| card.key)
+                .unwrap_or_else(|| "A ticket".to_owned());
+            let body = agent::refused_bypass_comment(&mode);
+            if let Ok(store) = self.store() {
+                let _ = store.add_comment(task, Author::System, &body, &clock::now());
+            }
+            if first {
+                self.asking.push(Request::Notice {
+                    text: format!("{key}: {body}"),
+                    kind: crate::components::toast::Kind::Problem,
+                });
+            }
+            if !crate::services::claude_allow::is_allowed(&folder) {
+                self.asking.push(Request::Offer {
+                    text: format!(
+                        "{key}'s agent will ask before every Unluminous tool. Allow them all in {} by adding {} to \
+                         its .claude/settings.local.json?",
+                        folder.display(),
+                        crate::services::claude_allow::RULE
+                    ),
+                    buttons: vec![(
+                        "Allow Unluminous Tools".to_owned(),
+                        vec!["allow-unluminous".to_owned(), key.clone()],
+                    )],
+                });
+            }
+        }
+        let _ = self.refresh();
+        true
+    }
+
+    /// Write the rule that allows every Unluminous MCP tool into the local Claude Code settings of the folder
+    /// `key`'s agent runs in (`task-3153`).
+    /// @param key - the ticket
+    pub fn allow_unluminous_for(&mut self, key: &str) -> Result<Answer, String> {
+        let task = self.by_key(key)?;
+        let folder = self.working_folder(&task)?;
+        let (file, changed) = crate::services::claude_allow::allow_the_unluminous_server(&folder)?;
+        let said = match changed {
+            true => format!("Unluminous's tools are allowed for {key} in {}", file.display()),
+            false => format!("{} already allows Unluminous's tools", file.display()),
+        };
+        Ok(Answer::said(said).with(json!({
+            "task": task.key,
+            "file": file.display().to_string(),
+            "changed": changed,
+            "rule": crate::services::claude_allow::RULE,
+        })))
     }
 
     /// Answer a waiting menu from a person's reply on the ticket (`task-3153`): a comment that says only `allow`,
@@ -3787,6 +3909,53 @@ mod tests_task_28 {
             .expect("launched")
             .arguments
             .contains(&"llama-local/qwen-27b".to_owned()));
+    }
+
+    /// `task-3153`: a Claude ticket whose transcript says it is not in `bypassPermissions` after being started with
+    /// `--dangerously-skip-permissions` is told so on the ticket, the allow rule is offered, and later tickets ask
+    /// for `acceptEdits` instead of the flag.
+    #[test]
+    fn a_refused_skip_permissions_is_said_and_later_tickets_ask_for_a_mode() {
+        use crate::services::plugin_ui::{Context, UiProvider};
+        let mut board = AgentTasks::new();
+        board.open(&Context::default()).expect("a board in memory");
+        board.endpoints = vec![unluminous_chat::Provider::defaults()[0].clone()];
+        board.command_now("new-task", &["List".to_owned(), "branches".to_owned()]).expect("made");
+        let task = board.by_key("task-1").expect("the ticket");
+        let skipping = agent::launch(&board.plan_for(&task, Assignee::Claude, None, "s".to_owned(), false))
+            .expect("launched");
+        assert!(skipping.arguments.contains(&"--dangerously-skip-permissions".to_owned()), "{skipping:?}");
+
+        let root = std::env::temp_dir().join(format!("unluminous-refused-bypass-{}", std::process::id()));
+        let home = root.join("claude");
+        let folder = root.join("project");
+        std::fs::create_dir_all(&folder).expect("a project");
+        let projects = home.join("projects").join(unluminous_chat::transcript::claude_project_folder(&folder));
+        std::fs::create_dir_all(&projects).expect("a transcript folder");
+        std::fs::write(
+            projects.join("s1.jsonl"),
+            "{\"type\":\"summary\"}
+{\"type\":\"user\",\"permissionMode\":\"default\",\"message\":{}}
+",
+        )
+        .expect("a transcript");
+        board.watching_the_bypass.push((task.id, "s1".to_owned(), folder.clone(), std::time::Instant::now()));
+        assert!(board.read_the_bypass_transcripts(&home));
+        assert!(board.bypass_refused);
+        assert!(board.watching_the_bypass.is_empty());
+        let comments = board.store().expect("store").comments(task.id).expect("comments");
+        assert!(comments.iter().any(|comment| comment.body.contains("running in default")), "{comments:?}");
+        let asked = board.asking();
+        assert!(
+            asked.iter().any(|request| matches!(request, Request::Offer { buttons, .. }
+                if buttons[0].1 == ["allow-unluminous", "task-1"])),
+            "{asked:?}"
+        );
+        let asking = agent::launch(&board.plan_for(&task, Assignee::Claude, None, "s".to_owned(), false))
+            .expect("launched");
+        assert!(!asking.arguments.contains(&"--dangerously-skip-permissions".to_owned()), "{asking:?}");
+        assert!(asking.arguments.windows(2).any(|pair| pair == ["--permission-mode", "acceptEdits"]), "{asking:?}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// `task-2293`: the description's microphone. Words dictated go after what the description already says,
