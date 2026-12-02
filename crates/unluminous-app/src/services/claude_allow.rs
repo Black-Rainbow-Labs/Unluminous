@@ -52,7 +52,7 @@ pub fn allow_the_unluminous_server(folder: &Path) -> Result<(PathBuf, bool), Str
         std::fs::create_dir_all(parent)
             .map_err(|error| format!("{} could not be made: {error}", parent.display()))?;
     }
-    std::fs::write(&file, text)
+    crate::services::store::write_atomically(&file, text.as_bytes())
         .map_err(|error| format!("{} could not be written: {error}", file.display()))?;
     Ok((file, true))
 }
