@@ -132,7 +132,8 @@ fn choose(wanted: &str) -> Result<(cpal::Device, Option<String>), String> {
                 devices.find(|device| device.name().ok().as_deref() == Some(instead.as_str()))
             });
             if let Some(found) = found {
-                let why = format!("the lid is closed, so {instead} is used instead of {default_name}");
+                let why =
+                    format!("the lid is closed, so {instead} is used instead of {default_name}");
                 let note = Some(match note {
                     Some(earlier) => format!("{earlier}; {why}"),
                     None => why,

@@ -122,12 +122,16 @@ fn show_silent(ctx: &egui::Context, why: &str, device: Option<&str>, inputs: &[S
         let crossed = modal::header(ui, area, "The microphone is silent");
         let body = modal::body(area);
         let said = match others.is_empty() {
-            true => format!("{why}
+            true => format!(
+                "{why}
 
-No other input is connected. Connect one, or check the input in the sound settings."),
-            false => format!("{why}
+No other input is connected. Connect one, or check the input in the sound settings."
+            ),
+            false => format!(
+                "{why}
 
-Use one of these inputs instead. It is kept as Settings, Voice, Microphone."),
+Use one of these inputs instead. It is kept as Settings, Voice, Microphone."
+            ),
         };
         let mut top = modal::note(
             ui,
@@ -137,18 +141,22 @@ Use one of these inputs instead. It is kept as Settings, Voice, Microphone."),
         );
         for (at, name) in others.iter().take(4).enumerate() {
             let place = inputs.iter().position(|input| input == *name).unwrap_or(at);
-            let button = Rect::from_min_size(Pos2::new(body.left(), top), egui::vec2(body.width().min(360.0), 30.0));
+            let button = Rect::from_min_size(
+                Pos2::new(body.left(), top),
+                egui::vec2(body.width().min(360.0), 30.0),
+            );
             if modal::button(ui, button, &format!("Use {name}"), true, false) {
                 outcome = Outcome::UseInput(place);
             }
             top += 38.0;
         }
-        outcome = match modal::footer(ui, area, &[("Open Sound Settings", true), ("Try Again", true)]) {
-            Some(0) => Outcome::SoundSettings,
-            Some(_) => Outcome::TryAgain,
-            None if crossed => Outcome::Close,
-            None => outcome,
-        };
+        outcome =
+            match modal::footer(ui, area, &[("Open Sound Settings", true), ("Try Again", true)]) {
+                Some(0) => Outcome::SoundSettings,
+                Some(_) => Outcome::TryAgain,
+                None if crossed => Outcome::Close,
+                None => outcome,
+            };
     });
     match (closed, outcome) {
         (true, Outcome::Nothing) => Outcome::Close,

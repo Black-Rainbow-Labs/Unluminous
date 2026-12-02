@@ -17,9 +17,9 @@ pub mod allocation_trace;
 pub mod backdrop_blur;
 pub mod backgrounds;
 pub mod breakpoint_store;
-pub mod claude_allow;
 pub mod browser;
 pub mod browser_session;
+pub mod claude_allow;
 // The time of day on this machine's clock, for saying when a notebook cell finished.
 pub mod clock;
 // Color emoji for the terminal, drawn by `resvg` into a full color atlas of their own. `task-2514`.

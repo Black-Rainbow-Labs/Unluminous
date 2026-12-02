@@ -102,7 +102,8 @@ pub fn device_name(description: &str) -> &str {
 /// Opens the system's sound input settings, where the input device and its volume are chosen (`task-3153`).
 pub fn open_sound_settings() -> Result<(), String> {
     #[cfg(target_os = "macos")]
-    let (program, target) = ("open", "x-apple.systempreferences:com.apple.Sound-Settings.extension?input");
+    let (program, target) =
+        ("open", "x-apple.systempreferences:com.apple.Sound-Settings.extension?input");
     #[cfg(windows)]
     let (program, target) = ("explorer.exe", "ms-settings:sound");
     #[cfg(not(any(windows, target_os = "macos")))]

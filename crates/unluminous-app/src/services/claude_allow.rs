@@ -45,7 +45,8 @@ pub fn allow_the_unluminous_server(folder: &Path) -> Result<(PathBuf, bool), Str
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => "{}".to_owned(),
         Err(error) => return Err(format!("{} could not be read: {error}", file.display())),
     };
-    let text = with_the_rule(&text).map_err(|why| format!("{} is not JSON: {why}", file.display()))?;
+    let text =
+        with_the_rule(&text).map_err(|why| format!("{} is not JSON: {why}", file.display()))?;
     let Some(text) = text else { return Ok((file, false)) };
     if let Some(parent) = file.parent() {
         std::fs::create_dir_all(parent)
@@ -91,7 +92,8 @@ mod tests {
     fn the_rule_is_added_once_and_every_other_key_keeps_its_place() {
         let made = with_the_rule("").expect("JSON").expect("changed");
         assert!(made.contains("\"mcp__unluminous\""), "{made}");
-        let written = r#"{"z": 1, "permissions": {"deny": ["Bash(rm:*)"], "allow": ["Read"]}, "a": true}"#;
+        let written =
+            r#"{"z": 1, "permissions": {"deny": ["Bash(rm:*)"], "allow": ["Read"]}, "a": true}"#;
         let changed = with_the_rule(written).expect("JSON").expect("changed");
         let z = changed.find("\"z\"").expect("z");
         let a = changed.find("\"a\"").expect("a");
@@ -105,7 +107,8 @@ mod tests {
 
     #[test]
     fn the_file_is_made_in_the_folder_and_read_back() {
-        let folder = std::env::temp_dir().join(format!("unluminous-claude-allow-{}", std::process::id()));
+        let folder =
+            std::env::temp_dir().join(format!("unluminous-claude-allow-{}", std::process::id()));
         std::fs::create_dir_all(&folder).expect("a folder");
         assert!(!is_allowed(&folder));
         let (file, changed) = allow_the_unluminous_server(&folder).expect("written");

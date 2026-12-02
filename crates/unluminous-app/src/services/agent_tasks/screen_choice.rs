@@ -451,12 +451,14 @@ mod tests {
         let two = Choice { options: vec!["Yes".to_owned(), "No".to_owned()], ..choice.clone() };
         assert_eq!(option_for_word(&two, "always"), None, "nothing to always allow");
 
-        let comment = |id: i64, author: super::super::model::Author, body: &str| super::super::model::Comment {
-            id,
-            task_id: 1,
-            author,
-            body: body.to_owned(),
-            created_at: String::new(),
+        let comment = |id: i64, author: super::super::model::Author, body: &str| {
+            super::super::model::Comment {
+                id,
+                task_id: 1,
+                author,
+                body: body.to_owned(),
+                created_at: String::new(),
+            }
         };
         use super::super::model::Author;
         let asked = comment_for(&choice, "task-1");

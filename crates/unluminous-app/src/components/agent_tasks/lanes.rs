@@ -65,7 +65,8 @@ fn cards_tall(heights: &[f32], look: &Look<'_>) -> f32 {
 const APPROVAL_STRIP: f32 = 66.0;
 
 /// The words a card's approval buttons send as `choice <key> <word>`, and what each button says.
-const APPROVAL_ANSWERS: [(&str, &str); 3] = [("allow", "Allow"), ("always", "Always"), ("deny", "Deny")];
+const APPROVAL_ANSWERS: [(&str, &str); 3] =
+    [("allow", "Allow"), ("always", "Always"), ("deny", "Deny")];
 
 /// A card's title, with `Waiting for you` in front while its agent is stopped on a menu in its terminal, such
 /// as a permission prompt (`task-3135`), so a ticket that is waiting does not look like one that is working.
@@ -538,7 +539,9 @@ fn approval_strip(
         let button = Rect::from_min_size(Pos2::new(left, top + z(26.0)), Vec2::new(width, z(28.0)));
         let response = rux::components::PillButton::new(label).show(rux, button);
         let name = format!("{label} {key}");
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name.clone()));
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name.clone())
+        });
         if response.clicked() {
             pressed = Some(*word);
         }

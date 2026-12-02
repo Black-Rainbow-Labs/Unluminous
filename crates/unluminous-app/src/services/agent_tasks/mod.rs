@@ -1349,8 +1349,10 @@ impl AgentTasks {
             .or(by_word)
             .filter(|number| *number > 0)
             .ok_or_else(|| {
-                format!("`{option}` is not an option number or allow, always or deny: numbers start at 1")
-            })?;
+            format!(
+                "`{option}` is not an option number or allow, always or deny: numbers start at 1"
+            )
+        })?;
         let choice = terminal.choose(number - 1)?;
         self.message = format!("{key}: chose {}", choice.options[number - 1]);
         // **Said on the ticket**, under the comment that asked, so the ticket's history says what was decided and
@@ -2655,7 +2657,9 @@ impl AgentTasks {
     /// for every Unluminous tool, and later tickets ask for a mode that asks on the card instead.
     fn notice_a_refused_bypass(&mut self) -> bool {
         const LOOK: std::time::Duration = std::time::Duration::from_secs(3);
-        if self.watching_the_bypass.is_empty() || self.bypass_looked_at.is_some_and(|at| at.elapsed() < LOOK) {
+        if self.watching_the_bypass.is_empty()
+            || self.bypass_looked_at.is_some_and(|at| at.elapsed() < LOOK)
+        {
             return false;
         }
         self.bypass_looked_at = Some(std::time::Instant::now());
@@ -2749,21 +2753,27 @@ impl AgentTasks {
         let waiting: Vec<i64> = self.menus_posted.iter().map(|(task, _)| *task).collect();
         let mut answered = false;
         for task in waiting {
-            let Some(comments) = self.store().ok().and_then(|store| store.comments(task).ok()) else {
+            let Some(comments) = self.store().ok().and_then(|store| store.comments(task).ok())
+            else {
                 continue;
             };
             let Some(reply) = screen_choice::the_reply(&comments, &self.replies_acted_on) else {
                 continue;
             };
             self.replies_acted_on.push(reply.0);
-            let Some(key) =
-                self.store().ok().and_then(|store| store.task(task).ok().flatten()).map(|card| card.key)
+            let Some(key) = self
+                .store()
+                .ok()
+                .and_then(|store| store.task(task).ok().flatten())
+                .map(|card| card.key)
             else {
                 continue;
             };
             match self.answer_a_choice(&key, reply.1) {
                 Ok(_) => answered = true,
-                Err(problem) => self.message = format!("{key}: the reply `{}` was not used: {problem}", reply.1),
+                Err(problem) => {
+                    self.message = format!("{key}: the reply `{}` was not used: {problem}", reply.1)
+                }
             }
         }
         answered
@@ -2774,7 +2784,11 @@ impl AgentTasks {
     /// @param key - the ticket's key
     /// @param choice - the menu
     #[doc(hidden)]
-    pub fn pretend_a_menu_is_waiting(&mut self, key: &str, choice: screen_choice::Choice) -> Result<(), String> {
+    pub fn pretend_a_menu_is_waiting(
+        &mut self,
+        key: &str,
+        choice: screen_choice::Choice,
+    ) -> Result<(), String> {
         let task = self.by_key(key)?.id;
         self.menus_posted.retain(|(id, _)| *id != task);
         self.menus_posted.push((task, choice));
@@ -3922,15 +3936,21 @@ mod tests_task_28 {
         board.endpoints = vec![unluminous_chat::Provider::defaults()[0].clone()];
         board.command_now("new-task", &["List".to_owned(), "branches".to_owned()]).expect("made");
         let task = board.by_key("task-1").expect("the ticket");
-        let skipping = agent::launch(&board.plan_for(&task, Assignee::Claude, None, "s".to_owned(), false))
-            .expect("launched");
-        assert!(skipping.arguments.contains(&"--dangerously-skip-permissions".to_owned()), "{skipping:?}");
+        let skipping =
+            agent::launch(&board.plan_for(&task, Assignee::Claude, None, "s".to_owned(), false))
+                .expect("launched");
+        assert!(
+            skipping.arguments.contains(&"--dangerously-skip-permissions".to_owned()),
+            "{skipping:?}"
+        );
 
-        let root = std::env::temp_dir().join(format!("unluminous-refused-bypass-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("unluminous-refused-bypass-{}", std::process::id()));
         let home = root.join("claude");
         let folder = root.join("project");
         std::fs::create_dir_all(&folder).expect("a project");
-        let projects = home.join("projects").join(unluminous_chat::transcript::claude_project_folder(&folder));
+        let projects =
+            home.join("projects").join(unluminous_chat::transcript::claude_project_folder(&folder));
         std::fs::create_dir_all(&projects).expect("a transcript folder");
         std::fs::write(
             projects.join("s1.jsonl"),
@@ -3939,22 +3959,37 @@ mod tests_task_28 {
 ",
         )
         .expect("a transcript");
-        board.watching_the_bypass.push((task.id, "s1".to_owned(), folder.clone(), std::time::Instant::now()));
+        board.watching_the_bypass.push((
+            task.id,
+            "s1".to_owned(),
+            folder.clone(),
+            std::time::Instant::now(),
+        ));
         assert!(board.read_the_bypass_transcripts(&home));
         assert!(board.bypass_refused);
         assert!(board.watching_the_bypass.is_empty());
         let comments = board.store().expect("store").comments(task.id).expect("comments");
-        assert!(comments.iter().any(|comment| comment.body.contains("running in default")), "{comments:?}");
+        assert!(
+            comments.iter().any(|comment| comment.body.contains("running in default")),
+            "{comments:?}"
+        );
         let asked = board.asking();
         assert!(
             asked.iter().any(|request| matches!(request, Request::Offer { buttons, .. }
                 if buttons[0].1 == ["allow-unluminous", "task-1"])),
             "{asked:?}"
         );
-        let asking = agent::launch(&board.plan_for(&task, Assignee::Claude, None, "s".to_owned(), false))
-            .expect("launched");
-        assert!(!asking.arguments.contains(&"--dangerously-skip-permissions".to_owned()), "{asking:?}");
-        assert!(asking.arguments.windows(2).any(|pair| pair == ["--permission-mode", "acceptEdits"]), "{asking:?}");
+        let asking =
+            agent::launch(&board.plan_for(&task, Assignee::Claude, None, "s".to_owned(), false))
+                .expect("launched");
+        assert!(
+            !asking.arguments.contains(&"--dangerously-skip-permissions".to_owned()),
+            "{asking:?}"
+        );
+        assert!(
+            asking.arguments.windows(2).any(|pair| pair == ["--permission-mode", "acceptEdits"]),
+            "{asking:?}"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

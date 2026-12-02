@@ -3673,10 +3673,12 @@ mod tests {
         assert!(said[0].contains("mcp__unluminous__unluminous_git"), "{}", said[0]);
         let state = chat.command("state", &[]).expect("state answers");
         assert!(state.value["waitingOnToolSeconds"].as_u64().is_some_and(|waited| waited >= 10));
-        chat.session.reply(unluminous_chat::Reply::Asked(unluminous_chat::approval::claude_question(
-            "r1",
-            &serde_json::json!({ "tool_name": "mcp__unluminous__unluminous_git", "input": {} }),
-        )));
+        chat.session.reply(unluminous_chat::Reply::Asked(
+            unluminous_chat::approval::claude_question(
+                "r1",
+                &serde_json::json!({ "tool_name": "mcp__unluminous__unluminous_git", "input": {} }),
+            ),
+        ));
         assert_eq!(chat.waiting_on_a_tool(), None, "a question is waiting for the person");
     }
 
