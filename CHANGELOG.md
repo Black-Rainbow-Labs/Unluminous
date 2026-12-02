@@ -6,6 +6,11 @@ Written by `tools/changelog.mjs` from the git history, and rewritten by `tools/r
 `tools/release.sh` on every release, so it cannot fall behind. One line per ticket; the version
 bumps the release script makes are left out, because they are the boundaries rather than the work.
 
+## 1.35.5 — 2026-12-02
+
+- Board statuses chosen in a Settings view, Wait and GitHub off by default, pictures pasted and dropped into tickets, a waiting permission prompt that is seen, Close Other Tabs (`task-3135`)
+- The epic strip moves above the grid when the header has no room for it, and the Windows pictures for the board's Settings view and the tab menu's close entries (`task-3135`)
+
 ## 1.35.4 — 2026-12-01
 
 - The explorer follows symbolic links (GitHub issue 6) (`task-3107`)
