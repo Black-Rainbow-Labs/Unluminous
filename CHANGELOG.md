@@ -6,6 +6,10 @@ Written by `tools/changelog.mjs` from the git history, and rewritten by `tools/r
 `tools/release.sh` on every release, so it cannot fall behind. One line per ticket; the version
 bumps the release script makes are left out, because they are the boundaries rather than the work.
 
+## 1.35.7 — 2026-12-02
+
+- An AI endpoint's fields keep what is typed while they have the keyboard, and an ACP agent's first prompt sends Unluminous's instructions and the person's words as two text blocks (`task-3166`)
+
 ## 1.35.6 — 2026-12-02
 
 - A permission question asked before the message ends with tool_use is kept, and a turn waiting on a tool with nothing to answer says so (`task-3153`)
