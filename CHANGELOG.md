@@ -6,7 +6,18 @@ Written by `tools/changelog.mjs` from the git history, and rewritten by `tools/r
 `tools/release.sh` on every release, so it cannot fall behind. One line per ticket; the version
 bumps the release script makes are left out, because they are the boundaries rather than the work.
 
-## 1.35.5 — 2026-12-02
+## 1.35.6 — 2026-12-02
+
+- A permission question asked before the message ends with tool_use is kept, and a turn waiting on a tool with nothing to answer says so (`task-3153`)
+- A microphone sending only silence stops dictation after 2 s, names the device and the closed lid, and offers the other inputs; a closed lid passes the built in microphone over (`task-3153`)
+- A refused mode says which tools now ask and offers mcp__unluminous as an allow rule; plugins can raise an offer whose button runs one of their commands (`task-3153`)
+- A card waiting on a permission menu says Approval needed with Allow, Always and Deny; choice and a reply comment take allow, always and deny (`task-3153`)
+- A ticket's refused --dangerously-skip-permissions is read from its transcript, said on the ticket with the allow rule offered, and later Claude tickets ask for acceptEdits (`task-3153`)
+- The rules this ticket left, and three plugin verb descriptions without a run of spaces in them (`task-3153`)
+- Cargo fmt (`task-3153`)
+- The allow rule is written atomically (`task-3153`)
+
+## 1.35.5 — 2026-12-01
 
 - Board statuses chosen in a Settings view, Wait and GitHub off by default, pictures pasted and dropped into tickets, a waiting permission prompt that is seen, Close Other Tabs (`task-3135`)
 - The epic strip moves above the grid when the header has no room for it, and the Windows pictures for the board's Settings view and the tab menu's close entries (`task-3135`)
