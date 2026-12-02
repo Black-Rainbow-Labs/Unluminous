@@ -6323,3 +6323,34 @@ fn a_picture_goes_into_a_tickets_description_and_its_comment_box() {
     assert!(draft.as_str().is_some_and(|text| text.contains("![shot.png](<")), "{draft}");
     let _ = std::fs::remove_dir_all(&folder);
 }
+
+/// `task-3153`: a microphone that sends only silence opens a dialog naming it, offering every other input in its
+/// place, and a button for the system's sound input settings. Choosing an input keeps it as `voice.microphone`.
+#[test]
+fn a_silent_microphone_offers_the_other_inputs_in_place() {
+    use unluminous_app::components::microphone_dialog::VoiceDialog;
+    let mut harness = harness("");
+    harness.state_mut().voice.show_these_inputs(vec![
+        "MacBook Pro Microphone".to_owned(),
+        "MX Brio".to_owned(),
+        "USB PnP Audio Device".to_owned(),
+    ]);
+    harness.state_mut().voice.dialog = Some(VoiceDialog::Silent {
+        why: "MacBook Pro Microphone is sending silence. Its lid may be closed, which switches the built in microphone off. Choose another input, or open the lid."
+            .to_owned(),
+        device: Some("MacBook Pro Microphone".to_owned()),
+    });
+    steady(&mut harness);
+    harness.snapshot(shot("silent_microphone_dialog").as_str());
+    assert!(harness.query_by_label("Use MacBook Pro Microphone").is_none());
+    assert_eq!(harness.get_all_by_label("Open Sound Settings").count(), 1);
+    harness.get_by_label("Use MX Brio").click();
+    for _ in 0..8 {
+        harness.step();
+    }
+    assert_eq!(harness.state().settings.voice_microphone, "MX Brio");
+    assert!(
+        !matches!(harness.state().voice.dialog, Some(VoiceDialog::Silent { .. })),
+        "choosing an input closes the silent microphone's dialog"
+    );
+}

@@ -67,8 +67,16 @@ pub const SILENT_STREAM: &str = "The microphone is sending silence. Access to it
 /// whether access was refused or the chosen device was the silent one.
 /// @param access - what the system says now
 /// @param device - the device that was opened, as `voice status` describes it
-pub fn silent_stream(access: &Access, device: Option<&str>) -> String {
+/// @param lid_closed - whether the device is a laptop's own microphone and the lid is closed (`task-3153`)
+pub fn silent_stream(access: &Access, device: Option<&str>, lid_closed: bool) -> String {
     let from = device.map(|device| format!(" ({device})")).unwrap_or_default();
+    if lid_closed {
+        let name = device.map(device_name).unwrap_or("The built in microphone");
+        return format!(
+            "{name} is sending silence. Its lid may be closed, which switches the built in microphone off. \
+             Choose another input, or open the lid."
+        );
+    }
     match access {
         Access::Refused(why) => format!("The microphone{from} is sending silence. {why}"),
         Access::NotAsked => format!(
@@ -83,6 +91,28 @@ pub fn silent_stream(access: &Access, device: Option<&str>) -> String {
         ),
         Access::Unknown => format!("The microphone{from} is sending silence. It may be muted, or access to it may be turned off in the system's privacy settings."),
     }
+}
+
+/// The device's own name out of how `voice status` describes it, which adds its format after a comma.
+/// @param description - the description
+pub fn device_name(description: &str) -> &str {
+    description.split(',').next().unwrap_or(description).trim()
+}
+
+/// Opens the system's sound input settings, where the input device and its volume are chosen (`task-3153`).
+pub fn open_sound_settings() -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let (program, target) = ("open", "x-apple.systempreferences:com.apple.Sound-Settings.extension?input");
+    #[cfg(windows)]
+    let (program, target) = ("explorer.exe", "ms-settings:sound");
+    #[cfg(not(any(windows, target_os = "macos")))]
+    return Err("this system has no sound settings page Unluminous knows how to open".to_owned());
+    #[cfg(any(windows, target_os = "macos"))]
+    std::process::Command::new(program)
+        .arg(target)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("the sound settings could not be opened: {e}"))
 }
 
 #[cfg(windows)]

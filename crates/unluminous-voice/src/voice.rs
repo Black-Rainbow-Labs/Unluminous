@@ -69,6 +69,9 @@ pub enum Event {
     Ended { tag: u64, text: String, ended: Ended, started: Started },
     /// The microphone cannot be used, and why.
     Microphone(String),
+    /// The microphone opened and sent nothing but exact zeros, so dictation stopped (`task-3153`). `device` is the
+    /// device that was opened, as `voice status` describes it.
+    Silent { device: Option<String>, why: String },
     /// A pass failed; dictation goes on.
     Problem(String),
 }
@@ -287,6 +290,12 @@ const WORD_BEFORE_THE_HOP: usize = 28_800;
 /// a microphone delivers exact zeros while the system's permission prompt is open and while a Bluetooth headset
 /// switches to its microphone profile, and 1.5 s gave up on a microphone that was about to work.
 const SILENT: usize = if cfg!(windows) { 24_000 } else { 96_000 };
+/// The same, for a microphone the system already allowed when it was opened: 2 s (`task-3153`). No permission
+/// prompt can be open then, and a real microphone in a quiet room never sends exact zeros, so two seconds of them
+/// mean the device is off, disconnected or blocked. A Mac in clamshell mode was reported with dictation running and
+/// nothing said after three seconds of zeros from its switched off built in microphone. A Bluetooth headset still
+/// switching to its microphone profile can be taken as silent too; pressing the microphone again then works.
+const SILENT_WHEN_ALLOWED: usize = 32_000;
 /// Silence added after a file, so its last segment ends at a pause: 1 s.
 const FILE_TAIL: usize = 16_000;
 
@@ -304,6 +313,8 @@ struct Worker {
     microphone: Option<Microphone>,
     generation: u64,
     zeros: Option<usize>,
+    /// How many exact zeros from a newly opened microphone are taken as silence. See [`SILENT_WHEN_ALLOWED`].
+    silent_after: usize,
     refused: Option<String>,
     wake: Option<WakeDetector>,
     vad: Option<SileroVad>,
@@ -339,6 +350,7 @@ impl Worker {
             microphone: None,
             generation: 0,
             zeros: None,
+            silent_after: SILENT,
             refused: None,
             wake: None,
             vad: None,
@@ -437,7 +449,12 @@ impl Worker {
 
     /// Opens the microphone, after asking the system whether it may.
     fn open_microphone(&mut self) {
-        match access::status() {
+        let access = access::status();
+        self.silent_after = match access {
+            Access::Allowed => SILENT_WHEN_ALLOWED.min(SILENT),
+            _ => SILENT,
+        };
+        match access {
             Access::Refused(why) => return self.give_up_the_microphone(why),
             Access::NotAsked => access::request(),
             Access::Allowed | Access::Unknown => {}
@@ -459,10 +476,16 @@ impl Worker {
     /// Stops trying the microphone until something asks again, and says why.
     /// @param why - the sentence
     fn give_up_the_microphone(&mut self, why: String) {
+        self.say(Event::Microphone(why.clone()));
+        self.give_up_the_microphone_quietly(why);
+    }
+
+    /// The same, with the event already said by the caller.
+    /// @param why - the sentence
+    fn give_up_the_microphone_quietly(&mut self, why: String) {
         self.microphone = None;
         self.generation += 1;
-        self.refused = Some(why.clone());
-        self.say(Event::Microphone(why));
+        self.refused = Some(why);
         if self.dictation.as_ref().is_some_and(|d| d.microphone) {
             self.end(Ended::Lost);
         }
@@ -601,13 +624,15 @@ impl Worker {
             return true;
         }
         self.zeros = Some(seen + samples.len());
-        if seen + samples.len() >= SILENT {
+        if seen + samples.len() >= self.silent_after {
             self.zeros = None;
             let device = self.microphone.as_ref().map(|m| m.description.clone());
-            self.give_up_the_microphone(access::silent_stream(
-                &access::status(),
-                device.as_deref(),
-            ));
+            let built_in = device.as_deref().is_some_and(crate::capture::is_built_in);
+            let lid_closed = built_in && crate::capture::lid_is_closed();
+            let why = access::silent_stream(&access::status(), device.as_deref(), lid_closed);
+            // The person is told which device was silent, so the window can offer the others in place.
+            self.say(Event::Silent { device: device.clone(), why: why.clone() });
+            self.give_up_the_microphone_quietly(why);
             self.settle();
             return false;
         }

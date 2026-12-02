@@ -119,7 +119,77 @@ fn choose(wanted: &str) -> Result<(cpal::Device, Option<String>), String> {
     let device = host.default_input_device().ok_or("this machine has no microphone")?;
     let note =
         (!wanted.is_empty()).then(|| format!("{wanted} is not connected, so the default is used"));
+    // **With the lid closed the built in microphone is switched off** (`task-3153`), and on Apple silicon it
+    // then delivers exact zeros with no error. So while the lid is closed another connected input is used
+    // instead of it, when there is one.
+    #[allow(deprecated)]
+    let default_name = device.name().unwrap_or_default();
+    if is_built_in(&default_name) && lid_is_closed() {
+        let others = device_names();
+        if let Some(instead) = instead_of_a_closed_lid(&default_name, &others) {
+            #[allow(deprecated)]
+            let found = host.input_devices().ok().and_then(|mut devices| {
+                devices.find(|device| device.name().ok().as_deref() == Some(instead.as_str()))
+            });
+            if let Some(found) = found {
+                let why = format!("the lid is closed, so {instead} is used instead of {default_name}");
+                let note = Some(match note {
+                    Some(earlier) => format!("{earlier}; {why}"),
+                    None => why,
+                });
+                return Ok((found, note));
+            }
+        }
+    }
     Ok((device, note))
+}
+
+/// Whether an input device's name is a laptop's own microphone, which is switched off while its lid is closed.
+/// @param name - the device's name, as the system gives it
+pub fn is_built_in(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    lower.contains("built-in microphone")
+        || lower.contains("built in microphone")
+        || (lower.contains("macbook") && lower.contains("microphone"))
+}
+
+/// The input to use in place of the built in microphone while the lid is closed: the first other device the
+/// system lists that is not built in, or `None` when there is none. Pure, so a test reads it.
+/// @param default - the default device's name
+/// @param names - every input device's name
+pub fn instead_of_a_closed_lid(default: &str, names: &[String]) -> Option<String> {
+    names.iter().find(|name| name.as_str() != default && !is_built_in(name)).cloned()
+}
+
+/// Whether this is a laptop running with its lid closed (clamshell mode). macOS says so in the I/O Registry as
+/// `AppleClamshellState`; elsewhere this answers false. It runs `ioreg`, so it is asked only where a microphone
+/// is being opened or a silent one is being explained, never on the window's thread.
+pub fn lid_is_closed() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let Ok(output) = std::process::Command::new("/usr/sbin/ioreg")
+            .args(["-r", "-k", "AppleClamshellState", "-d", "1"])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+        else {
+            return false;
+        };
+        clamshell_in(&String::from_utf8_lossy(&output.stdout))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
+}
+
+/// Whether `ioreg`'s output says the lid is closed. Pure, so a test reads it on any platform.
+/// @param ioreg - what `ioreg -r -k AppleClamshellState` printed
+pub fn clamshell_in(ioreg: &str) -> bool {
+    ioreg.lines().any(|line| {
+        let line = line.trim();
+        line.contains("\"AppleClamshellState\"") && line.trim_end().ends_with("Yes")
+    })
 }
 
 /// Builds and starts the stream, in whichever sample format the device prefers.
@@ -191,4 +261,30 @@ fn build(
     .map_err(|e| format!("the microphone could not be opened: {e}"))?;
     stream.play().map_err(|e| format!("the microphone could not be started: {e}"))?;
     Ok((stream, description))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `task-3153`: with the lid closed the built in microphone is passed over for another input.
+    #[test]
+    fn a_closed_lid_passes_the_built_in_microphone_over() {
+        assert!(is_built_in("MacBook Pro Microphone"));
+        assert!(is_built_in("Built-in Microphone"));
+        assert!(!is_built_in("MX Brio"));
+        let names = vec![
+            "MacBook Pro Microphone".to_owned(),
+            "MX Brio".to_owned(),
+            "USB PnP Audio Device".to_owned(),
+        ];
+        assert_eq!(
+            instead_of_a_closed_lid("MacBook Pro Microphone", &names).as_deref(),
+            Some("MX Brio")
+        );
+        assert_eq!(instead_of_a_closed_lid("MacBook Pro Microphone", &names[..1]), None);
+        assert!(clamshell_in("  | |   \"AppleClamshellState\" = Yes\n"));
+        assert!(!clamshell_in("  | |   \"AppleClamshellState\" = No\n"));
+        assert!(!clamshell_in(""));
+    }
 }

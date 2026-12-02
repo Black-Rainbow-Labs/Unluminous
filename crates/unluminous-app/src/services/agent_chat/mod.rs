@@ -1985,7 +1985,7 @@ impl AgentChat {
     /// The words for a quiet turn. Pure, so a test can read them without waiting five minutes.
     pub fn quiet_sentence(seconds: u64, login_shell: Option<String>) -> String {
         let mut text = format!(
-            "The agent has written nothing for {} minutes. A tool running a long command is quiet too; if nothing              is running, the agent may be waiting for something it cannot get, and Stop ends the turn.",
+            "The agent has written nothing for {} minutes. A tool running a long command is quiet too; if nothing is running, the agent may be waiting for something it cannot get, and Stop ends the turn.",
             seconds / 60
         );
         if let Some(why) = login_shell {
@@ -2014,7 +2014,7 @@ impl AgentChat {
     pub fn tool_wait_sentence(seconds: u64, tool: Option<&str>) -> String {
         let tool = tool.map(|name| format!(" ({name})")).unwrap_or_default();
         format!(
-            "The agent has been waiting on a tool{tool} for {seconds} seconds, and nothing is asking you to allow it.              If it does not finish, Stop ends the turn."
+            "The agent has been waiting on a tool{tool} for {seconds} seconds, and nothing is asking you to allow it. If it does not finish, Stop ends the turn."
         )
     }
 
@@ -2056,7 +2056,7 @@ impl AgentChat {
             self.told_login_shell = true;
             self.asking.push(Request::Notice {
                 text: format!(
-                    "The login shell could not be read, so the agent was started with this window's own                      environment rather than what your profile sets: {why}"
+                    "The login shell could not be read, so the agent was started with this window's own environment rather than what your profile sets: {why}"
                 ),
                 kind: crate::components::toast::Kind::Problem,
             });

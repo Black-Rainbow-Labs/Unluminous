@@ -90,6 +90,16 @@ pub struct VoiceState {
     claim_asked: Option<std::time::Instant>,
 }
 
+impl VoiceState {
+    /// Give the window this list of input devices instead of reading the machine's, for a test whose picture
+    /// must not depend on the machine running it (`task-3153`).
+    /// @param names - the input devices' names
+    pub fn show_these_inputs(&mut self, names: Vec<String>) {
+        self.microphones.names = names;
+        self.microphones.asked = Some(std::time::Instant::now());
+    }
+}
+
 /// The input devices on this machine, as the Voice page last saw them.
 #[derive(Default)]
 struct MicrophoneList {
@@ -345,6 +355,17 @@ impl UnluminousApp {
             }
             Event::Microphone(why) => {
                 self.voice.dialog = Some(VoiceDialog::Microphone(why.clone()));
+                self.message = Some(why);
+            }
+            // **A microphone that sends only silence stops dictation and says so where the button is**
+            // (`task-3153`), with the other inputs offered in place, because the stream opened with no error and
+            // the button otherwise looked as if it were listening.
+            Event::Silent { device, why } => {
+                let device =
+                    device.as_deref().map(unluminous_voice::access::device_name).map(str::to_owned);
+                self.voice.dialog_for = self.voice.dictating.map(|(_, target)| target);
+                self.voice.dialog = Some(VoiceDialog::Silent { why: why.clone(), device });
+                self.voice.microphones.asked = None;
                 self.message = Some(why);
             }
             Event::Problem(problem) => {
@@ -621,6 +642,27 @@ impl UnluminousApp {
         }
     }
 
+    /// Chooses `name` as the input dictation listens through, writes it to the settings, and dictates again into the
+    /// prompt the silent microphone's dialog was opened for (`task-3153`).
+    /// @param name - the input device's name, as `voice microphone` lists it
+    pub(crate) fn use_the_microphone(&mut self, name: &str) {
+        self.settings.voice_microphone = name.to_owned();
+        self.write_settings();
+        self.voice.dialog = None;
+        let target = self.voice.dialog_for.take().unwrap_or(Target::Pane);
+        // The engine is told before dictation starts, so the dictation opens the input just chosen.
+        let mut config = config_for(&self.settings, self.voice.microphone_allowed);
+        config.always_listen &= self.voice.listening_here;
+        if let Some(engine) = self.voice.engine.as_ref() {
+            engine.configure(config.clone());
+            self.voice.applied = Some(config);
+        }
+        match self.start_dictation(target) {
+            Ok(_) => self.message = Some(format!("Dictating through {name}")),
+            Err(problem) => self.message = Some(problem),
+        }
+    }
+
     /// Acts on what the Voice settings page asked for.
     /// @param ask - the request
     pub(crate) fn voice_page_asked(&mut self, ask: VoiceAsk) {
@@ -637,7 +679,11 @@ impl UnluminousApp {
     /// Draws the microphone or model dialog when one is open, and acts on its buttons.
     pub(crate) fn show_the_voice_dialog(&mut self, ctx: &egui::Context) {
         let Some(dialog) = self.voice.dialog.clone() else { return };
-        match microphone_dialog::show(ctx, &dialog) {
+        if matches!(dialog, VoiceDialog::Silent { .. }) {
+            self.keep_the_microphone_list_fresh();
+        }
+        let inputs = self.voice.microphones.names.clone();
+        match microphone_dialog::show(ctx, &dialog, &inputs) {
             microphone_dialog::Outcome::Nothing => {}
             microphone_dialog::Outcome::Close => self.voice.dialog = None,
             microphone_dialog::Outcome::OpenSettings => {
@@ -653,6 +699,16 @@ impl UnluminousApp {
                 }
             }
             microphone_dialog::Outcome::Download => self.start_the_voice_download(),
+            microphone_dialog::Outcome::SoundSettings => {
+                if let Err(problem) = unluminous_voice::access::open_sound_settings() {
+                    self.message = Some(problem);
+                }
+            }
+            microphone_dialog::Outcome::UseInput(at) => {
+                if let Some(name) = inputs.get(at) {
+                    self.use_the_microphone(name);
+                }
+            }
             microphone_dialog::Outcome::VoiceSettings => {
                 self.voice.dialog = None;
                 self.settings_window.page = crate::settings::Page::Voice;
