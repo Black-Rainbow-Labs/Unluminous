@@ -1184,6 +1184,13 @@ pub fn epics(
     area: Rect,
     in_the_header: Option<Rect>,
 ) -> Vec<Request> {
+    // The header offers its spare room once it is 120 points wide, which is enough for the Backlog's
+    // strip. The epic strip is a field, seven colours and a button, so it takes the header's room only
+    // when all of that fits at its natural size, and is drawn above the grid otherwise. With the fifth
+    // view `task-3135` added, the header had about 240 points left and the field shrank to two letters.
+    let scale = look.scale();
+    let needs = (120.0 + SWATCHES.len() as f32 * (SWATCH + SWATCH_GAP) + 120.0 + 24.0) * scale;
+    let in_the_header = in_the_header.filter(|room| room.width() >= needs);
     let reach = in_the_header.map_or(area, |bar| area.union(bar));
     super::kit::layer(state, ui, "listing-epics", reach, 32.0 * look.scale(), |rux| {
         let deco = Deco { chrome: rux.chrome, chat: rux.theme().chat };
@@ -1323,22 +1330,35 @@ fn new_epic_bar(
     if action_pill(ui, look, deco, add, "Add epic") {
         pressed.create_epic = true;
     }
-    // The seven swatches, in front of the button, squeezed together before they run past the field. See
-    // the same rule on a card below.
+    // The seven swatches sit in front of the button and the field takes what is left. When the strip is
+    // narrow the gap between the swatches gives way first, down to the room the chosen swatch's ring needs
+    // so no two discs touch, and the field gives way after it. `task-3135` added a fifth view to the
+    // header, and the old rule, half of the room for the swatches whatever the field needed, drew the
+    // discs over each other and against the field.
     let chosen = board.new_epic_colour().to_owned();
-    let room = (add.min.x - 12.0 * scale - area.min.x).max(0.0) * 0.5;
-    let step = (room / SWATCHES.len() as f32).min(SWATCH * scale + SWATCH_GAP * scale).max(4.0);
-    let size = (SWATCH * scale).min(step - 2.0).max(6.0);
-    let swatches = SWATCHES.len() as f32 * step;
-    let mut pen = add.min.x - 12.0 * scale - swatches;
-    for colour in SWATCHES {
-        let at = Rect::from_center_size(Pos2::new(pen + size / 2.0, middle), Vec2::splat(size));
-        if swatch(ui, look, deco, at, colour, chosen == **colour, "new epic") {
-            pressed.choose_colour = Some((*colour).to_owned());
+    let (count, gap) = (SWATCHES.len() as f32, 12.0 * scale);
+    let room = (add.min.x - gap - area.min.x).max(0.0);
+    let (natural, least) = ((SWATCH + SWATCH_GAP) * scale, 17.0 * scale);
+    let field_least = 120.0 * scale;
+    let step = if room - count * natural - gap >= field_least {
+        natural
+    } else {
+        ((room - gap - field_least) / count).max(least)
+    };
+    let shown = room - count * least - gap >= 40.0 * scale;
+    let swatches = if shown { count * step } else { 0.0 };
+    if shown {
+        let size = (step - 7.0 * scale).clamp(10.0 * scale, SWATCH * scale);
+        let mut pen = add.min.x - gap - swatches;
+        for colour in SWATCHES {
+            let at = Rect::from_center_size(Pos2::new(pen + size / 2.0, middle), Vec2::splat(size));
+            if swatch(ui, look, deco, at, colour, chosen == **colour, "new epic") {
+                pressed.choose_colour = Some((*colour).to_owned());
+            }
+            pen += step;
         }
-        pen += step;
     }
-    let width = (240.0 * scale).min((add.min.x - 12.0 - swatches - area.min.x).max(40.0));
+    let width = (room - swatches - gap).clamp(40.0 * scale, 240.0 * scale);
     let field =
         Rect::from_min_size(Pos2::new(area.min.x, middle - height / 2.0), Vec2::new(width, height));
     if plain_field(ui, look, deco, field, "New epic name", "New epic name…", board.new_epic_draft())
