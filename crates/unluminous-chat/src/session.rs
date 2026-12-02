@@ -280,7 +280,6 @@ impl Session {
             }
             Reply::Finished { .. } if matches!(self.state, State::Failed(_)) => {}
             Reply::Finished { reason } => {
-                self.asking.clear();
                 // **Only a call nothing has answered leaves the turn waiting.** An agent runs its own
                 // tools, so by the time its turn ends every call it made has an answer already —
                 // which is what stops a command-line turn sitting in `waiting-for-tools` for ever
@@ -289,6 +288,14 @@ impl Session {
                     .chat
                     .message(self.answering.unwrap_or_default())
                     .is_some_and(|message| message.tools.iter().any(ToolCall::is_running));
+                // **A message that ends to use a tool is not the end of the turn** (`task-3153`).
+                // Claude Code writes its permission question for a tool before the `message_delta`
+                // that ends the model's message with `tool_use`, so clearing the questions here threw
+                // away the one the tool was waiting on, and the turn waited for ever with nothing to
+                // answer. The questions go when the turn really ends: a final stop, a failure or Stop.
+                if !wants_tools && reason != "tool_use" {
+                    self.asking.clear();
+                }
                 if let Some(message) = self.answering.and_then(|id| self.message_mut(id)) {
                     message.finish = Some(reason.clone());
                 }
@@ -512,6 +519,42 @@ mod tests {
         });
         let took = session.chat.last().expect("the answer").tools[0].took;
         assert!(took.is_some_and(|ms| ms >= 30), "{took:?}");
+    }
+
+    /// `task-3153`: Claude Code asks about a tool before the message that called it ends with
+    /// `tool_use`, and the question has to survive that end or nothing can answer it.
+    #[test]
+    fn a_question_asked_before_the_message_ends_to_use_a_tool_is_kept() {
+        let mut session = a_session();
+        let mut decoder = crate::agent::Decoder::new(crate::provider::Wire::ClaudeCli);
+        let lines = [
+            r#"{"type":"stream_event","event":{"type":"message_start","message":{"model":"claude-opus-5-5","usage":{"input_tokens":5}}}}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"mcp__unluminous__unluminous_git","input":{}}}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_1","name":"mcp__unluminous__unluminous_git","input":{"command":"branches"}}]}}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_stop","index":0}}"#,
+            r#"{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"mcp__unluminous__unluminous_git","input":{"command":"branches"},"permission_suggestions":[]}}"#,
+            r#"{"type":"stream_event","event":{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":20}}}"#,
+            r#"{"type":"stream_event","event":{"type":"message_stop"}}"#,
+        ];
+        for line in lines {
+            for reply in decoder.line(line) {
+                session.reply(reply);
+            }
+        }
+        assert_eq!(*session.state(), State::WaitingForTools);
+        assert_eq!(session.asking.len(), 1, "{:?}", session.asking);
+        assert_eq!(session.asking[0].tool, "mcp__unluminous__unluminous_git");
+        // The answer arrives, the tool runs, and the turn ends: then nothing is left to ask.
+        for line in [
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"main","is_error":false}]}}"#,
+            r#"{"type":"result","subtype":"success","is_error":false,"result":"main","usage":{"input_tokens":5,"output_tokens":20}}"#,
+        ] {
+            for reply in decoder.line(line) {
+                session.reply(reply);
+            }
+        }
+        assert!(session.asking.is_empty());
+        assert!(!session.is_busy());
     }
 
     #[test]

@@ -86,6 +86,12 @@ pub const READINESS: std::time::Duration = std::time::Duration::from_secs(5);
 /// slow work. Five minutes is longer than most single commands an agent runs.
 pub const QUIET_FOR: std::time::Duration = std::time::Duration::from_secs(300);
 
+/// How long a command-line agent's turn may wait on one of its own tools, with no question for the person, before the
+/// pane says so (`task-3153`). A tool that needs no permission usually answers in well under a second, so ten seconds
+/// with nothing to answer is the shape of a question that never reached the pane, and saying so makes the hang
+/// visible rather than silent.
+pub const TOOL_WAIT_NOTICE: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// The plugin's own settings, in `plugins/agent-chat/settings.conf` beside its manifest.
 ///
 /// Read by the same `store::Values` the window's own settings are read by, in the same
@@ -923,6 +929,11 @@ pub struct AgentChat {
     heard_at: Option<std::time::Instant>,
     /// Whether the turn in flight has already raised the notice that it has gone quiet.
     told_quiet: bool,
+    /// Since when the turn in flight has been waiting on the agent's own tool with nothing asked of the person
+    /// (`task-3153`). See [`AgentChat::waiting_on_a_tool`].
+    waiting_since: Option<std::time::Instant>,
+    /// Whether the turn in flight has already said it is waiting on a tool.
+    told_waiting: bool,
     /// Whether this pane has already said that the login shell could not be read.
     told_login_shell: bool,
 }
@@ -1052,6 +1063,8 @@ impl AgentChat {
             bypass_refused: Vec::new(),
             heard_at: None,
             told_quiet: false,
+            waiting_since: None,
+            told_waiting: false,
             told_login_shell: false,
         }
     }
@@ -1981,6 +1994,46 @@ impl AgentChat {
         text
     }
 
+    /// How long a command-line agent's turn has waited on one of its own tools with nothing asked of the person, or
+    /// `None` (`task-3153`). The clock starts the first frame the turn is seen in that state and stops the frame it
+    /// leaves it or a question arrives.
+    pub fn waiting_on_a_tool(&mut self) -> Option<std::time::Duration> {
+        let a_program = self.configuration.provider().is_some_and(|one| one.is_a_program());
+        let waiting = a_program
+            && matches!(self.session.state(), State::WaitingForTools)
+            && self.session.asking.is_empty();
+        if !waiting {
+            self.waiting_since = None;
+            self.told_waiting = false;
+            return None;
+        }
+        Some(self.waiting_since.get_or_insert_with(std::time::Instant::now).elapsed())
+    }
+
+    /// The words for a turn waiting on a tool with nothing to answer. Pure, so a test reads them without waiting.
+    pub fn tool_wait_sentence(seconds: u64, tool: Option<&str>) -> String {
+        let tool = tool.map(|name| format!(" ({name})")).unwrap_or_default();
+        format!(
+            "The agent has been waiting on a tool{tool} for {seconds} seconds, and nothing is asking you to allow it.              If it does not finish, Stop ends the turn."
+        )
+    }
+
+    /// Say once a turn that the agent is waiting on a tool with nothing for the person to answer.
+    fn say_a_wait_on_a_tool(&mut self) {
+        let Some(waited) = self.waiting_on_a_tool() else { return };
+        if self.told_waiting || waited < TOOL_WAIT_NOTICE {
+            return;
+        }
+        self.told_waiting = true;
+        let tool = self.session.chat.last().and_then(|last| {
+            last.tools.iter().rev().find(|call| call.is_running()).map(|call| call.name.clone())
+        });
+        self.asking.push(Request::Notice {
+            text: Self::tool_wait_sentence(waited.as_secs(), tool.as_deref()),
+            kind: crate::components::toast::Kind::Problem,
+        });
+    }
+
     /// Raise the quiet turn's notice, once a turn.
     fn say_a_quiet_turn(&mut self) {
         if self.told_quiet {
@@ -2905,6 +2958,8 @@ impl UiProvider for AgentChat {
                 // How long the turn in flight has heard nothing from its agent, and why the login shell could
                 // not be read, if it could not (`task-3105`).
                 "quietSeconds": self.quiet_for().map(|quiet| quiet.as_secs()),
+                // How long the turn has waited on the agent's own tool with nothing to answer (`task-3153`).
+                "waitingOnToolSeconds": self.waiting_since.map(|since| since.elapsed().as_secs()),
                 "loginShell": crate::services::login_shell::problem(),
                 // How the turn started: `resume`, `fresh`, `replay`, or `retried` after the agent refused to
                 // resume (`task-2285`).
@@ -3101,6 +3156,7 @@ impl UiProvider for AgentChat {
         let ticket = self.follow_the_ticket();
         let replies = self.take_the_replies();
         self.say_a_quiet_turn();
+        self.say_a_wait_on_a_tool();
         replies | ticket
     }
 
@@ -3536,6 +3592,45 @@ mod tests {
             AgentChat::quiet_sentence(600, Some("zsh -ilc was stopped".to_owned()));
         assert!(with_the_shell.contains("10 minutes"), "{with_the_shell}");
         assert!(with_the_shell.contains("zsh -ilc was stopped"), "{with_the_shell}");
+    }
+
+    /// `task-3153`: a command-line turn that waits on its own tool with nothing asked of the person says so once,
+    /// and a question for the person stops the clock.
+    #[test]
+    fn a_turn_waiting_on_a_tool_with_nothing_to_answer_says_so_once() {
+        let mut chat = opened("waiting-on-a-tool");
+        assert!(chat.configuration.provider().is_some_and(|one| one.is_a_program()));
+        chat.session.ask(Message::said(0, Role::User, "List the branches."));
+        chat.session.reply(unluminous_chat::Reply::ToolCall {
+            id: "t1".to_owned(),
+            name: "mcp__unluminous__unluminous_git".to_owned(),
+            arguments: "{}".to_owned(),
+        });
+        chat.session.reply(unluminous_chat::Reply::Finished { reason: "tool_use".to_owned() });
+        assert!(chat.waiting_on_a_tool().is_some());
+        chat.say_a_wait_on_a_tool();
+        assert!(chat.asking.is_empty(), "not after a moment");
+        chat.waiting_since = std::time::Instant::now()
+            .checked_sub(TOOL_WAIT_NOTICE + std::time::Duration::from_secs(1));
+        chat.say_a_wait_on_a_tool();
+        chat.say_a_wait_on_a_tool();
+        let said: Vec<&String> = chat
+            .asking
+            .iter()
+            .filter_map(|request| match request {
+                Request::Notice { text, .. } => Some(text),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].contains("mcp__unluminous__unluminous_git"), "{}", said[0]);
+        let state = chat.command("state", &[]).expect("state answers");
+        assert!(state.value["waitingOnToolSeconds"].as_u64().is_some_and(|waited| waited >= 10));
+        chat.session.reply(unluminous_chat::Reply::Asked(unluminous_chat::approval::claude_question(
+            "r1",
+            &serde_json::json!({ "tool_name": "mcp__unluminous__unluminous_git", "input": {} }),
+        )));
+        assert_eq!(chat.waiting_on_a_tool(), None, "a question is waiting for the person");
     }
 
     #[test]
