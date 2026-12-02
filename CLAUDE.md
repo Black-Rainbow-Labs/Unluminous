@@ -2801,6 +2801,32 @@ its own custom layout (same behavior as if they were open in different windows).
   Tab`, `Next Project Tab` and `Previous Project Tab` (`Ctrl`/`Cmd`+`Alt`+`PageDown`/`PageUp`) are the agent's half.
   `tests/project_tabs.rs` is the tests.
 
+## What `task-3153` changed, and the rules it left
+
+- **A message that ends with `tool_use` is not the end of a turn.** Claude Code writes its `can_use_tool` question
+  before the `message_delta` that ends the model's message with `stop_reason: tool_use`, so `Session::reply` clears
+  `asking` only on a final stop, a failure or Stop. Clearing it on every `Finished` lost the question and the turn
+  waited for ever. `a_question_asked_before_the_message_ends_to_use_a_tool_is_kept` feeds the measured line order.
+- **A command-line turn waiting on its own tool with nothing to answer says so** after `TOOL_WAIT_NOTICE` (10 s),
+  once a turn, and `state` answers `waitingOnToolSeconds`.
+- **A refused mode offers the allow rule.** `services::claude_allow` writes `mcp__unluminous` into
+  `<folder>/.claude/settings.local.json` through `ordered_json`. Agent-Chat's ModeRefused notice names the tools
+  that now ask and raises `Request::Offer`, a notice whose buttons run one of the plugin's own commands
+  (`toast::Act::PluginCommand`); `allow-unluminous` is the verb in both Agent-Chat and Agent-Tasks.
+- **A ticket's refused `--dangerously-skip-permissions` is read from its transcript**, whose lines carry
+  `permissionMode` (`agent::mode_in_a_transcript`). It is said on the ticket, the rule is offered, and
+  `AgentTasks::bypass_refused` makes later Claude tickets ask for `acceptEdits` (`agent::INSTEAD_OF_A_REFUSED_BYPASS`).
+- **A card waiting on a permission menu draws `Approval needed` with Allow, Always and Deny**
+  (`lanes::approval_strip`). They send `choice <key> allow|always|deny`; `screen_choice::option_for_word` maps the
+  word to Claude Code's option, and a person's comment of just that word, after the question, answers it too
+  (`screen_choice::the_reply`, `answer_the_replies`).
+- **A microphone that sends 2 s of exact zeros while access is allowed is given up** (`SILENT_WHEN_ALLOWED`; 6 s
+  while the system may still be asking) with `voice::Event::Silent`, and the window's dialog
+  (`VoiceDialog::Silent`) names the device, offers each other input as a button that sets `voice.microphone` and
+  dictates again, and opens the system's sound input settings (`access::open_sound_settings`).
+- **With the lid closed the built in microphone is passed over** for another input when there is one
+  (`capture::lid_is_closed` reads `AppleClamshellState` from `ioreg`, only on the microphone's own thread).
+
 ## What `task-3135` changed, and the rules it left
 
 - **Which statuses are lanes, which the Status dropdown offers, their names and their order are the board's

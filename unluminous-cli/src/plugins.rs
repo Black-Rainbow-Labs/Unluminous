@@ -114,7 +114,7 @@ pub const AGENT_TASKS: &[(&str, &str)] = &[
     ("close", "Close the ticket modal."),
     (
         "create",
-        "Finish the new ticket that is open and close the modal; it was saved as it was typed. Refused while it          has no title, and the title field is then outlined in red; `isNew` and `titleMissing` in the ticket's          JSON say which. `start` on the new ticket finishes it the same way and launches its agent.",
+        "Finish the new ticket that is open and close the modal; it was saved as it was typed. Refused while it has no title, and the title field is then outlined in red; `isNew` and `titleMissing` in the ticket's JSON say which. `start` on the new ticket finishes it the same way and launches its agent.",
     ),
     ("reload", "Read the board again from its file, or from agent-tasks-service when that is the board."),
     (
@@ -207,7 +207,7 @@ pub const AGENT_TASKS: &[(&str, &str)] = &[
     ("resume", "Bring back a retired session without changing the ticket's lane."),
     (
         "session",
-        "Say which conversation a ticket's agent is having, by its session id, so `resume` and the Chat tab pick          that one up: `session task-3 <uuid>`. For a Claude Code conversation started by hand. Says the current          one when asked with no id.",
+        "Say which conversation a ticket's agent is having, by its session id, so `resume` and the Chat tab pick that one up: `session task-3 <uuid>`. For a Claude Code conversation started by hand. Says the current one when asked with no id.",
     ),
     ("send", "Type a line into a ticket's agent, starting the agent when none is running."),
     (
@@ -217,7 +217,7 @@ pub const AGENT_TASKS: &[(&str, &str)] = &[
     ),
     (
         "choice",
-        "The menu a ticket's agent is waiting on in its terminal, such as Claude Code's folder trust question, with          its options numbered from 1: `choice task-1`. `choice task-1 2` presses option 2, which is what its          button in the Chat tab does.",
+        "The menu a ticket's agent is waiting on in its terminal, such as Claude Code's folder trust question, with its options numbered from 1: `choice task-1`. `choice task-1 2` presses option 2, which is what its button in the Chat tab does. On a permission menu `allow`, `always` and `deny` name the options, as the card's buttons and a reply on the ticket do.",
     ),
     ("interrupt", "Send Ctrl+C to a ticket's agent."),
     ("escape", "Press Escape in a ticket's agent, which stops the turn it is on without asking it to exit."),
