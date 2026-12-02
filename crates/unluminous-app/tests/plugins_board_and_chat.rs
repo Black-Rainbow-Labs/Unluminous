@@ -3525,6 +3525,87 @@ fn the_ai_configuration_page_lists_the_endpoints_and_an_agent_can_change_them() 
     assert_eq!(harness.state().endpoints.providers[3].model, "llama-local/local");
 }
 
+/// `task-3166`: *"When I try to type in the arguments for an ai configuration, the spaces are automatically being
+/// removed after a word."* The field was read back from the parsed arguments every frame, so `acp ` was split to
+/// `["acp"]` and joined to `acp` before the next word could be typed. Typed one character at a time, the field
+/// holds every space, the arguments are what the words split into, a quoted argument stays one, and once the
+/// keyboard leaves the field it shows the arguments as they are kept.
+#[test]
+fn an_endpoints_arguments_keep_their_spaces_as_they_are_typed() {
+    agents_on_the_path();
+    let mut harness = harness("");
+    harness.set_size(vec2(1500.0, 1000.0));
+    did(&mut harness, "modal open settings --page ai");
+    steady(&mut harness);
+    let field = |harness: &Harness<'static, UnluminousApp>| -> String {
+        harness
+            .get_all_by_role_and_label(egui::accesskit::Role::TextInput, "Arguments")
+            .next()
+            .expect("the first endpoint's Arguments field")
+            .value()
+            .unwrap_or_default()
+    };
+    assert_eq!(harness.state().endpoints.providers[0].args, Vec::<String>::new());
+    harness
+        .get_all_by_role_and_label(egui::accesskit::Role::TextInput, "Arguments")
+        .next()
+        .expect("the first endpoint's Arguments field")
+        .click();
+    steady(&mut harness);
+
+    let typed = r#"acp --mode confirm -m claude-desktop/claude-haiku-5-5 --add-dir "../my folder""#;
+    let mut so_far = String::new();
+    for one in typed.chars() {
+        harness.input_mut().events.push(egui::Event::Text(one.to_string()));
+        steady(&mut harness);
+        so_far.push(one);
+        assert_eq!(field(&harness), so_far, "the field holds exactly what was typed");
+    }
+    let expected: Vec<String> = [
+        "acp",
+        "--mode",
+        "confirm",
+        "-m",
+        "claude-desktop/claude-haiku-5-5",
+        "--add-dir",
+        "../my folder",
+    ]
+    .iter()
+    .map(|one| (*one).to_owned())
+    .collect();
+    assert_eq!(harness.state().endpoints.providers[0].args, expected, "split as it is kept");
+    let saved = did(&mut harness, "settings get ai.provider.0.args");
+    assert_eq!(
+        saved["value"],
+        r#"acp --mode confirm -m claude-desktop/claude-haiku-5-5 --add-dir "../my folder""#
+    );
+
+    // A space typed at the end stays in the field while it has the keyboard, and goes once it does not.
+    harness.input_mut().events.push(egui::Event::Text(" ".to_owned()));
+    steady(&mut harness);
+    assert!(field(&harness).ends_with("folder\" "), "the trailing space is kept while typing");
+    harness
+        .get_all_by_role_and_label(egui::accesskit::Role::TextInput, "Endpoint name")
+        .next()
+        .expect("the first endpoint's name")
+        .click();
+    steady(&mut harness);
+    steady(&mut harness);
+    assert_eq!(
+        field(&harness),
+        r#"acp --mode confirm -m claude-desktop/claude-haiku-5-5 --add-dir "../my folder""#
+    );
+
+    // A name of two words is not trimmed to one as the space between them is typed.
+    harness.key_press_modifiers(Modifiers::COMMAND, egui::Key::A);
+    steady(&mut harness);
+    for one in "my agent".chars() {
+        harness.input_mut().events.push(egui::Event::Text(one.to_string()));
+        steady(&mut harness);
+    }
+    assert_eq!(harness.state().endpoints.providers[0].name, "my agent");
+}
+
 /// Everything a person can do here an agent can do too, through the same code.
 #[test]
 fn the_chat_answers_the_command_line() {

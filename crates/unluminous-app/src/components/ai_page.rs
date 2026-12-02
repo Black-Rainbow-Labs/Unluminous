@@ -459,22 +459,20 @@ fn endpoint(rux: &mut Rux<'_>, providers: &mut [Provider], at: EndpointRow<'_>) 
     let mut pen = card.top() + ENDPOINT_PAD_Y;
 
     // The name, and the two things that can be done to the row, on one line.
-    let mut name = providers[index].name.clone();
     let name_at = Rect::from_min_size(
         Pos2::new(inside_left, pen),
         Vec2::new(180.0_f32.min(inside_right - inside_left - 44.0).max(0.0), ENDPOINT_HEAD),
     );
-    if kit::text_well_styled(
+    // Drafted, so the space between two words of a name is not trimmed away as it is typed (`task-3166`).
+    let (_, typed) = kit::drafted_well_styled(
         rux,
         name_at,
         "Endpoint name",
-        &mut name,
+        providers[index].name.clone(),
         "",
         Style::sans(12.5).semibold(),
-        false,
-    )
-    .changed()
-    {
+    );
+    if let Some(name) = typed {
         providers[index].name = name.trim().to_owned();
         act = Some(Act::Changed);
     }
@@ -583,7 +581,7 @@ fn endpoint(rux: &mut Rux<'_>, providers: &mut [Provider], at: EndpointRow<'_>) 
             continue;
         }
         let provider = &mut providers[index];
-        let (mut value, hint) = match field {
+        let (value, hint) = match field {
             "Program" => (
                 provider.command.clone(),
                 match provider.wire {
@@ -622,7 +620,11 @@ fn endpoint(rux: &mut Rux<'_>, providers: &mut [Provider], at: EndpointRow<'_>) 
             ),
             _ => (provider.max_tokens.to_string(), DEFAULT_MAX_TOKENS.to_string()),
         };
-        if kit::text_well(rux, at, field, &mut value, &hint, true, false).changed() {
+        // **The words are a draft while the field has the keyboard** (`task-3166`). Read back from the parsed
+        // value every frame, `acp ` was split to `["acp"]` and joined to `acp`, so the space after each word
+        // went before the next could be typed. The draft is parsed on every change and kept, and the field
+        // shows the parsed value again once the keyboard leaves it.
+        if let (_, Some(value)) = kit::drafted_well(rux, at, field, value, &hint, true) {
             let provider = &mut providers[index];
             match field {
                 "Program" => provider.command = value.trim().to_owned(),

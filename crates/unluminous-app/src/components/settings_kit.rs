@@ -727,6 +727,54 @@ pub fn text_well_styled(
     response
 }
 
+/// A well whose words are what a person typed while it has the keyboard, and `shown` otherwise (`task-3166`).
+///
+/// A field that is read back from a parsed value every frame loses whatever the parse throws away: the
+/// Arguments field of an AI endpoint split `acp ` into `["acp"]` and joined it back to `acp`, so the space
+/// after each word went before the next word could be typed, and a field that trimmed its value did the same.
+/// So while the well has the keyboard its text is a draft kept in egui's memory under the field's id, and
+/// `shown` is drawn again only once the keyboard has gone elsewhere. The answer is the draft when it changed
+/// this frame, for the caller to parse and keep.
+pub fn drafted_well_styled(
+    rux: &mut Rux<'_>,
+    rect: Rect,
+    name: &str,
+    shown: String,
+    hint: &str,
+    style: Style,
+) -> (egui::Response, Option<String>) {
+    let id = rux.ui.id().with(("settings-field", name));
+    let draft_id = id.with("draft");
+    let ctx = rux.ui.ctx().clone();
+    let focused = ctx.memory(|memory| memory.has_focus(id));
+    let mut value = match focused {
+        true => ctx.data(|data| data.get_temp::<String>(draft_id)).unwrap_or(shown),
+        false => shown,
+    };
+    let response = text_well_styled(rux, rect, name, &mut value, hint, style, false);
+    let changed = response.changed();
+    if ctx.memory(|memory| memory.has_focus(id)) {
+        ctx.data_mut(|data| data.insert_temp(draft_id, value.clone()));
+    } else {
+        ctx.data_mut(|data| {
+            data.remove::<String>(draft_id);
+        });
+    }
+    (response, changed.then_some(value))
+}
+
+/// [`drafted_well_styled`] in the value style, the code face when `mono`.
+pub fn drafted_well(
+    rux: &mut Rux<'_>,
+    rect: Rect,
+    name: &str,
+    shown: String,
+    hint: &str,
+    mono: bool,
+) -> (egui::Response, Option<String>) {
+    drafted_well_styled(rux, rect, name, shown, hint, value_style(mono))
+}
+
 /// Several lines of words typed into a carved well. See [`Card::text_area`].
 pub fn text_area(
     rux: &mut Rux<'_>,

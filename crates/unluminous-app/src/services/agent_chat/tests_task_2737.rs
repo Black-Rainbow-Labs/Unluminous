@@ -142,6 +142,7 @@ fn a_row_that_names_its_own_mode_is_left_alone() {
     chat.bypass_refused.push(Some(PathBuf::from("/a/project")));
     let ask = unluminous_chat::Ask {
         prompt: String::new(),
+        instructions: String::new(),
         folder: Some(PathBuf::from("/a/project")),
         session: String::new(),
         pictures: Vec::new(),

@@ -2264,19 +2264,23 @@ impl AgentChat {
         let decided = restore::decide(&self.session.chat, &self.session.chat.provider);
         self.restored = Some(decided.name());
         self.may_retry_without_the_session = matches!(decided, restore::Restore::Resume(_));
-        let (session, prompt) = match &decided {
-            restore::Restore::Resume(session) => (session.clone(), said),
-            restore::Restore::Fresh => {
-                (String::new(), format!("{}\n\n{said}", self.what_the_agent_should_know()))
-            }
+        // **What Unluminous says first is kept apart from what the person said** (`task-3166`), so an ACP agent
+        // is sent the two as separate text blocks and titles its session from the person's words.
+        let (session, instructions) = match &decided {
+            restore::Restore::Resume(session) => (session.clone(), String::new()),
+            restore::Restore::Fresh => (String::new(), self.what_the_agent_should_know()),
             restore::Restore::Replay => (
                 String::new(),
                 format!(
-                    "{}\n\n{}\n\n{said}",
+                    "{}\n\n{}",
                     self.what_the_agent_should_know(),
                     restore::replay(&self.session.chat)
                 ),
             ),
+        };
+        let prompt = match instructions.is_empty() {
+            true => said,
+            false => format!("{instructions}\n\n{said}"),
         };
         // **Written to files, because both agents take a picture by path.** The pane holds one as
         // bytes so that a conversation reopened after the file moved still shows what was sent; an
@@ -2292,6 +2296,7 @@ impl AgentChat {
         }
         unluminous_chat::Ask {
             prompt,
+            instructions,
             // **The project the window has open**, which is what makes the agent's answer about the
             // code in front of you: `claude` finds that project's `CLAUDE.md` there and `codex` its
             // `AGENTS.md`, and every file tool either of them has is rooted in it. Or the folder chosen on

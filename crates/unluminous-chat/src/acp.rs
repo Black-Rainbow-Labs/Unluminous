@@ -59,6 +59,9 @@ const LEAVING: Duration = Duration::from_secs(2);
 pub struct Asking {
     /// What the person said this turn.
     pub words: String,
+    /// What Unluminous says before them, sent as a text block of its own ahead of `words`, or empty
+    /// (`task-3166`). See [`Ask::instructions`].
+    pub instructions: String,
     /// The pictures sent with it.
     pub pictures: Vec<Picture>,
     /// The folder the session works in, which ACP requires to be absolute.
@@ -499,8 +502,12 @@ impl Turn {
         step.send.push(message);
     }
 
-    /// The question as ACP content: the words, and each picture as an `image` block when the agent takes them
-    /// and as its path in the words when it does not.
+    /// The question as ACP content: what Unluminous says first as a text block of its own, then the person's
+    /// words, and each picture as an `image` block when the agent takes them and as its path in the words when
+    /// it does not.
+    ///
+    /// **The person's words are the last text block** (`task-3166`), because Umbra titles a session from the
+    /// last text block of its first prompt.
     fn content(&self) -> Vec<Value> {
         let images = self.agent["agentCapabilities"]["promptCapabilities"]["image"]
             .as_bool()
@@ -514,7 +521,11 @@ impl Turn {
                 false => format!("{words}\n\nAttached images: {}", named.join(", ")),
             };
         }
-        let mut blocks = vec![json!({ "type": "text", "text": words })];
+        let mut blocks = Vec::new();
+        if !self.asking.instructions.trim().is_empty() {
+            blocks.push(json!({ "type": "text", "text": self.asking.instructions }));
+        }
+        blocks.push(json!({ "type": "text", "text": words }));
         if images {
             for picture in &self.asking.pictures {
                 blocks.push(json!({
@@ -873,11 +884,27 @@ fn media_of(path: &std::path::Path) -> String {
     .to_owned()
 }
 
+/// `prompt` cut into what Unluminous says first and what the person said (`task-3166`).
+///
+/// `prompt` is the two joined by a blank line, which every other wire sends whole. A `prompt` that does not
+/// begin with `instructions` is left as one piece, so nothing the caller wrote is lost.
+fn instructions_and_words(ask: &Ask) -> (String, String) {
+    let instructions = ask.instructions.trim_end();
+    match ask.prompt.strip_prefix(instructions) {
+        Some(rest) if !instructions.is_empty() => {
+            (instructions.to_owned(), rest.trim_start_matches(['\r', '\n']).to_owned())
+        }
+        _ => (String::new(), ask.prompt.clone()),
+    }
+}
+
 /// What a turn asks, from what the pane hands every agent.
 pub fn asking(provider: &Provider, ask: &Ask) -> Asking {
     let folder = ask.folder.clone().or_else(|| std::env::current_dir().ok()).unwrap_or_default();
+    let (instructions, words) = instructions_and_words(ask);
     Asking {
-        words: ask.prompt.clone(),
+        words,
+        instructions,
         pictures: ask
             .pictures
             .iter()
@@ -1428,6 +1455,39 @@ npm error code E404"
         let blocks = turn.content();
         assert_eq!(blocks.len(), 1);
         assert!(blocks[0]["text"].as_str().unwrap_or_default().contains("C:/shot.png"));
+    }
+
+    /// `task-3166`: Umbra titles a session from the last text block of its first prompt, so what Unluminous says
+    /// first is a block of its own and the person's words are the last one.
+    #[test]
+    fn the_instructions_are_a_text_block_before_the_persons_words() {
+        let ask = Ask {
+            prompt: "You are answering in a chat pane.\n\nRename the parser".to_owned(),
+            instructions: "You are answering in a chat pane.".to_owned(),
+            ..Ask::default()
+        };
+        let asked = super::asking(&Provider::defaults().remove(0), &ask);
+        assert_eq!(asked.words, "Rename the parser");
+        assert_eq!(asked.instructions, "You are answering in a chat pane.");
+        let blocks = Turn::new(asked).content();
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0]["text"], "You are answering in a chat pane.");
+        assert_eq!(blocks[1]["text"], "Rename the parser");
+
+        // A turn that carries a session on has no instructions, and is one block.
+        let ask = Ask { prompt: "And the lexer".to_owned(), ..Ask::default() };
+        let blocks = Turn::new(super::asking(&Provider::defaults().remove(0), &ask)).content();
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0]["text"], "And the lexer");
+
+        // A prompt that does not begin with the instructions is sent whole rather than cut wrongly.
+        let ask = Ask {
+            prompt: "Something else".to_owned(),
+            instructions: "Not at the start".to_owned(),
+            ..Ask::default()
+        };
+        let asked = super::asking(&Provider::defaults().remove(0), &ask);
+        assert_eq!((asked.instructions.as_str(), asked.words.as_str()), ("", "Something else"));
     }
 
     #[test]

@@ -147,6 +147,14 @@ impl std::fmt::Debug for Running {
 pub struct Ask {
     /// What to say. One turn's worth: the transcript is the agent's own.
     pub prompt: String,
+    /// The part of `prompt` in front of what the person said: what Unluminous tells the agent on a first turn,
+    /// and a replayed conversation. Empty when `prompt` is only the person's words.
+    ///
+    /// **An ACP agent is sent it as a text block of its own, before the person's words** (`task-3166`). Umbra
+    /// titles a session from the last text block of its first prompt, so one block made every session started
+    /// from Unluminous read "You are answering in a chat pane inside Unluminous...". Every other wire sends
+    /// `prompt` whole, which already begins with it.
+    pub instructions: String,
     /// The folder the agent runs in, which is the project the window has open.
     pub folder: Option<std::path::PathBuf>,
     /// The agent's own session, to carry the conversation on. Empty for the first turn.
