@@ -484,10 +484,19 @@ fn settings(parts: &mut Parts<'_>, ui: &mut egui::Ui, look: &Look<'_>, area: Rec
     // while it fits above it. When it does not, which a pane zoomed to 1.6 in a window 900 points tall
     // is, it reaches over the prompt box rather than leaving its last switch drawn below its own bottom
     // edge (`task-2291`).
-    let top = area.top() + side + (HEADER + 12.0) * scale;
+    // **And when it does not fit under the header either, it moves up over the header** (`task-3237`): the
+    // tab strip `task-3233` put above the pane's contents took 35 points, and in a 740 point window the
+    // dialog's `Microphone button` row was then drawn across its own bottom edge. The header is under the
+    // scrim while the dialog is open, so covering it hides nothing that could be pressed.
+    let under_the_header = area.top() + side + (HEADER + 12.0) * scale;
+    let lowest = area.bottom() - side;
+    let top = match under_the_header + height <= lowest {
+        true => under_the_header,
+        false => (lowest - height).max(area.top() + side),
+    };
     let bottom = match top + height <= foot {
         true => top + height,
-        false => (top + height).min(area.bottom() - side).max(top + 40.0),
+        false => (top + height).min(lowest).max(top + 40.0),
     };
     let dialog = Rect::from_min_max(
         Pos2::new(area.left() + side, top),

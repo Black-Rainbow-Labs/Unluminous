@@ -135,6 +135,18 @@ const SHORT_HINT: &str = "Ask about this workspace";
 /// What a mirror's empty field says: its words are typed into the agent's own terminal (`task-2261`), and a picture
 /// goes as the path of a file holding it (`task-3233`).
 const MIRROR_HINT: &str = "Message the agent working this ticket, or paste a picture";
+/// A mirror's short form, for a field [`MIRROR_HINT`] would wrap in (`task-3237`): the side pane holding a ticket is
+/// narrower than the ticket modal, and a hint that wraps is drawn against the top of its box rather than centred.
+const MIRROR_SHORT_HINT: &str = "Message the agent working this ticket";
+
+/// What a mirror's empty field says: [`MIRROR_HINT`] where it fits on one line, measured as [`hint`] measures, and
+/// [`MIRROR_SHORT_HINT`] where it would wrap.
+fn mirror_hint(long_is: f32, width: f32) -> &'static str {
+    match long_is <= width - 8.0 {
+        true => MIRROR_HINT,
+        false => MIRROR_SHORT_HINT,
+    }
+}
 
 /// How many lines the draft takes at roughly the width of the field.
 ///
@@ -326,9 +338,12 @@ fn prompt(parts: Parts<'_>, ui: &mut egui::Ui, look: &Look<'_>, area: Rect) -> V
         // centres it in the well. See [`prompt_lines`].
         let rows = prompt_lines(parts.draft, look, area.width());
         // How wide the long hint really is, measured rather than guessed at. See [`hint`].
-        let measured = ui.ctx().fonts_mut(|fonts| {
+        let (measured, mirror_measured) = ui.ctx().fonts_mut(|fonts| {
             let font = egui::FontId::proportional(look.font_size * 0.9);
-            fonts.layout_no_wrap(LONG_HINT.to_owned(), font, Color32::PLACEHOLDER).size().x
+            let mut width_of = |words: &str| {
+                fonts.layout_no_wrap(words.to_owned(), font.clone(), Color32::PLACEHOLDER).size().x
+            };
+            (width_of(LONG_HINT), width_of(MIRROR_HINT))
         });
         let prompt_id = ui.id().with("agent-chat-prompt");
         // **The strip is measured at the size the box really sets its text in** — `task-2004`. The
@@ -384,7 +399,7 @@ fn prompt(parts: Parts<'_>, ui: &mut egui::Ui, look: &Look<'_>, area: Rect) -> V
                             match (busy, parts.mirror.is_some()) {
                                 (true, _) => answering.as_str(),
                                 // A mirror's words go to an agent in a terminal.
-                                (false, true) => MIRROR_HINT,
+                                (false, true) => mirror_hint(mirror_measured, field.width()),
                                 (false, false) => {
                                     hint(measured, field.width(), parts.attachments.is_empty())
                                 }
@@ -561,5 +576,8 @@ mod tests {
         assert_eq!(hint(300.0, 307.0, true), SHORT_HINT);
         // With something attached it is a hint rather than a label, so it never names the picture.
         assert_eq!(hint(300.0, 900.0, false), SHORT_HINT);
+        // A mirror's hint drops its picture clause the same way (`task-3237`).
+        assert_eq!(mirror_hint(300.0, 420.0), MIRROR_HINT);
+        assert_eq!(mirror_hint(300.0, 240.0), MIRROR_SHORT_HINT);
     }
 }
