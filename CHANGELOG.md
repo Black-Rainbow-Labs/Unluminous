@@ -6,6 +6,12 @@ Written by `tools/changelog.mjs` from the git history, and rewritten by `tools/r
 `tools/release.sh` on every release, so it cannot fall behind. One line per ticket; the version
 bumps the release script makes are left out, because they are the boundaries rather than the work.
 
+## 1.36.1 — 2026-12-04
+
+- Lean notebooks on Windows: the REPL finds Lean's DLLs, a missing one fails the cell, and elan installs from a PowerShell 7 window (`task-3224`)
+- The Lean error test prints the cell's events and the kernel's stderr when it has no error output (`task-3224`)
+- The Lean error test's message uses an escape for its line break (`task-3224`)
+
 ## 1.36.0 — 2026-12-04
 
 - Lean 4 support: a .lean language plugin with lake serve completion, and Lean notebooks on a kernel Unluminous installs round the Lean REPL (`task-3224`)
