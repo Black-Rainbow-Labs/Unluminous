@@ -94,7 +94,21 @@ fn resolve_command(command: &str) -> Result<PathBuf, String> {
             Err(format!("{command} does not exist"))
         };
     }
-    on_path(command).ok_or_else(|| format!("{command} is not on PATH"))
+    on_path(command)
+        .or_else(|| in_a_toolchain_folder(command))
+        .ok_or_else(|| format!("{command} is not on PATH"))
+}
+
+/// A program in the folder a toolchain manager installs into, for a name that is not on `PATH`:
+/// elan's `~/.elan/bin`, where `lake` and `lean` live. A program started from the Dock on macOS does
+/// not get the login shell's `PATH`, so a Lean installed by elan is often only here. `task-3224`.
+///
+/// @param name - the program's name, such as `lake`
+fn in_a_toolchain_folder(name: &str) -> Option<PathBuf> {
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?;
+    let file = if cfg!(windows) { format!("{name}.exe") } else { name.to_owned() };
+    let candidate = PathBuf::from(home).join(".elan").join("bin").join(file);
+    candidate.is_file().then_some(candidate)
 }
 
 /// rust-analyzer that actually runs: `rustup which` in the project (which reads `rust-toolchain.toml`),

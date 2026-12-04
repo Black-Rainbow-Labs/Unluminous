@@ -1608,6 +1608,7 @@ pub fn notebook_extension(metadata: &serde_json::Value) -> String {
         "javascript" => ".js".to_owned(),
         "typescript" => ".ts".to_owned(),
         "rust" => ".rs".to_owned(),
+        "lean" | "lean4" => ".lean".to_owned(),
         _ => ".py".to_owned(),
     }
 }

@@ -241,6 +241,8 @@ pub enum Action {
     NewNotebook,
     /// `File -> New Rust Notebook`: the same, naming the Rust kernel, evcxr. `task-2229`.
     NewRustNotebook,
+    /// `File -> New Lean Notebook`: the same, naming the Lean 4 kernel Unluminous installs. `task-3224`.
+    NewLeanNotebook,
     /// The explorer's `New -> Jupyter Notebook`: the same, in the folder that was clicked.
     NewNotebookIn(PathBuf),
     /// The explorer's `New -> Page Document`: an empty `.docx` in the folder that was clicked, opened by the
@@ -2071,6 +2073,7 @@ fn file_menu(state: &MenuState) -> Menu {
         Entry::with_shortcut("Open File", Action::OpenFile, Shortcut::command(egui::Key::O)),
         Entry::item("New Jupyter Notebook", Action::NewNotebook),
         Entry::item("New Rust Notebook", Action::NewRustNotebook),
+        Entry::item("New Lean Notebook", Action::NewLeanNotebook),
         Entry::item("Open Web Address...", Action::OpenWebAddress),
         Entry::item("New Browser Tab", Action::NewBrowserTab),
         // Searching the project rather than the disk, which is what `task-1659` asks for and what

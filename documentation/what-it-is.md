@@ -24,7 +24,7 @@ definition rather than a slogan.
   Codex, OpenCode and Pi, or an address that speaks OpenAI chat completions, Anthropic messages or
   Responses. [The Designer](designer.md) is for HTML designs and notes an agent answers.
 - **A database pane**, [the Database plugin](database.md), for PostgreSQL, SQLite and Inillucent.
-- **Jupyter notebooks** that open from `.ipynb` files, with Python and Rust kernels.
+- **Jupyter notebooks** that open from `.ipynb` files, with Python, Rust and Lean 4 kernels.
 - **Speech to text** that fills the Agent-Chat prompt, and wakes on the word "Sable".
 - **292 commands**, 29 areas and 7 commands with no area, all reachable through `unluminous-cli` and the MCP
   server. The default MCP shape is 34 tools of about 31,478 tokens, and offering every command as its own

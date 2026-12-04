@@ -146,7 +146,8 @@ rather than written down, so the day the engine grows a cancel the button appear
 **A kernel that Unluminous starts by itself.** Cells run through the machine's own Python and
 `jupyter_client`. A Python without `ipykernel` gets a banner with an Install button that runs
 `pip install ipykernel` in the run tile, and nothing is installed until it is pressed. Rust notebooks
-need `evcxr_jupyter` installed, and the kernel picker offers the command that installs it.
+need `evcxr_jupyter` installed, and the kernel picker offers the command that installs it. Lean
+notebooks need the Lean kernel installed, and the kernel picker offers that too.
 
 **Debugging a cell in any language but Python.** `Debug Cell` is absent for a notebook whose language
 is not Python.

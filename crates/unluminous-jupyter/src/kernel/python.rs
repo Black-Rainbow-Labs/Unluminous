@@ -253,6 +253,36 @@ pub fn rust_install_command(python: &Path) -> Vec<String> {
     vec![python.to_string_lossy().into_owned(), "-c".to_owned(), RUST_INSTALL_SCRIPT.to_owned()]
 }
 
+/// The Lean kernel: a Jupyter wrapper kernel on ipykernel that runs each cell through the Lean
+/// community's REPL. Embedded so the editor can install it and keep the installed copy current.
+/// `task-3224`.
+pub const LEAN_KERNEL: &str = include_str!("lean_kernel.py");
+
+/// The script [`lean_install_command`] runs beside [`LEAN_KERNEL`].
+const LEAN_INSTALL_SCRIPT: &str = include_str!("lean_install.py");
+
+/// The kernelspec name the Lean kernel is registered under.
+pub const LEAN_KERNELSPEC: &str = "lean4";
+
+/// The command that installs the Lean kernel for `python`: ipykernel when that Python has none, elan
+/// and the stable Lean when there is no Lean, the `lean4` kernelspec, and the Lean REPL for the default
+/// Lean. The two scripts are written to `lean-kernel` in [`quiet_folder`] first, because the run tile
+/// runs one program and no shell, and a script this long cannot be one `-c` argument. `task-3224`.
+///
+/// @param python - the interpreter the notebook uses, which will run the kernel
+pub fn lean_install_command(python: &Path) -> std::io::Result<Vec<String>> {
+    let folder = quiet_folder().join("lean-kernel");
+    std::fs::create_dir_all(&folder)?;
+    std::fs::write(folder.join("lean_kernel.py"), LEAN_KERNEL)?;
+    let script = folder.join("lean_install.py");
+    std::fs::write(&script, LEAN_INSTALL_SCRIPT)?;
+    Ok(vec![
+        python.to_string_lossy().into_owned(),
+        "-u".to_owned(),
+        script.to_string_lossy().into_owned(),
+    ])
+}
+
 /// The kernels installed for `python`, without starting a bridge. The reason is the Python's own
 /// error text when it has no `jupyter_client` or does not answer within thirty seconds.
 pub fn list_kernelspecs(python: &Path) -> Result<Vec<KernelSpec>, String> {

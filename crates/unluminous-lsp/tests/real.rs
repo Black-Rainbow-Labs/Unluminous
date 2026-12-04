@@ -238,3 +238,34 @@ fn tsserver_answers_members_and_an_import_edit() {
     println!("  stopped in {:.2}s", stopping.elapsed().as_secs_f32());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A Lean file whose structure has a field to complete, and a `Nat.` to complete from the core library.
+const LEAN_ON_DISK: &str = "structure Point where\n  x : Nat\n  y : Nat\n\ndef p : Point := { x := 1, y := 2 }\n\n#eval p.x\n";
+
+#[test]
+fn lake_serve_answers_lean_members() {
+    // `task-3224`. Lean's server, `lake serve`, as the Lean plugin's manifest names it. In a folder with
+    // no Lake project it serves the file with the default toolchain. It speaks UTF-16 positions, which
+    // the client converts, and this file has `→` in it so a wrong conversion would be seen.
+    let root = project("lean", &[("Main.lean", LEAN_ON_DISK)]);
+    let file = root.join("Main.lean");
+    let args = ["serve".to_owned()];
+    let spec = match find_program(Adapter::Lsp, &root, &file, Some("lake"), &args) {
+        Ok(spec) => spec,
+        Err(why) => {
+            assert!(!required(), "lake not found: {why}");
+            println!("skipped: lake not found ({why})");
+            return;
+        }
+    };
+    println!("lake: {}", spec.program.display());
+    let mut server = Server::start(spec, Arc::new(|| {}));
+    let typing = LEAN_ON_DISK.replace("#eval p.x", "def f : Nat → Nat := fun n => n\n#eval p.");
+    server.sync(&file, "lean4", 1, Arc::from(typing.as_str()));
+    let at = typing.find("#eval p.").unwrap() + "#eval p.".len();
+    let items = complete_until(&mut server, &file, 1, at, Trigger::Character('.'), &["x", "y"]);
+    assert!(items.iter().any(|item| item.label == "x"));
+    assert!(!matches!(server.state(), ServerState::Failed(_)));
+    server.stop();
+    let _ = std::fs::remove_dir_all(&root);
+}

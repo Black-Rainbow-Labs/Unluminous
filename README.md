@@ -203,7 +203,8 @@ credential store, and vector columns are drawn as vectors.
 
 Open any `.ipynb` and run it in a real Jupyter kernel started from your project's own Python.
 matplotlib figures, pandas tables and tracebacks are drawn right under the cell. Switch the kernel to
-Rust and the same notebook compiles and runs Rust a cell at a time, through evcxr. Notebooks save as
+Rust and the same notebook compiles and runs Rust a cell at a time, through evcxr, or to Lean 4 and it
+checks definitions and proofs a cell at a time, printing the goal of each `sorry`. Notebooks save as
 ordinary `.ipynb` files, outputs included, so Jupyter, VS Code and PyCharm open them too.
 
 ### Say it to Agent Chat

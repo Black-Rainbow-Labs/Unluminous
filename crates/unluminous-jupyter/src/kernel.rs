@@ -25,7 +25,8 @@
 mod python;
 
 pub use python::{
-    find_pythons, install_command, list_kernelspecs, probe, rust_install_command, Python,
+    find_pythons, install_command, lean_install_command, list_kernelspecs, probe,
+    rust_install_command, Python, LEAN_KERNEL, LEAN_KERNELSPEC,
 };
 
 use std::collections::VecDeque;
@@ -231,15 +232,31 @@ impl Kernel {
             next_id: 1,
         };
         let cwd_text = cwd.to_string_lossy().into_owned();
-        kernel.send(json!({"cmd": "start", "kernel": kernel_name, "cwd": cwd_text}));
+        let mut start = json!({"cmd": "start", "kernel": kernel_name, "cwd": cwd_text});
+        // The Lean kernel is a script Unluminous installed, and the bridge writes this copy over the
+        // installed one when they differ, so a newer Unluminous updates it. `task-3224`.
+        if kernel_name == Some(LEAN_KERNELSPEC) {
+            start["lean_kernel"] = Value::from(LEAN_KERNEL);
+        }
+        kernel.send(start);
         Ok(kernel)
     }
 
     /// Run code as a cell: it is numbered and recorded in the history, and `input()` may ask a
     /// question. Returns the request id that the resulting events carry.
     pub fn execute(&mut self, code: &str) -> String {
-        let fields =
+        self.execute_cell(code, None)
+    }
+
+    /// Run code as the cell with id `cell_id`, which the kernel is told in the message metadata as
+    /// `cellId`, the key JupyterLab uses. The Lean kernel reads it to run a cell again on the state
+    /// before its last run (`task-3224`); other kernels ignore it. Returns the request id.
+    pub fn execute_cell(&mut self, code: &str, cell_id: Option<&str>) -> String {
+        let mut fields =
             json!({"code": code, "silent": false, "store_history": true, "allow_stdin": true});
+        if let Some(id) = cell_id {
+            fields["cell_id"] = Value::from(id);
+        }
         self.request("execute", fields)
     }
 
@@ -276,8 +293,8 @@ impl Kernel {
         self.request("is_complete", json!({"code": code}))
     }
 
-    /// Ask for the variables in the kernel's namespace. A Python kernel and a Rust kernel answer,
-    /// the Rust one through evcxr's `:vars` with names and types but no values; others send an
+    /// Ask for the variables in the kernel's namespace. A Python kernel, a Rust kernel and a Lean kernel
+    /// answer, the Rust and Lean ones through `:vars` with names and types but no values; others send an
     /// [`Event::Error`]. Returns the request id.
     pub fn variables(&mut self) -> String {
         self.request("variables", json!({}))

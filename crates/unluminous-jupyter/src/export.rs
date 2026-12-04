@@ -42,6 +42,12 @@ pub fn to_rust(nb: &Notebook) -> String {
     nb.cells.iter().map(|cell| script_cell(cell, "//")).collect::<Vec<String>>().join("\n")
 }
 
+/// Writes a notebook as a Lean file in the percent format, which is [`to_python`] with `--` where
+/// Python has `#`. `task-3224`.
+pub fn to_lean(nb: &Notebook) -> String {
+    nb.cells.iter().map(|cell| script_cell(cell, "--")).collect::<Vec<String>>().join("\n")
+}
+
 /// One cell of a script: its marker line and its source, each ending in a newline. `comment` is the
 /// language's line comment, which starts the marker and every line of a Markdown or raw cell.
 fn script_cell(cell: &Cell, comment: &str) -> String {
@@ -1164,6 +1170,17 @@ mod tests {
             to_rust(&notebook),
             "// %% [markdown]\n// # Title\n//\n// text\n\n// %%\nlet x = 1;\nx + 1\n"
         );
+    }
+
+    #[test]
+    fn the_lean_file_has_dash_markers_and_a_lean_fence() {
+        let mut notebook = nbformat::empty_for(nbformat::Language::Lean);
+        notebook.cells = vec![
+            Cell::new(CellKind::Markdown, "m", "# Title"),
+            Cell::new(CellKind::Code, "c", "#eval 1 + 1"),
+        ];
+        assert_eq!(to_lean(&notebook), "-- %% [markdown]\n-- # Title\n\n-- %%\n#eval 1 + 1\n");
+        assert_eq!(language_of(&notebook), "lean");
     }
 
     #[test]

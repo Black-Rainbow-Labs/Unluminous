@@ -4292,6 +4292,7 @@ const EVERY_VARIANT: &[&str] = &[
     "Notebook",
     "NewNotebook",
     "NewRustNotebook",
+    "NewLeanNotebook",
     "NewNotebookIn",
     "NewPageIn",
     "NewWorkbookIn",
@@ -4498,6 +4499,7 @@ fn variant_name(action: &Action) -> &'static str {
         Action::Notebook(_) => "Notebook",
         Action::NewNotebook => "NewNotebook",
         Action::NewRustNotebook => "NewRustNotebook",
+        Action::NewLeanNotebook => "NewLeanNotebook",
         Action::NewNotebookIn(_) => "NewNotebookIn",
         Action::NewPageIn(_) => "NewPageIn",
         Action::NewWorkbookIn(_) => "NewWorkbookIn",
@@ -5478,6 +5480,7 @@ fn every_step() -> Vec<Step> {
     // every window gets its own and none of them finds the file the one before it wrote.
     steps.push(Step::new(Action::NewNotebook));
     steps.push(Step::new(Action::NewRustNotebook));
+    steps.push(Step::new(Action::NewLeanNotebook));
     steps.push(Step::new(Action::NewNotebookIn(folder.join("docs"))));
     steps.push(Step::new(Action::NewPageIn(folder.join("docs"))));
     steps.push(Step::new(Action::NewWorkbookIn(folder.join("docs"))));

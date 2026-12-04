@@ -3905,12 +3905,12 @@ unluminous-cli notebook outline --go 3
 ### notebook kernel
 
 ```
-unluminous-cli notebook kernel [status|start|interrupt|restart|shut-down|pythons|kernels|choose|install|install-rust] [--python <path>] [--name <kernelspec>] [--path <file>]
+unluminous-cli notebook kernel [status|start|interrupt|restart|shut-down|pythons|kernels|choose|install|install-rust|install-lean] [--python <path>] [--name <kernelspec>] [--path <file>]
 ```
 
-The kernel: start, interrupt, restart, shut down; list this machine's Pythons and whether each has ipykernel, or a Python's kernels; choose the Python or kernelspec (`--name rust` runs the cells as Rust); install ipykernel, or install-rust to build and register evcxr, the Rust kernel, in the run tile. No Jupyter server is needed.
+The kernel: start, interrupt, restart, shut down; list this machine's Pythons and whether each has ipykernel, or a Python's kernels; choose the Python or kernelspec (`--name rust` runs the cells as Rust); install ipykernel, the Rust kernel (install-rust) or the Lean 4 kernel (install-lean) in the run tile. No Jupyter server is needed.
 
-- `operation` (optional) — status, start, interrupt, restart, shut-down, pythons, kernels, choose, install or install-rust. status when it is left out.
+- `operation` (optional) — status, start, interrupt, restart, shut-down, pythons, kernels, choose, install, install-rust or install-lean. status when it is left out.
 
 - `--python <path>` — For choose and kernels, the Python's path.
 - `--name <kernelspec>` — For choose, the kernelspec to run, as `kernels` lists it.
@@ -3978,12 +3978,12 @@ unluminous-cli notebook input yes
 ### notebook export
 
 ```
-unluminous-cli notebook export <html|md|py|rs> [--to <file>] [--path <file>]
+unluminous-cli notebook export <html|md|py|rs|lean> [--to <file>] [--path <file>]
 ```
 
-Write the notebook as HTML with its outputs, Markdown with pictures beside it, Python with # %% cells, or Rust with // %% cells. Beside the notebook unless --to says where.
+Write the notebook as HTML with its outputs, Markdown with pictures beside it, Python with # %% cells, Rust with // %% cells, or Lean with -- %% cells. Beside the notebook unless --to says where.
 
-- `format` — html, md, py or rs.
+- `format` — html, md, py, rs or lean.
 
 - `--to <file>` — Where to write it.
 - `--path <file>` — A notebook to open first.
@@ -3999,11 +3999,11 @@ unluminous-cli notebook export py --to analysis.py
 unluminous-cli notebook new [path] [--language <language>]
 ```
 
-Make a new notebook with one empty code cell and open it. Untitled.ipynb in the project folder when no path is given. --language rust makes a Rust notebook, run by evcxr.
+Make a new notebook with one empty code cell and open it. Untitled.ipynb in the project folder when no path is given. --language rust or lean makes a Rust or Lean 4 notebook.
 
 - `path` (optional) — Where to make it, relative to the project folder.
 
-- `--language <language>` — python or rust. python when it is left out.
+- `--language <language>` — python, rust or lean. python when it is left out.
 
 ```sh
 unluminous-cli notebook new

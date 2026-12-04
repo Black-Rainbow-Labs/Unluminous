@@ -40,6 +40,8 @@ enum KernelChoice {
     Install(PathBuf),
     /// Install evcxr, the Rust kernel, with the chosen Python's help. `task-2229`.
     InstallRust(PathBuf),
+    /// Install the Lean 4 kernel Unluminous ships, with the chosen Python. `task-3224`.
+    InstallLean(PathBuf),
     LookAgain,
 }
 
@@ -335,6 +337,7 @@ impl UnluminousApp {
             KernelChoice::Spec(name) => self.choose_a_kernelspec(index, &name),
             KernelChoice::Install(path) => self.install_ipykernel(index, &path),
             KernelChoice::InstallRust(path) => self.install_the_rust_kernel(index, &path),
+            KernelChoice::InstallLean(path) => self.install_the_lean_kernel(index, &path),
             KernelChoice::LookAgain => {
                 self.pythons = crate::app::notebook_kernel::Pythons::NotLooked;
                 self.kernelspecs.clear();
@@ -430,23 +433,64 @@ impl UnluminousApp {
     /// watched. It takes a few minutes the first time. Opening the kernel picker afterwards lists the
     /// Rust kernel, because a listing older than [`KERNELSPECS_FRESH`] is asked for again. `task-2229`.
     pub(crate) fn install_the_rust_kernel(&mut self, index: usize, python: &Path) {
-        let command = unluminous_jupyter::kernel::rust_install_command(python)
+        let command = unluminous_jupyter::kernel::rust_install_command(python);
+        self.install_a_kernel_in_the_run_tile(
+            index,
+            python,
+            Ok(command),
+            "Install the Rust kernel",
+            "Installing the Rust kernel (evcxr) in the run tile. The first build takes a few minutes.",
+        );
+    }
+
+    /// Install the Lean 4 kernel in the run tile with the Python at `python`: ipykernel when that
+    /// Python has none, elan and the stable Lean when there is no Lean, the `lean4` kernelspec, and the
+    /// Lean REPL for the default Lean. `task-3224`.
+    pub(crate) fn install_the_lean_kernel(&mut self, index: usize, python: &Path) {
+        let command = unluminous_jupyter::kernel::lean_install_command(python)
+            .map_err(|problem| format!("Could not write the Lean kernel's installer: {problem}"));
+        self.install_a_kernel_in_the_run_tile(
+            index,
+            python,
+            command,
+            "Install the Lean kernel",
+            "Installing the Lean 4 kernel in the run tile. Installing Lean itself, when it is missing, takes a few minutes.",
+        );
+    }
+
+    /// Run a kernel's install command in the run tile, so it can be watched, and forget the Python's
+    /// list of kernels so the picker asks for it again.
+    ///
+    /// @param index - the notebook tab
+    /// @param python - the Python the kernel is installed with
+    /// @param command - the program and its arguments, or why there is none
+    /// @param name - the run configuration's name
+    /// @param started - what the status line says once the run has started
+    fn install_a_kernel_in_the_run_tile(
+        &mut self,
+        index: usize,
+        python: &Path,
+        command: Result<Vec<String>, String>,
+        name: &str,
+        started: &str,
+    ) {
+        let command = match command {
+            Ok(command) => command,
+            Err(problem) => {
+                self.message = Some(problem);
+                return;
+            }
+        };
+        let command = command
             .into_iter()
             .map(|part| if part.contains(' ') { format!("\"{part}\"") } else { part })
             .collect::<Vec<_>>()
             .join(" ");
         let was_selected = self.run_selected.clone();
-        let configuration = crate::services::run_configurations::Configuration::new(
-            "Install the Rust kernel".to_owned(),
-            &command,
-        );
+        let configuration =
+            crate::services::run_configurations::Configuration::new(name.to_owned(), &command);
         match self.start_a_run(configuration) {
-            Ok(()) => {
-                self.message = Some(
-                    "Installing the Rust kernel (evcxr) in the run tile. The first build takes a few minutes."
-                        .to_owned(),
-                )
-            }
+            Ok(()) => self.message = Some(started.to_owned()),
             Err(problem) => self.message = Some(problem),
         }
         self.run_selected = was_selected;
@@ -488,6 +532,16 @@ impl UnluminousApp {
             );
             if controls::choice_button(ui, button, "Install the Rust kernel", false) {
                 self.install_the_rust_kernel(index, python);
+            }
+            right = button.left() - 8.0;
+        }
+        if let (Some(python), Some("lean")) = (python.as_ref(), missing) {
+            let button = Rect::from_min_max(
+                Pos2::new(right - 170.0, area.top() + 4.0),
+                Pos2::new(right, area.bottom() - 4.0),
+            );
+            if controls::choice_button(ui, button, "Install the Lean kernel", false) {
+                self.install_the_lean_kernel(index, python);
             }
             right = button.left() - 8.0;
         }
@@ -639,6 +693,11 @@ fn kernel_rows(
         {
             picked = Some(KernelChoice::InstallRust(chosen.to_path_buf()));
         }
+        if offers_the_lean_kernel(specs)
+            && controls::menu_row(ui, "Install the Lean 4 kernel", "", true, false, 0.0)
+        {
+            picked = Some(KernelChoice::InstallLean(chosen.to_path_buf()));
+        }
     }
     if controls::menu_row(ui, "Look for Pythons again", "", true, false, 0.0) {
         picked = Some(KernelChoice::LookAgain);
@@ -651,6 +710,12 @@ fn kernel_rows(
 /// offer it for a moment on every machine. `task-2229`.
 pub fn offers_the_rust_kernel(specs: &[unluminous_jupyter::kernel::KernelSpec]) -> bool {
     !specs.is_empty() && !specs.iter().any(|spec| spec.language.eq_ignore_ascii_case("rust"))
+}
+
+/// Whether the picker offers to install the Lean kernel: when the chosen Python's Jupyter has listed
+/// its kernels and none of them runs Lean. `task-3224`.
+pub fn offers_the_lean_kernel(specs: &[unluminous_jupyter::kernel::KernelSpec]) -> bool {
+    !specs.is_empty() && !specs.iter().any(|spec| spec.language.eq_ignore_ascii_case("lean"))
 }
 
 /// What the outline dropdown is called, which is also how its popup is found to open it.
@@ -736,6 +801,19 @@ mod tests {
         assert!(offers_the_rust_kernel(&[spec("python3", "python")]));
         assert!(!offers_the_rust_kernel(&[spec("python3", "python"), spec("rust", "rust")]));
         assert!(!offers_the_rust_kernel(&[]), "not while the list is still being asked for");
+    }
+
+    #[test]
+    fn the_lean_kernel_is_offered_only_when_the_listed_kernels_have_none() {
+        use unluminous_jupyter::kernel::KernelSpec;
+        let spec = |name: &str, language: &str| KernelSpec {
+            name: name.to_owned(),
+            display_name: name.to_owned(),
+            language: language.to_owned(),
+        };
+        assert!(offers_the_lean_kernel(&[spec("python3", "python"), spec("rust", "rust")]));
+        assert!(!offers_the_lean_kernel(&[spec("python3", "python"), spec("lean4", "lean")]));
+        assert!(!offers_the_lean_kernel(&[]), "not while the list is still being asked for");
     }
 
     #[test]

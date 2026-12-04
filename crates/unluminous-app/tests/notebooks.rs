@@ -692,6 +692,86 @@ fn a_rust_notebook_keeps_its_variables_between_cells_and_completes_after_a_dot()
 }
 
 #[test]
+fn a_lean_notebook_is_read_as_lean_and_offers_no_debugger() {
+    let folder = fixture("unluminous-notebook-lean-reading", &[("readme.md", "# Lean\n")]);
+    let mut harness = harness_in(&folder);
+    did(&mut harness, "notebook new proofs.ipynb --language lean");
+    let written: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(folder.join("proofs.ipynb")).expect("the notebook was written"),
+    )
+    .expect("it is JSON");
+    assert_eq!(written["metadata"]["kernelspec"]["name"], "lean4");
+    did(&mut harness, "notebook source --cell 1 def total := 1");
+    // The language's own words are Lean's, not Python's.
+    let offered = names(&did(&mut harness, "editor complete --stem theo --limit 0 --json"));
+    assert!(offered.contains(&"theorem".to_owned()), "{offered:?}");
+    // A line comment is Lean's.
+    did(&mut harness, "notebook select 1 --edit");
+    did(&mut harness, "editor comment");
+    let cell = did(&mut harness, "notebook cell 1");
+    assert!(cell["source"].as_str().unwrap_or_default().starts_with("--"), "{cell}");
+    // There is no debugger for Lean.
+    assert_eq!(refused(&mut harness, "notebook run 1 --debug"), "not-applicable");
+    // Exported, it is a Lean file with `-- %%` cells.
+    did(&mut harness, "notebook export lean");
+    let exported = std::fs::read_to_string(folder.join("proofs.lean")).expect("proofs.lean");
+    assert!(exported.starts_with("-- %%\n"), "{exported}");
+}
+
+/// A Python whose Jupyter has the Lean kernel registered, or `None` with a line saying so.
+fn lean_kernel_python() -> Option<std::path::PathBuf> {
+    let python = kernel_python()?;
+    let specs = unluminous_jupyter::kernel::list_kernelspecs(&python).unwrap_or_default();
+    if !specs.iter().any(|spec| spec.name == "lean4") {
+        println!(
+            "No Lean kernel (lean4) is registered with Jupyter, so no Lean kernel was started."
+        );
+        return None;
+    }
+    Some(python)
+}
+
+#[test]
+fn a_lean_notebook_keeps_its_definitions_between_cells_and_lists_them() {
+    let Some(python) = lean_kernel_python() else { return };
+    let folder = fixture("unluminous-notebook-lean-kernel", &[("readme.md", "# Lean\n")]);
+    let mut harness = harness_in(&folder);
+    did(&mut harness, "notebook new proofs.ipynb --language lean");
+    did(&mut harness, &format!("notebook kernel choose --python {}", python.display()));
+    did(&mut harness, "notebook source --cell 1 def double (n : Nat) : Nat := 2 * n");
+    did(&mut harness, "notebook add --at 2 #eval double 21");
+    did(&mut harness, "notebook run --all");
+    let ran = wait_for(&mut harness, |harness| state_of(harness, 2) == "ok");
+    assert!(ran, "both cells ran: {}", did(&mut harness, "notebook status"));
+    let cell = did(&mut harness, "notebook cell 2");
+    assert!(cell["outputText"].as_str().unwrap_or_default().contains("42"), "{cell}");
+    // Running the first cell again, changed, and then the second: the new definition is the one used.
+    did(&mut harness, "notebook source --cell 1 def double (n : Nat) : Nat := 3 * n");
+    did(&mut harness, "notebook run --all");
+    let again = wait_for(&mut harness, |harness| {
+        let cell = harness
+            .state()
+            .files
+            .active()
+            .notebook
+            .as_deref()
+            .map(|tab| tab.model.cells[1].clone());
+        cell.is_some_and(|cell| format!("{:?}", cell.outputs).contains("63"))
+    });
+    assert!(again, "the changed definition was used: {}", did(&mut harness, "notebook cell 2"));
+    // The variables, as the kernel's `:vars` lists them.
+    let ctx = harness.ctx.clone();
+    harness.state_mut().run_command_line("notebook variables", &ctx);
+    note_a_driven_line("notebook variables", true);
+    let listed = wait_for(&mut harness, |harness| {
+        let tab = harness.state().files.active().notebook.as_deref().expect("a notebook");
+        tab.variables.iter().any(|row| row.name == "double" && row.type_name == "Nat → Nat")
+    });
+    assert!(listed, "double is listed as Nat → Nat");
+    did(&mut harness, "notebook kernel shut-down");
+}
+
+#[test]
 fn a_dot_typed_in_a_python_cell_opens_the_kernels_completions() {
     let Some((_, mut harness)) = a_kernel_window_on(
         "unluminous-notebook-dot-completion",

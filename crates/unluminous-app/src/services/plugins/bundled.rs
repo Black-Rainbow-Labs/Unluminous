@@ -280,6 +280,12 @@ pub const ALL: &[(&str, &str, Option<&[u8]>)] = &[
         include_str!("../../../plugins/zig/plugin.conf"),
         Some(include_bytes!("../../../plugins/zig/icon.png")),
     ),
+    // Lean 4, `task-3224`: colors, and completion from `lake serve`. Lean notebooks are read as `.lean`.
+    (
+        "lean",
+        include_str!("../../../plugins/lean/plugin.conf"),
+        Some(include_bytes!("../../../plugins/lean/icon.png")),
+    ),
     // The first plugin that is neither a language nor a pane: five palettes and nothing else. It
     // puts its mark in front of no file — what a theme looks like is the six swatches the Theme
     // page draws — but the marketplace lists it beside the others and a row with nothing where
@@ -1056,6 +1062,7 @@ mod tests {
         "swift",
         "scala",
         "zig",
+        "lean",
     ];
 
     /// Which plugin the window gives each file to: the question that decides its colours and its icon.
@@ -1126,6 +1133,7 @@ mod tests {
             ("App.swift", "swift"),
             ("Main.scala", "scala"),
             ("build.zig", "zig"),
+            ("Main.lean", "lean"),
             ("docker-compose.yml", "yaml"),
             (".clang-format", "yaml"),
             ("Cargo.lock", "toml"),

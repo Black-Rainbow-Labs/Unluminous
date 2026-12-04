@@ -507,6 +507,8 @@ pub enum Language {
     Python,
     /// Rust, run by evcxr, whose kernelspec `evcxr_jupyter --install` registers as `rust`. `task-2229`.
     Rust,
+    /// Lean 4, run by the kernel Unluminous installs as `lean4` round the Lean REPL. `task-3224`.
+    Lean,
 }
 
 impl Language {
@@ -516,6 +518,7 @@ impl Language {
         match word.trim().to_ascii_lowercase().as_str() {
             "python" | "py" | "python3" => Some(Language::Python),
             "rust" | "rs" => Some(Language::Rust),
+            "lean" | "lean4" => Some(Language::Lean),
             _ => None,
         }
     }
@@ -539,6 +542,16 @@ pub fn empty_for(language: Language) -> Notebook {
                 "name": "Rust",
                 "pygment_lexer": "rust",
                 "version": ""
+            }
+        }),
+        Language::Lean => json!({
+            "kernelspec": { "display_name": "Lean 4", "language": "lean", "name": "lean4" },
+            "language_info": {
+                "codemirror_mode": "lean4",
+                "file_extension": ".lean",
+                "mimetype": "text/x-lean",
+                "name": "lean",
+                "pygments_lexer": "lean4"
             }
         }),
     };
@@ -796,6 +809,16 @@ mod tests {
         assert!(parse("not json").is_err());
         assert!(parse("[1]").is_err());
         assert!(parse("{}").is_err());
+    }
+
+    #[test]
+    fn a_new_lean_notebook_names_the_kernel_unluminous_installs() {
+        let written = serialize(&empty_for(Language::Lean));
+        let reread = parse(&written).expect("parse");
+        assert_eq!(reread.metadata["kernelspec"]["name"], "lean4");
+        assert_eq!(reread.metadata["language_info"]["file_extension"], ".lean");
+        assert_eq!(Language::parse(" Lean "), Some(Language::Lean));
+        assert_eq!(Language::parse("lean4"), Some(Language::Lean));
     }
 
     #[test]

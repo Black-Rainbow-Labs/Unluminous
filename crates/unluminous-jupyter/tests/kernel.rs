@@ -753,3 +753,127 @@ fn a_dropped_rust_kernel_leaves_no_process_behind() {
         "the bridge or evcxr is still running: {pids:?}"
     );
 }
+
+// ------------------------------------------------------------------------------- the Lean kernel
+//
+// `task-3224`. These start the Lean 4 kernel Unluminous installs (`unluminous-cli notebook kernel
+// install-lean`, or `Install the Lean 4 kernel` in the kernel picker), which runs each cell through the
+// Lean REPL. A machine whose Jupyter has no `lean4` kernelspec says so and passes.
+
+impl Session {
+    /// Start the Lean kernel and wait for it to be ready. `None` when there is no Python, or no Lean
+    /// kernel registered with its Jupyter.
+    fn start_lean() -> Option<Session> {
+        let python = test_python()?;
+        let specs = list_kernelspecs(&python).unwrap_or_default();
+        if !specs.iter().any(|spec| spec.name == "lean4") {
+            println!("no Lean kernel (lean4) is registered with Jupyter, so this test did nothing");
+            return None;
+        }
+        let mut session = Session::unstarted(&python, Some("lean4"));
+        let started = session.wait_for(START_LIMIT, |event| matches!(event, Event::Started { .. }));
+        assert!(
+            started.is_some(),
+            "the Lean kernel did not start: {:?}\n{}",
+            session.log,
+            session.kernel.stderr_tail()
+        );
+        Some(session)
+    }
+
+    /// Run a cell with its id, as the notebook runs one, and return every event it produced. The
+    /// first Lean cell may build the Lean REPL, so it is given as long as a kernel's start.
+    fn run_cell(&mut self, code: &str, cell: &str) -> Vec<Event> {
+        let from = self.log.len();
+        let id = self.kernel.execute_cell(code, Some(cell));
+        let reply = self.wait_from(
+            from,
+            START_LIMIT,
+            |event| matches!(event, Event::ExecuteReply { request: Some(r), .. } if *r == id),
+        );
+        assert!(reply.is_some(), "no reply to {id}: {:?}", &self.log[from..]);
+        self.finish(from, &id)
+    }
+}
+
+/// Everything a cell printed to standard output, joined.
+fn printed(events: &[Event]) -> String {
+    let streams = events.iter().filter_map(|event| match event {
+        Event::Stream { name, text, .. } if name == "stdout" => Some(text.as_str()),
+        _ => None,
+    });
+    streams.collect()
+}
+
+/// The status of a cell's execute reply.
+fn status_of(events: &[Event]) -> String {
+    let reply = events.iter().find_map(|event| match event {
+        Event::ExecuteReply { status, .. } => Some(status.clone()),
+        _ => None,
+    });
+    reply.unwrap_or_default()
+}
+
+#[test]
+fn a_lean_kernel_keeps_definitions_between_cells_and_redefines_a_cell_run_again() {
+    let Some(mut session) = Session::start_lean() else { return };
+    let language = session.kernel.language().expect("language is known once started");
+    assert_eq!((language.name.as_str(), language.file_extension.as_str()), ("lean", ".lean"));
+    let first = session.run_cell("def f (n : Nat) := n + 1\n#eval f 2", "a");
+    assert_eq!((status_of(&first).as_str(), printed(&first).as_str()), ("ok", "3\n"), "{first:?}");
+    let second = session.run_cell("#eval f 10", "b");
+    assert_eq!(printed(&second), "11\n", "{second:?}");
+    // Running the first cell again, changed, redefines `f` rather than saying it is already declared.
+    let again = session.run_cell("def f (n : Nat) := n * 100\n#eval f 2", "a");
+    assert_eq!(
+        (status_of(&again).as_str(), printed(&again).as_str()),
+        ("ok", "200\n"),
+        "{again:?}"
+    );
+    let after = session.run_cell("#eval f 10", "b");
+    assert_eq!(printed(&after), "1000\n", "{after:?}");
+    session.stop();
+}
+
+#[test]
+fn a_lean_error_fails_the_cell_with_its_place_and_a_sorry_shows_its_goal() {
+    let Some(mut session) = Session::start_lean() else { return };
+    let failed = session.run_cell("#check undefinedThing", "a");
+    assert_eq!(status_of(&failed), "error");
+    let error = failed.iter().find_map(|event| match event {
+        Event::Error { ename, evalue, traceback, .. } => Some((ename, evalue, traceback)),
+        _ => None,
+    });
+    let (ename, evalue, traceback) = error.expect("an error output");
+    assert_eq!(ename, "Lean error");
+    assert!(evalue.contains("undefinedThing"), "{evalue}");
+    assert!(traceback[0].starts_with("1:8: error:"), "{traceback:?}");
+    let sorry = session.run_cell("theorem t : 1 + 1 = 2 := by sorry", "b");
+    assert_eq!(status_of(&sorry), "ok");
+    let goal = sorry.iter().any(|event| {
+        matches!(event, Event::Stream { name, text, .. } if name == "stderr" && text.contains("⊢ 1 + 1 = 2"))
+    });
+    assert!(goal, "{sorry:?}");
+    session.stop();
+}
+
+#[test]
+fn a_lean_kernel_lists_its_definitions_with_their_types_and_completes_them() {
+    let Some(mut session) = Session::start_lean() else { return };
+    session.run_cell("def double (n : Nat) : Nat := 2 * n\ntheorem two : 1 + 1 = 2 := rfl", "a");
+    let id = session.kernel.variables();
+    let Event::Variables { rows, .. } = session.answer(&id) else { panic!("not variables") };
+    let types: Vec<(String, String)> =
+        rows.iter().map(|row| (row.name.clone(), row.type_name.clone())).collect();
+    assert!(types.contains(&("double".to_owned(), "Nat → Nat".to_owned())), "{types:?}");
+    assert!(types.contains(&("two".to_owned(), "1 + 1 = 2".to_owned())), "{types:?}");
+    session.kernel.events();
+    assert_eq!(session.kernel.state(), &KernelState::Idle);
+    let id = session.kernel.complete("#eval dou", 9);
+    let Event::CompleteReply { matches, cursor_start, cursor_end, .. } = session.answer(&id) else {
+        panic!("not a completion")
+    };
+    assert_eq!((cursor_start, cursor_end), (6, 9));
+    assert!(matches.contains(&"double".to_owned()), "{matches:?}");
+    session.stop();
+}

@@ -252,8 +252,8 @@ downloaded for it automatically. `search.model_kept`, `search.embedding_threads`
 ## Notebooks
 
 A `.ipynb` file opens as a notebook tab: code, Markdown and raw cells, run against a Jupyter kernel,
-with each cell's outputs drawn under it. `File -> New Jupyter Notebook` and `File -> New Rust Notebook`
-make one, so does `New -> Jupyter Notebook` on an explorer row, and `unluminous-cli notebook convert`
+with each cell's outputs drawn under it. `File -> New Jupyter Notebook`, `File -> New Rust Notebook` and
+`File -> New Lean Notebook` make one, so does `New -> Jupyter Notebook` on an explorer row, and `unluminous-cli notebook convert`
 turns a `.py` file's `# %%` cells into a notebook, or a notebook into a `.py` file, beside the original
 and without writing over anything.
 
@@ -290,6 +290,20 @@ and its button is absent for other languages.
 `rust`, and the kernel picker offers `Install the Rust kernel (evcxr)`, which runs the install command in
 the run tile. State between cells is `evcxr`'s own. The notebook's language is in its metadata, so
 completion, the comment toggle and the symbol reading use the cells' grammar.
+
+**Lean notebooks run on a kernel Unluminous installs** (`task-3224`). The kernel picker offers
+`Install the Lean 4 kernel`, which runs in the run tile with the notebook's Python: it installs elan and
+the stable Lean when there is no Lean, registers the Jupyter kernel `lean4`, and builds the Lean
+community's REPL for that Lean. Each cell runs in the state the cell before it left. Running a cell
+again runs it on the state before its last run, so a changed `def` replaces the old one instead of
+failing as already declared, and the cells run after it have to be run again, which the cell says. An
+error fails the cell with its line and column, a `sorry` prints its goal, the Variables panel lists
+each definition with its type, and completion offers the environment's names once the notebook has
+`import Lean` or `import Mathlib`. A notebook inside a Lake project runs under `lake env`, so the
+project's modules and Mathlib import.
+
+**Lean files** are colored by the bundled Lean plugin and completed by `lake serve`, Lean's own
+language server, found on `PATH` or in `~/.elan/bin`. Errors and the goal view are not drawn yet.
 
 **Completion in a notebook asks the kernel.** After `.` or `::` in a code cell the kernel is asked with
 nothing typed, and only its rows are offered there. `Tab` after a word, a `.` or a `:` asks for

@@ -346,7 +346,9 @@ impl UnluminousApp {
         let Some(cell) = tab.index_of(&id) else { return };
         let source = text::cell_source(&text, &tab.spans[cell]).into_owned();
         let Some(kernel) = tab.kernel() else { return };
-        let request = kernel.execute(&source);
+        // The cell's id goes with it, so the Lean kernel can run a cell again on the state before
+        // its last run. `task-3224`.
+        let request = kernel.execute_cell(&source, Some(&id));
         begin_a_run(tab, &id, &request);
     }
 

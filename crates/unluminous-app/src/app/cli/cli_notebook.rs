@@ -532,6 +532,7 @@ impl UnluminousApp {
             "choose" => self.cli_notebook_choose(request, index),
             "install" => self.cli_notebook_install(request, index),
             "install-rust" => self.cli_notebook_install_rust(request, index),
+            "install-lean" => self.cli_notebook_install_lean(request, index),
             other => no(request, code::USAGE, format!("{other} is not something the kernel does.")),
         }
     }
@@ -539,19 +540,7 @@ impl UnluminousApp {
     /// `notebook kernel install-rust`: build and register evcxr, the Rust kernel, in the run tile, with
     /// `--python` or the Python the notebook uses. The picker's own row. `task-2229`.
     fn cli_notebook_install_rust(&mut self, request: &Request, index: usize) -> Outcome {
-        self.look_for_pythons();
-        let python = request
-            .text("python")
-            .map(PathBuf::from)
-            .or_else(|| self.notebook_python(index))
-            .or_else(|| {
-                let found = self.pythons.found();
-                found
-                    .iter()
-                    .find(|python| python.has_jupyter_client)
-                    .map(|python| python.path.clone())
-            });
-        let Some(python) = python else {
+        let Some(python) = self.python_to_install_with(request, index) else {
             return no(
                 request,
                 code::USAGE,
@@ -563,6 +552,40 @@ impl UnluminousApp {
             request,
             self.message.clone().unwrap_or_default(),
             json!({ "python": python.to_string_lossy() }),
+        )
+    }
+
+    /// `notebook kernel install-lean`: register the Lean 4 kernel in the run tile, with `--python` or
+    /// the Python the notebook uses, installing elan and building the Lean REPL when they are missing.
+    /// The picker's own row. `task-3224`.
+    fn cli_notebook_install_lean(&mut self, request: &Request, index: usize) -> Outcome {
+        let Some(python) = self.python_to_install_with(request, index) else {
+            return no(
+                request,
+                code::USAGE,
+                "Say which Python with --python. It needs jupyter_client, which `notebook kernel pythons` shows.",
+            );
+        };
+        self.install_the_lean_kernel(index, &python);
+        ok(
+            request,
+            self.message.clone().unwrap_or_default(),
+            json!({ "python": python.to_string_lossy() }),
+        )
+    }
+
+    /// The Python a kernel is installed with: `--python`, the notebook's own, or the first Python found
+    /// that has `jupyter_client`.
+    fn python_to_install_with(&mut self, request: &Request, index: usize) -> Option<PathBuf> {
+        self.look_for_pythons();
+        request.text("python").map(PathBuf::from).or_else(|| self.notebook_python(index)).or_else(
+            || {
+                let found = self.pythons.found();
+                found
+                    .iter()
+                    .find(|python| python.has_jupyter_client)
+                    .map(|python| python.path.clone())
+            },
         )
     }
 
@@ -825,7 +848,7 @@ impl UnluminousApp {
                     return no(
                         request,
                         code::USAGE,
-                        format!("{word} is not a language Unluminous makes notebooks for. Use python or rust."),
+                        format!("{word} is not a language Unluminous makes notebooks for. Use python, rust or lean."),
                     )
                 }
             },

@@ -228,9 +228,10 @@ impl UnluminousApp {
             }
             "py" | "python" => ("py", export::to_python(&model), Vec::new()),
             "rs" | "rust" => ("rs", export::to_rust(&model), Vec::new()),
+            "lean" => ("lean", export::to_lean(&model), Vec::new()),
             other => {
                 return Err(format!(
-                    "{other} is not a format Unluminous exports to. Use html, md, py or rs."
+                    "{other} is not a format Unluminous exports to. Use html, md, py, rs or lean."
                 ))
             }
         };

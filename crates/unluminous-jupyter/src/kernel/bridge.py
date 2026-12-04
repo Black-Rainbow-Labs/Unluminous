@@ -86,7 +86,8 @@ restart_iopub = threading.Event()
 restart_info = {}
 died_sent = False
 # The language the kernel runs, lower case, from its kernel_info_reply: what decides how its variables
-# are asked for. A Python kernel answers a user expression; a Rust kernel (evcxr) answers `:vars`.
+# are asked for. A Python kernel answers a user expression; a Rust kernel (evcxr) and the Lean kernel
+# Unluminous ships answer `:vars`.
 kernel_language = "python"
 # What the `:vars` answer of each variables request held, by our request id, until the kernel says it
 # is idle for that request. IOPub is ordered, so idle comes after every output the request made, which
@@ -114,11 +115,11 @@ def remember(msg_id, request, kind):
             pending.popitem(last=False)
 
 
-def send_shell(request, kind, msg_type, content):
+def send_shell(request, kind, msg_type, content, metadata=None):
     """Build a shell request, record which of our requests it is, and only then send it. Sent first
     and recorded after, a status or execute_input message about it could reach the reader thread
     before it was known, and be reported as belonging to no request."""
-    msg = kc.session.msg(msg_type, content)
+    msg = kc.session.msg(msg_type, content, metadata=metadata or {})
     msg_id = msg["header"]["msg_id"]
     remember(msg_id, request, kind)
     kc.shell_channel.send(msg)
@@ -301,10 +302,33 @@ def note(text):
     print("bridge: " + text, file=sys.stderr, flush=True)
 
 
+def refresh_lean_kernel(source):
+    """Write the Lean kernel script the editor carries over the installed one when they differ, but only
+    in a `lean4` kernelspec Unluminous installed, which its marker file says. task-3224."""
+    try:
+        folder = KernelSpecManager().get_kernel_spec("lean4").resource_dir
+        if not os.path.isfile(os.path.join(folder, "unluminous-lean-kernel")):
+            return
+        target = os.path.join(folder, "lean_kernel.py")
+        try:
+            with open(target, encoding="utf-8") as current:
+                if current.read() == source:
+                    return
+        except OSError:
+            pass
+        with open(target, "w", encoding="utf-8", newline="\n") as out:
+            out.write(source)
+        note("updated the Lean kernel in " + folder)
+    except Exception as problem:
+        note("could not update the Lean kernel: %s" % problem)
+
+
 def start(cmd):
     """Start the kernel and report the result."""
     global km, kc
     name = cmd.get("kernel")
+    if name == "lean4" and cmd.get("lean_kernel"):
+        refresh_lean_kernel(cmd["lean_kernel"])
     if name in (None, "python3", "python"):
         import importlib.util
         if importlib.util.find_spec("ipykernel") is None:
@@ -327,6 +351,9 @@ def start(cmd):
         if type(problem).__name__ == "NoSuchKernel" and name == "rust":
             # The notebook asks for evcxr's kernelspec, and it is not installed for this Python's Jupyter.
             missing = "evcxr"
+        elif type(problem).__name__ == "NoSuchKernel" and name == "lean4":
+            # The notebook asks for the Lean kernel Unluminous installs, and it is not installed. task-3224.
+            missing = "lean"
         emit(event="failed", message="%s: %s" % (type(problem).__name__, problem), missing=missing)
         try:
             km.shutdown_kernel(now=True)
@@ -423,6 +450,8 @@ def handle(cmd):
     elif kc is None:
         emit(event="error", request=rid, ename="NoKernel", evalue="the kernel has not started", traceback=[])
     elif name == "execute":
+        # The cell's id goes in the metadata as `cellId`, where JupyterLab puts it and ipykernel reads it.
+        metadata = {"cellId": cmd["cell_id"]} if cmd.get("cell_id") else None
         send_shell(rid, "execute", "execute_request", {
             "code": cmd.get("code", ""),
             "silent": bool(cmd.get("silent")),
@@ -430,7 +459,7 @@ def handle(cmd):
             "user_expressions": cmd.get("user_expressions") or {},
             "allow_stdin": bool(cmd.get("allow_stdin", True)),
             "stop_on_error": True,
-        })
+        }, metadata)
     elif name == "complete":
         send_shell(rid, "complete", "complete_request", {"code": cmd.get("code", ""), "cursor_pos": cmd.get("cursor", 0)})
     elif name == "inspect":
@@ -445,7 +474,7 @@ def handle(cmd):
         restart(cmd)
     elif name == "shutdown":
         shutdown(cmd)
-    elif name == "variables" and kernel_language == "rust":
+    elif name == "variables" and kernel_language in ("rust", "lean"):
         send_shell(rid, "rust_variables", "execute_request", {
             "code": ":vars",
             "silent": False,

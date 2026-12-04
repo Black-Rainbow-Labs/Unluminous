@@ -143,6 +143,8 @@ fn server_label(adapter: Adapter) -> &'static str {
 fn language_id(path: &Path) -> &'static str {
     match path.extension().and_then(|e| e.to_str()).unwrap_or_default() {
         "rs" => "rust",
+        // The id Lean's own VS Code extension gives a `.lean` file. `task-3224`.
+        "lean" => "lean4",
         "ts" | "mts" | "cts" => "typescript",
         "tsx" => "typescriptreact",
         "jsx" => "javascriptreact",
@@ -580,6 +582,7 @@ mod tests {
     #[test]
     fn a_files_language_id_is_read_off_its_extension() {
         assert_eq!(language_id(Path::new("a.rs")), "rust");
+        assert_eq!(language_id(Path::new("Main.lean")), "lean4");
         assert_eq!(language_id(Path::new("a.tsx")), "typescriptreact");
         assert_eq!(language_id(Path::new("a.ts")), "typescript");
         assert_eq!(language_id(Path::new("a.js")), "javascript");

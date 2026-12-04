@@ -3326,12 +3326,12 @@ pub const COMMANDS: &[Command] = &[
     Command {
         area: "notebook",
         verb: "kernel",
-        summary: "The kernel: start, interrupt, restart, shut down; list this machine's Pythons and whether each has ipykernel, or a Python's kernels; choose the Python or kernelspec (`--name rust` runs the cells as Rust); install ipykernel, or install-rust to build and register evcxr, the Rust kernel, in the run tile. No Jupyter server is needed.",
+        summary: "The kernel: start, interrupt, restart, shut down; list this machine's Pythons and whether each has ipykernel, or a Python's kernels; choose the Python or kernelspec (`--name rust` runs the cells as Rust); install ipykernel, the Rust kernel (install-rust) or the Lean 4 kernel (install-lean) in the run tile. No Jupyter server is needed.",
         arguments: &[closed(
             "operation",
             false,
-            "status, start, interrupt, restart, shut-down, pythons, kernels, choose, install or install-rust. status when it is left out.",
-            &["status", "start", "interrupt", "restart", "shut-down", "pythons", "kernels", "choose", "install", "install-rust"],
+            "status, start, interrupt, restart, shut-down, pythons, kernels, choose, install, install-rust or install-lean. status when it is left out.",
+            &["status", "start", "interrupt", "restart", "shut-down", "pythons", "kernels", "choose", "install", "install-rust", "install-lean"],
         )],
         flags: &[
             option("python", "path", "For choose and kernels, the Python's path."),
@@ -3379,8 +3379,8 @@ pub const COMMANDS: &[Command] = &[
     Command {
         area: "notebook",
         verb: "export",
-        summary: "Write the notebook as HTML with its outputs, Markdown with pictures beside it, Python with # %% cells, or Rust with // %% cells. Beside the notebook unless --to says where.",
-        arguments: &[closed("format", true, "html, md, py or rs.", &["html", "md", "py", "rs"])],
+        summary: "Write the notebook as HTML with its outputs, Markdown with pictures beside it, Python with # %% cells, Rust with // %% cells, or Lean with -- %% cells. Beside the notebook unless --to says where.",
+        arguments: &[closed("format", true, "html, md, py, rs or lean.", &["html", "md", "py", "rs", "lean"])],
         flags: &[
             option("to", "file", "Where to write it."),
             option("path", "file", "A notebook to open first."),
@@ -3391,9 +3391,9 @@ pub const COMMANDS: &[Command] = &[
     Command {
         area: "notebook",
         verb: "new",
-        summary: "Make a new notebook with one empty code cell and open it. Untitled.ipynb in the project folder when no path is given. --language rust makes a Rust notebook, run by evcxr.",
+        summary: "Make a new notebook with one empty code cell and open it. Untitled.ipynb in the project folder when no path is given. --language rust or lean makes a Rust or Lean 4 notebook.",
         arguments: &[argument("path", false, "Where to make it, relative to the project folder.")],
-        flags: &[option("language", "language", "python or rust. python when it is left out.")],
+        flags: &[option("language", "language", "python, rust or lean. python when it is left out.")],
         examples: &["unluminous-cli notebook new", "unluminous-cli notebook new analysis/explore.ipynb", "unluminous-cli notebook new scratch.ipynb --language rust"],
         local: false,
     },

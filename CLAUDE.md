@@ -8303,6 +8303,22 @@ Rust kernel for its variables with `:vars`, which gives names and types and no v
 Python only and its button is absent elsewhere (`notebook_debug::can_be_debugged`). The kernel picker
 offers `Install the Rust kernel (evcxr)`, which runs `kernel::rust_install_command` in the run tile.
 
+**Lean notebooks run on a kernel Unluminous ships** (`task-3224`, design in
+`tasks/task-3224-lean-support-tdd.md`). `kernel/lean_kernel.py` is a Jupyter wrapper kernel on
+ipykernel, embedded with `include_str!` and installed as the kernelspec `lean4` by
+`kernel::lean_install_command` (the picker's `Install the Lean 4 kernel`, the banner's button when the
+bridge reports `missing = "lean"`, and `notebook kernel install-lean`). It drives the Lean community's
+REPL, built once per Lean version into `~/.unluminous/lean-repl/v<version>`, under `lake env` inside a
+Lake project. Each cell names the REPL environment the previous run left; the bridge sends the cell's id
+as `cellId` in the execute metadata, and a cell whose last result is still in the current line of
+environments runs again on the environment before that run, so a changed `def` is not "already
+declared". The bridge writes the embedded kernel over the installed one at every start when the spec
+folder has the marker file `unluminous-lean-kernel`, so the installed kernel is never older than the
+binary. `:vars` answers `name: type` lines, so the Rust variables path reads it. Interrupting stops the
+REPL, because a running Lean command cannot be cancelled, and every environment is lost. A `.lean` file
+is the `lean` plugin: colors, and completion from `lake serve`, which `locate::in_a_toolchain_folder`
+finds in `~/.elan/bin` when it is not on `PATH`. Lean's server answers UTF-16 positions.
+
 **Completion in a notebook asks the kernel.** After `.` or `::` in a code cell the kernel is asked with
 nothing typed, and only its rows are offered there. Its matches are fitted to the editor's stem by
 `unluminous_jupyter::completion::fit`, because a kernel's range is its own (`%ti` is answered from the
@@ -8316,7 +8332,9 @@ Python into a failure, and `tools/release.ps1` sets it for the workspace tests. 
 `UNLUMINOUS_TEST_PYTHON` when it is set, and otherwise the first such Python `find_pythons` finds.
 When there is none, each kernel test prints that it did nothing and passes. The Rust tests need
 evcxr registered as well (`cargo install --locked evcxr_jupyter`, then `evcxr_jupyter --install`) and
-skip with a printed line without it. The pictures are `notebook_top`, `notebook_bottom`,
+skip with a printed line without it. The Lean tests need the `lean4` kernel installed
+(`unluminous-cli notebook kernel install-lean`, or `python lean_install.py` beside `lean_kernel.py`) and
+skip without it. The pictures are `notebook_top`, `notebook_bottom`,
 `notebook_traceback` and `notebook_kernel_picker`.
 
 

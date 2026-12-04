@@ -134,7 +134,7 @@ palette and `action list` all read one answer. See [The keymap](#the-keymap).
 | Menu | What is in it |
 |---|---|
 | `Unluminous` | About Unluminous, Check for Updates, Set Up Unluminous..., Report an Issue..., Settings, Quit. |
-| `File` | New Window, Open File, New Jupyter Notebook, New Rust Notebook, Open Web Address, Go to File, Create Project, Open Folder, Recent Projects (with Forget Recent Projects), Reopen Closed Tab, Save, Save As, Close Window. Opening a folder opens it in a window of its own. |
+| `File` | New Window, Open File, New Jupyter Notebook, New Rust Notebook, New Lean Notebook, Open Web Address, Go to File, Create Project, Open Folder, Recent Projects (with Forget Recent Projects), Reopen Closed Tab, Save, Save As, Close Window. Opening a folder opens it in a window of its own. |
 | `Edit` | Undo, Redo, Cut, Copy, Paste, Select All, a `Highlight` submenu holding the four colours and the two ways of clearing one, Navigate Back and Navigate Forward on `Ctrl+[` and `Ctrl+]`, Settings. |
 | `Code` | Go to Definition, Find Usages, Rename, Complete Word, Reformat, comment and indentation, Go to Line, Go to Matching Bracket, and the line commands: duplicate, move, join and sort, and Trim Trailing Whitespace. Drawn for a file whose language can answer those questions. |
 | `Find` | Find Action, Find, Replace, Find Next, Find Previous, Find in Files. |
