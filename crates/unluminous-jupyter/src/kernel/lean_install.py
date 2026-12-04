@@ -52,7 +52,24 @@ def install_elan():
         urllib.request.urlretrieve("https://elan.lean-lang.org/elan-init.sh", script)
         command = ["sh", script, "-y", "--default-toolchain", "stable"]
     say("Lean is not installed. Installing elan and the stable Lean from https://lean-lang.org")
-    subprocess.check_call(command)
+    subprocess.check_call(command, env=environment_for_windows_powershell())
+    # elan-init.ps1 run through -Command exits 0 when it failed, so whether Lean is there now is the answer.
+    if not find_lean():
+        raise SystemExit("elan's installer did not install Lean; its own output above says why. Install elan from https://lean-lang.org/install and choose Install the Lean 4 kernel again.")
+
+
+def environment_for_windows_powershell():
+    """This environment without PSModulePath, so Windows PowerShell finds its own modules.
+
+    A window started from a PowerShell 7 prompt inherits PowerShell 7's module folders in PSModulePath, and
+    Windows PowerShell then loads PowerShell 7's Archive module, whose Expand-Archive fails on .NET Framework
+    with `Cannot find an overload for "ExtractToDirectory"`. That is how elan's installer failed on Windows
+    in task-3234. With the variable gone, Windows PowerShell builds its default module path.
+    """
+    env = dict(os.environ)
+    for name in [key for key in env if key.upper() == "PSMODULEPATH"]:
+        del env[name]
+    return env
 
 
 def register_kernelspec():

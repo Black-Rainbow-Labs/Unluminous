@@ -8352,6 +8352,13 @@ binary. `:vars` answers `name: type` lines, so the Rust variables path reads it.
 REPL, because a running Lean command cannot be cancelled, and every environment is lost. A `.lean` file
 is the `lean` plugin: colors, and completion from `lake serve`, which `locate::in_a_toolchain_folder`
 finds in `~/.elan/bin` when it is not on `PATH`. Lean's server answers UTF-16 positions.
+On Windows (`task-3234`) the REPL links Lean's DLLs, which are in the toolchain's own `bin` folder and not in
+elan's folder of shims, so `tool_environment` puts `lean --print-prefix`'s `bin` first on its `PATH`, and the
+kernel sets the error mode (`fail_rather_than_ask`) so a missing DLL ends the cell with an error instead of a
+`repl.exe - System Error` dialog nobody answers. `lean_install.py` runs elan's PowerShell installer without
+`PSModulePath`: a window started from a PowerShell 7 prompt passes PowerShell 7's module folders down, and
+Windows PowerShell then fails in `Expand-Archive`. That installer exits 0 when it failed, so the script checks
+for `lean` afterwards.
 
 **Completion in a notebook asks the kernel.** After `.` or `::` in a code cell the kernel is asked with
 nothing typed, and only its rows are offered there. Its matches are fitted to the editor's stem by

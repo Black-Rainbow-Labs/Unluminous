@@ -74,12 +74,45 @@ def is_lake_project(folder):
     return bool(folder) and any(os.path.isfile(os.path.join(folder, n)) for n in PROJECT_FILES[:2])
 
 
-def tool_environment(lean):
-    """The environment the REPL and lake run with: elan's folder first on PATH, since the REPL runs `lean`."""
+def tool_environment(lean, where=None):
+    """The environment the REPL and lake run with: elan's folder first on PATH, since the REPL runs `lean`.
+
+    On Windows the toolchain's own `bin` folder goes in front of it, because the REPL links Lean's DLLs
+    (`libInit_shared.dll` and the rest) and Windows finds a DLL through PATH. elan's folder holds only
+    shims, so without it the REPL could not start: task-3234 found it waiting behind a `repl.exe - System
+    Error` dialog. On macOS and Linux the REPL finds its libraries through its rpath. `where` is the folder
+    whose lean-toolchain decides which toolchain that is.
+    """
     env = dict(os.environ)
-    folder = os.path.dirname(lean)
-    env["PATH"] = folder + os.pathsep + env.get("PATH", "")
+    folders = [os.path.dirname(lean)]
+    if os.name == "nt" and where:
+        own = toolchain_bin(lean, where)
+        if own:
+            folders.insert(0, own)
+    env["PATH"] = os.pathsep.join(folders + [env.get("PATH", "")])
     return env
+
+
+def toolchain_bin(lean, where):
+    """The `bin` folder of the toolchain `lean` runs in `where`, from `lean --print-prefix`, or None."""
+    try:
+        out = subprocess.run([lean, "--print-prefix"], cwd=where, capture_output=True, text=True, timeout=600)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    folder = os.path.join(out.stdout.strip(), "bin")
+    return folder if out.returncode == 0 and out.stdout.strip() and os.path.isdir(folder) else None
+
+
+def fail_rather_than_ask():
+    """On Windows, make a program this process starts fail instead of opening an error dialog.
+
+    The error mode is inherited, and without this a REPL missing a DLL waits for somebody to press OK on a
+    dialog while the cell runs for ever.
+    """
+    if os.name == "nt":
+        import ctypes
+        SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SEM_NOOPENFILEERRORBOX = 0x0001, 0x0002, 0x8000
+        ctypes.windll.kernel32.SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX)
 
 
 def lean_version(lean, folder):
@@ -138,8 +171,20 @@ def ensure_repl(folder, say):
         binary = build_repl(version, lean, say)
     if is_lake_project(root):
         lake = os.path.join(os.path.dirname(lean), "lake" + EXE)
-        return [lake, "env", binary], root, tool_environment(lean), version
-    return [binary], where, tool_environment(lean), version
+        return [lake, "env", binary], root, tool_environment(lean, root), version
+    return [binary], where, tool_environment(lean, where), version
+
+
+def repl_ended(code, errors):
+    """The words for a REPL that stopped answering: its exit code, what it last wrote, and on Windows a
+    missing DLL named as one, since that is the commonest way it fails to start there."""
+    text = "the Lean REPL ended"
+    if code is not None:
+        text += " with exit code %s" % (hex(code & 0xFFFFFFFF) if code < 0 or code > 255 else code)
+        if os.name == "nt" and code & 0xFFFFFFFF == 0xC0000135:
+            text += ": a DLL it needs was not found. Lean's toolchain bin folder must be on PATH"
+    said = "".join(errors[-10:]).strip()
+    return text + (": " + said if said else "")
 
 
 class Repl:
@@ -164,7 +209,7 @@ class Repl:
         while True:
             line = self.process.stdout.readline()
             if line == "":
-                raise RuntimeError("the Lean REPL ended: " + "".join(self.errors[-10:]).strip())
+                raise RuntimeError(repl_ended(self.process.poll(), self.errors))
             if line.strip() == "":
                 if lines:
                     break
@@ -441,6 +486,7 @@ def load_kernel_class():
 
 def main():
     """Run as a kernel, or with `--prepare <folder>` build the REPL that folder's Lean needs."""
+    fail_rather_than_ask()
     if len(sys.argv) >= 2 and sys.argv[1] == "--prepare":
         folder = sys.argv[2] if len(sys.argv) > 2 else os.getcwd()
         command, cwd, _, version = ensure_repl(folder, lambda text: print(text, end="", flush=True))
