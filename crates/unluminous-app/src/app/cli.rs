@@ -62,6 +62,7 @@ use crate::services::browser::BrowserCommand;
 use crate::services::control::Pending;
 use crate::services::file_kind;
 use crate::services::run_configurations::{self, Configuration, Origin};
+use crate::services::telemetry::Category;
 use crate::settings;
 use crate::theme::size;
 
@@ -479,7 +480,10 @@ impl UnluminousApp {
     /// Answer a request now, or keep it.
     fn settle(&mut self, pending: Pending, outcome: Outcome) {
         match outcome {
-            Outcome::Reply(reply) => pending.answer(reply),
+            Outcome::Reply(reply) => {
+                count_a_failed_reply(Category::Command, &pending.request.command, &reply);
+                pending.answer(reply)
+            }
             Outcome::Hold(waiting) => self.cli_waiting.push((pending, waiting)),
         }
     }
@@ -492,10 +496,15 @@ impl UnluminousApp {
         let picture = screenshot_from(ctx);
         let mut still_waiting = Vec::new();
         for (pending, mut waiting) in std::mem::take(&mut self.cli_waiting) {
-            match self.ready(&pending.request, &mut waiting, ctx, picture.as_ref()) {
-                Some(reply) => pending.answer(reply),
-                None if Instant::now() >= waiting.until() => {
-                    pending.answer(self.timed_out(&waiting))
+            let reply = match self.ready(&pending.request, &mut waiting, ctx, picture.as_ref()) {
+                Some(reply) => Some(reply),
+                None if Instant::now() >= waiting.until() => Some(self.timed_out(&waiting)),
+                None => None,
+            };
+            match reply {
+                Some(reply) => {
+                    count_a_failed_reply(Category::Command, &pending.request.command, &reply);
+                    pending.answer(reply)
                 }
                 None => still_waiting.push((pending, waiting)),
             }
@@ -524,6 +533,7 @@ impl UnluminousApp {
                     continue;
                 }
             };
+            count_a_failed_reply(Category::AgentTool, &held.request.command, &reply);
             self.answer_a_tool_call(&held.caller, &held.id, reply);
         }
         // Anything held while those answers were given is kept too, rather than overwritten.
@@ -1050,7 +1060,10 @@ impl UnluminousApp {
             &request.command,
         );
         match self.run_cli(&request, ctx) {
-            Outcome::Reply(reply) => self.answer_a_tool_call(&caller, &id, reply),
+            Outcome::Reply(reply) => {
+                count_a_failed_reply(Category::AgentTool, &request.command, &reply);
+                self.answer_a_tool_call(&caller, &id, reply)
+            }
             Outcome::Hold(waiting) => {
                 ctx.request_repaint();
                 self.tool_waiting.push(HeldToolCall { caller, id, request, waiting });
@@ -1841,5 +1854,17 @@ mod tests {
         // The second character is one byte in and two bytes wide, so the third is at three.
         assert_eq!(offset_at(&text, 1, 3), 3);
         assert_eq!(offset_at(&text, 2, 1), 7);
+    }
+}
+
+/// Count a reply that failed as an error on its command's `feature` row and a `feature_error`, which is a
+/// failed result an agent or a person at the command line saw. Telemetry contract v2, `task-3116`.
+///
+/// @param category - `Command` for a command line request, `AgentTool` for a model's tool call
+/// @param command - the request's command, which is only counted when the catalogue has it
+/// @param reply - the answer
+fn count_a_failed_reply(category: Category, command: &str, reply: &Reply) {
+    if let (false, Some(failure)) = (reply.ok, reply.error.as_ref()) {
+        crate::services::telemetry::note_command_failure(category, command, &failure.code);
     }
 }

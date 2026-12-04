@@ -47,7 +47,11 @@ impl UnluminousApp {
     /// @param from_the_desktop - whether no folder was named, so the last session was reopened
     pub fn allow_telemetry(&mut self, background: bool, from_the_desktop: bool) {
         let environment = std::env::var("UNLUMINOUS_TELEMETRY").ok();
-        self.telemetry.permission = Permission::for_the_binary(background, environment.as_deref());
+        self.telemetry.permission = Permission::for_the_binary(
+            background,
+            environment.as_deref(),
+            Permission::started_by_cargo(),
+        );
         self.telemetry.launched_from_the_desktop = from_the_desktop;
     }
 
@@ -71,6 +75,8 @@ impl UnluminousApp {
             if let Some(running) = self.telemetry.running.as_mut() {
                 running.sample(now, focused, &panels, tab.as_deref());
             }
+            telemetry::breadcrumb::set_panel(self.panel_with_the_keyboard());
+            telemetry::breadcrumb::keep();
         }
         if let Some(running) = self.telemetry.running.as_mut() {
             if running.due(now) {
@@ -103,17 +109,23 @@ impl UnluminousApp {
         let folder = telemetry::folder_in(&settings_folder);
         let (client_id, first_run) = telemetry::client_id(&folder);
         let crashed = telemetry::crashed_since_last_start(&settings_folder, &folder);
+        // Read before this run writes its own, which it does on the first feature it counts.
+        let last = crashed.then(|| telemetry::breadcrumb::read(&folder)).flatten();
+        let install_age = telemetry::install_age(&folder);
         let debug = telemetry::debug_from_the_environment();
-        let sender = sender::Sender::start(sender::Target::for_the_binary(folder, debug));
+        let sender = sender::Sender::start(sender::Target::for_the_binary(folder.clone(), debug));
         let opening = Opening {
             launch: if self.telemetry.launched_from_the_desktop { "desktop" } else { "folder" },
             theme: self.theme_for_the_telemetry(),
             first_run,
             crashed,
+            last,
+            install_age,
         };
         let context = payload::Context::for_this_window(client_id, debug);
         self.telemetry.running =
             Some(Telemetry::new(sender, context, opening, telemetry::every_from_the_environment()));
+        telemetry::breadcrumb::start(&folder);
         telemetry::set_on(true);
     }
 
@@ -125,6 +137,17 @@ impl UnluminousApp {
         match telemetry::is_bundled(plugin) {
             true => telemetry::clean_name(theme),
             false => "other".to_owned(),
+        }
+    }
+
+    /// The panel that holds the keyboard, by the name the breadcrumb records.
+    fn panel_with_the_keyboard(&self) -> &'static str {
+        match self.focus {
+            crate::app::Focus::Editor => "editor",
+            crate::app::Focus::Explorer => "explorer",
+            crate::app::Focus::Terminal => "terminal",
+            crate::app::Focus::Realm => "realm",
+            crate::app::Focus::Plugin => "plugin",
         }
     }
 

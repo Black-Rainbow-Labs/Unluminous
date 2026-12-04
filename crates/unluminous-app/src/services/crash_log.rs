@@ -40,6 +40,8 @@ pub fn install(folder: PathBuf) {
         // Written first, because formatting a backtrace is the slow part and a second panic inside
         // this hook would leave nothing at all.
         let report = report(panic, &std::backtrace::Backtrace::force_capture().to_string());
+        // What was last used, so the next start can say so in `app_crash` (`task-3116`).
+        crate::services::telemetry::breadcrumb::write_for_a_crash();
         if let Err(problem) = append(&folder, &report) {
             eprintln!("Unluminous could not write {}: {problem}", folder.join(FILE).display());
         } else {

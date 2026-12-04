@@ -7022,6 +7022,25 @@ and `app_close` on the way out. `telemetry.enabled` is on by default and the `Us
 - **A new event parameter needs a custom definition in GA4** (Admin, Custom definitions) or it does not
   show in reports. GA4 drops a body that breaks its limits without saying so; `payload` keeps them.
 
+**Telemetry contract v2** (`task-3116`) is ai-service's `docs/telemetry-contract-v2.json`, copied to
+`services/telemetry/telemetry-contract-v2.json`; `every_event_keeps_telemetry_contract_v2` checks every body
+against the copy, so copy it again when ai-service changes it. Five rules:
+
+- **Every event carries `app: unluminous`, `platform`, `format: standalone` and `schema: 2`**, added in
+  `payload::bodies`. `payload::platform` answers `ios`, and the mobile build on an iPad calls
+  `payload::set_platform("ipados")`.
+- **A failure is counted where a reply is given**: `note_command_failure` from `count_a_failed_reply` in
+  `app/cli.rs`, for a command line request (`command`) and a model's tool call (`agent_tool`). It adds
+  `errors` to the `feature` row and one `feature_error` whose `kind` is an `ErrorKind`, never message text.
+- **`telemetry/breadcrumb.txt`** holds the last feature, category and the panel with the keyboard, written by
+  `note` at most once a second and by the panic hook. The start after a crash puts it in `app_crash`.
+- **`app_open` says `install_age`** from when `id.txt` was made, `launch: interactive`, and `start`
+  (`desktop` or `folder`).
+- **A process `cargo` started sends nothing** (`Permission::Cargo`, from `CARGO` in the environment) unless
+  `UNLUMINOUS_TELEMETRY` is `on` or `debug`. `cargo test -p unluminous-app --lib
+  telemetry::tests::ga4_validates_every_event -- --ignored` posts one body of every event to GA4's
+  validation endpoint.
+
 `unluminous-cli settings telemetry [--flush]` says whether it runs, why not, and what it has sent.
 unluminous.com reports into the separate `Unluminous Web` property (`G-G75FZL7PF3`), from
 `sites/unluminous/src/client/analytics.ts` in black-rainbow-labs-sites.

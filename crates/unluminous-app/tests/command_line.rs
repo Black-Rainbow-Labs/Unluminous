@@ -4170,6 +4170,22 @@ fn a_window_sends_usage_statistics_while_the_setting_is_on_and_nothing_once_it_i
 
     let mut harness = harness("# a file\n");
     harness.state_mut().use_store(unluminous_app::services::store::Store::at(&settings));
+    // `task-3116`: a process `cargo` started sends nothing, and a test is one, so with nothing in the
+    // environment the window refuses to run telemetry.
+    std::env::remove_var("UNLUMINOUS_TELEMETRY");
+    harness.state_mut().allow_telemetry(false, true);
+    pump(&mut harness);
+    let status = did(&mut harness, "settings telemetry --json");
+    assert_eq!(status["running"], false, "started by cargo, so it does not run: {status}");
+    assert_eq!(status["permission"], "started by cargo", "{status}");
+    did(&mut harness, "action run toggle-terminal");
+    assert!(
+        received.recv_timeout(std::time::Duration::from_secs(1)).is_err(),
+        "nothing is sent from a process cargo started"
+    );
+
+    // `on` in the environment is how a test, or a developer, asks for it anyway.
+    std::env::set_var("UNLUMINOUS_TELEMETRY", "on");
     harness.state_mut().allow_telemetry(false, true);
     pump(&mut harness);
     let status = did(&mut harness, "settings telemetry --json");
@@ -4184,7 +4200,14 @@ fn a_window_sends_usage_statistics_while_the_setting_is_on_and_nothing_once_it_i
     });
     let events = body["events"].as_array().expect("events");
     assert_eq!(events[0]["name"], "app_open", "the first request opens the session: {body}");
-    assert_eq!(events[0]["params"]["launch"], "desktop");
+    assert_eq!(events[0]["params"]["start"], "desktop");
+    for event in events {
+        assert_eq!(event["params"]["app"], "unluminous", "telemetry contract v2: {event}");
+        assert_eq!(event["params"]["format"], "standalone", "{event}");
+        assert_eq!(event["params"]["schema"], 2, "{event}");
+        assert!(event["params"]["platform"].is_string(), "{event}");
+    }
+    assert!(events[0]["params"]["install_age"].is_string(), "{body}");
     assert!(
         events.iter().any(|event| event["name"] == "feature"
             && event["params"]["feature"] == "toggle-terminal"
@@ -4210,5 +4233,6 @@ fn a_window_sends_usage_statistics_while_the_setting_is_on_and_nothing_once_it_i
     );
 
     std::env::remove_var("UNLUMINOUS_TELEMETRY_URL");
+    std::env::remove_var("UNLUMINOUS_TELEMETRY");
     let _ = std::fs::remove_dir_all(&settings);
 }

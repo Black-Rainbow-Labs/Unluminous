@@ -23,6 +23,7 @@
 //!
 //! [`payload`] turns all of it into GA4 Measurement Protocol bodies, and is where the limits live.
 
+pub mod breadcrumb;
 pub mod payload;
 pub mod sender;
 
@@ -90,10 +91,115 @@ impl Category {
     }
 }
 
+/// Why a use of a feature failed, sent as `kind` on a `feature_error` event. A closed list, so no message
+/// text can ever reach the request. Telemetry contract v2 (`task-3116`) names these seven.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ErrorKind {
+    /// Reading or writing a file failed.
+    Io,
+    /// It was still going when the time ran out.
+    Timeout,
+    /// It was given something it cannot use: a missing argument, a path that is not there, a command that
+    /// cannot apply to what is showing.
+    InvalidInput,
+    /// A plugin could not be loaded.
+    PluginLoad,
+    /// Something could not be drawn.
+    Render,
+    /// A request to another machine failed.
+    Network,
+    /// Anything else that went wrong.
+    Internal,
+}
+
+impl ErrorKind {
+    /// Every kind, in the order the contract lists them.
+    pub const ALL: [ErrorKind; 7] = [
+        ErrorKind::Io,
+        ErrorKind::Timeout,
+        ErrorKind::InvalidInput,
+        ErrorKind::PluginLoad,
+        ErrorKind::Render,
+        ErrorKind::Network,
+        ErrorKind::Internal,
+    ];
+
+    /// The code sent as `kind`.
+    pub fn name(self) -> &'static str {
+        match self {
+            ErrorKind::Io => "io",
+            ErrorKind::Timeout => "timeout",
+            ErrorKind::InvalidInput => "invalid_input",
+            ErrorKind::PluginLoad => "plugin_load",
+            ErrorKind::Render => "render",
+            ErrorKind::Network => "network",
+            ErrorKind::Internal => "internal",
+        }
+    }
+
+    /// The kind for a failed command's code, from `unluminous_cli::protocol::code`.
+    ///
+    /// @param code - the `error.code` of a failed reply
+    pub fn from_reply_code(code: &str) -> ErrorKind {
+        use unluminous_cli::protocol::code;
+        match code {
+            code::TIMED_OUT => ErrorKind::Timeout,
+            code::USAGE | code::UNKNOWN_COMMAND | code::NOT_FOUND | code::NOT_APPLICABLE => {
+                ErrorKind::InvalidInput
+            }
+            _ => ErrorKind::Internal,
+        }
+    }
+}
+
+/// How many times one feature was used since the last request, and how many of those uses failed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Uses {
+    pub uses: u32,
+    pub errors: u32,
+}
+
+/// Everything counted since the last request: each feature's uses and errors, and each failure by its kind.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Tally {
+    pub features: BTreeMap<(Category, String), Uses>,
+    pub failures: BTreeMap<(Category, String, ErrorKind), u32>,
+}
+
+impl Tally {
+    /// Whether nothing was counted.
+    pub fn is_empty(&self) -> bool {
+        self.features.is_empty() && self.failures.is_empty()
+    }
+
+    /// How many uses of one feature were counted.
+    ///
+    /// @param category - the feature's category
+    /// @param name - its name
+    pub fn uses_of(&self, category: Category, name: &str) -> Option<u32> {
+        self.features.get(&(category, name.to_owned())).map(|counted| counted.uses)
+    }
+
+    /// Add another tally's counts to this one.
+    ///
+    /// @param other - what to add
+    pub fn add(&mut self, other: Tally) {
+        for (key, counted) in other.features {
+            let into = self.features.entry(key).or_default();
+            into.uses += counted.uses;
+            into.errors += counted.errors;
+        }
+        for (key, count) in other.failures {
+            *self.failures.entry(key).or_insert(0) += count;
+        }
+    }
+}
+
 /// Whether anything is being counted, in this process.
 static ON: AtomicBool = AtomicBool::new(false);
 /// Every use counted since the last request, by category and name.
-static TALLY: Mutex<BTreeMap<(Category, String), u32>> = Mutex::new(BTreeMap::new());
+static TALLY: Mutex<Tally> =
+    Mutex::new(Tally { features: BTreeMap::new(), failures: BTreeMap::new() });
 
 /// Whether telemetry is counting in this process.
 pub fn is_on() -> bool {
@@ -106,8 +212,9 @@ pub(crate) fn set_on(on: bool) {
     ON.store(on, Ordering::Relaxed);
     if !on {
         if let Ok(mut tally) = TALLY.lock() {
-            tally.clear();
+            *tally = Tally::default();
         }
+        breadcrumb::stop();
     }
 }
 
@@ -124,8 +231,46 @@ pub fn note(category: Category, name: &str) {
     if name.is_empty() {
         return;
     }
+    breadcrumb::noted(category, &name);
     if let Ok(mut tally) = TALLY.lock() {
-        *tally.entry((category, name)).or_insert(0) += 1;
+        tally.features.entry((category, name)).or_default().uses += 1;
+    }
+}
+
+/// Count one use of `name` that ended in a failure the person saw: a dialog, a notice, or a failed tool
+/// result handed back to a model. A cancel is not one. Nothing at all while telemetry is off.
+///
+/// The use itself is counted by [`note`] where it started; this adds the error to the same row and one
+/// `feature_error` of `kind`. A failure with no use counted before it still counts as a use, so `errors`
+/// is never more than `uses`.
+///
+/// @param category - what kind of thing it is
+/// @param name - its name from one of the closed lists
+/// @param kind - why it failed, from the closed list
+pub fn note_failure(category: Category, name: &str, kind: ErrorKind) {
+    if !is_on() {
+        return;
+    }
+    let name = clean_name(name);
+    if name.is_empty() {
+        return;
+    }
+    if let Ok(mut tally) = TALLY.lock() {
+        let counted = tally.features.entry((category, name.clone())).or_default();
+        counted.errors += 1;
+        counted.uses = counted.uses.max(counted.errors);
+        *tally.failures.entry((category, name, kind)).or_insert(0) += 1;
+    }
+}
+
+/// Count a failed reply to a command, when the catalogue has the command.
+///
+/// @param category - `Command` or `AgentTool`
+/// @param wire - the request's command
+/// @param code - the reply's error code
+pub fn note_command_failure(category: Category, wire: &str, code: &str) {
+    if is_on() && is_a_command(wire) {
+        note_failure(category, wire, ErrorKind::from_reply_code(code));
     }
 }
 
@@ -161,18 +306,16 @@ pub fn is_a_command(wire: &str) -> bool {
 }
 
 /// Take everything counted since the last request.
-pub(crate) fn take_tally() -> BTreeMap<(Category, String), u32> {
+pub(crate) fn take_tally() -> Tally {
     TALLY.lock().map(|mut tally| std::mem::take(&mut *tally)).unwrap_or_default()
 }
 
 /// Put back what a request had no room for, so the next one carries it.
 ///
 /// @param rows - the rows to add back
-pub(crate) fn put_back(rows: BTreeMap<(Category, String), u32>) {
+pub(crate) fn put_back(rows: Tally) {
     if let Ok(mut tally) = TALLY.lock() {
-        for (key, count) in rows {
-            *tally.entry(key).or_insert(0) += count;
-        }
+        tally.add(rows);
     }
 }
 
@@ -228,23 +371,33 @@ pub enum Permission {
     Environment,
     /// A window started with `--background`, which something else is driving.
     Background,
+    /// A process `cargo` started (`cargo run`, `cargo test`), which is a developer's build and not a person
+    /// using Unluminous. `task-3116`, telemetry contract v2.
+    Cargo,
     /// A window nobody started telemetry in, which is every window a test builds.
     Test,
 }
 
 impl Permission {
-    /// The released binary's answer: a `--background` window sends nothing unless the environment says
-    /// `on` or `debug`, and `off` in the environment wins over everything.
+    /// The released binary's answer: a `--background` window and a process `cargo` started send nothing
+    /// unless the environment says `on` or `debug`, and `off` in the environment wins over everything.
     ///
     /// @param background - whether the window was started with `--background`
     /// @param environment - `UNLUMINOUS_TELEMETRY`, when it is set
-    pub fn for_the_binary(background: bool, environment: Option<&str>) -> Permission {
+    /// @param cargo - whether `cargo` started the process, which it says by setting `CARGO`
+    pub fn for_the_binary(background: bool, environment: Option<&str>, cargo: bool) -> Permission {
         match environment.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
             Some("off" | "0" | "false" | "no") => Permission::Environment,
             Some("on" | "1" | "true" | "yes" | "debug") => Permission::Allowed,
+            _ if cargo => Permission::Cargo,
             _ if background => Permission::Background,
             _ => Permission::Allowed,
         }
+    }
+
+    /// Whether `cargo` started this process: `cargo run` and `cargo test` set `CARGO` for what they start.
+    pub fn started_by_cargo() -> bool {
+        std::env::var_os("CARGO").is_some()
     }
 
     /// What `settings telemetry` calls it.
@@ -253,6 +406,7 @@ impl Permission {
             Permission::Allowed => "allowed",
             Permission::Environment => "environment",
             Permission::Background => "background window",
+            Permission::Cargo => "started by cargo",
             Permission::Test => "test",
         }
     }
@@ -311,6 +465,33 @@ pub fn client_id(folder: &Path) -> (String, bool) {
     (id, true)
 }
 
+/// How long ago this installation's telemetry was set up, from when `id.txt` was made, in the four
+/// buckets the contract names: `d0`, `d1_6`, `d7_29` and `d30_plus`.
+///
+/// @param folder - the telemetry folder
+pub fn install_age(folder: &Path) -> &'static str {
+    let made = std::fs::metadata(folder.join("id.txt"))
+        .and_then(|meta| meta.created().or_else(|_| meta.modified()));
+    let days = made
+        .ok()
+        .and_then(|made| std::time::SystemTime::now().duration_since(made).ok())
+        .map(|age| age.as_secs() / 86_400)
+        .unwrap_or(0);
+    install_age_for_days(days)
+}
+
+/// The `install_age` bucket for a number of whole days.
+///
+/// @param days - whole days since `id.txt` was made
+pub fn install_age_for_days(days: u64) -> &'static str {
+    match days {
+        0 => "d0",
+        1..=6 => "d1_6",
+        7..=29 => "d7_29",
+        _ => "d30_plus",
+    }
+}
+
 /// Whether `crash.log` grew since the last start, and remember its length for the next one.
 ///
 /// @param settings - the person's settings folder, where `crash.log` is
@@ -337,6 +518,10 @@ pub struct Opening {
     pub theme: String,
     pub first_run: bool,
     pub crashed: bool,
+    /// What was last used before the crash, read from `breadcrumb.txt`, when `crashed`.
+    pub last: Option<breadcrumb::Breadcrumb>,
+    /// `d0`, `d1_6`, `d7_29` or `d30_plus`.
+    pub install_age: &'static str,
 }
 
 /// A window's telemetry: its clocks, what it sampled, and when it next sends.
@@ -486,7 +671,7 @@ impl Telemetry {
         if let Some(opening) = self.opening.take() {
             events.push(payload::app_open(&opening));
             if opening.crashed {
-                events.push(payload::event("app_crash", json!({ "uses": 1 })));
+                events.push(payload::app_crash(opening.last.as_ref()));
             }
         }
         let engaged = (self.active_since_send * 1000.0).round() as u64;
@@ -501,7 +686,7 @@ impl Telemetry {
         for (kind, seconds) in std::mem::take(&mut self.tab_seconds) {
             events.push(payload::event(
                 "tab_time",
-                json!({ "kind": kind, "seconds": seconds.round() as u64 }),
+                json!({ "panel": kind, "seconds": seconds.round() as u64 }),
             ));
         }
         events
@@ -559,7 +744,7 @@ impl Telemetry {
             "posted": status.posted,
             "failed": status.failed,
             "lastProblem": status.last_problem,
-            "waiting": TALLY.lock().map(|tally| tally.len()).unwrap_or(0),
+            "waiting": TALLY.lock().map(|tally| tally.features.len()).unwrap_or(0),
             "focusedSeconds": self.focused_seconds.round() as u64,
             "activeSeconds": self.active_seconds.round() as u64,
             "debug": self.context.debug,
