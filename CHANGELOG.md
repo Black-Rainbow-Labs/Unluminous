@@ -6,6 +6,13 @@ Written by `tools/changelog.mjs` from the git history, and rewritten by `tools/r
 `tools/release.sh` on every release, so it cannot fall behind. One line per ticket; the version
 bumps the release script makes are left out, because they are the boundaries rather than the work.
 
+## 1.35.8 — 2026-12-04
+
+- A live test that Umbra titles a session started from Unluminous with the person's words (`task-3166`)
+- Telemetry contract v2 (app, platform, format, schema, errors, feature_error, breadcrumb, install_age) (`task-3116`)
+- The failed reply counter goes above the test module (`task-3116`)
+- The window test checks the cargo rule only where cargo started the binary (`task-3116`)
+
 ## 1.35.7 — 2026-12-02
 
 - An AI endpoint's fields keep what is typed while they have the keyboard, and an ACP agent's first prompt sends Unluminous's instructions and the person's words as two text blocks (`task-3166`)

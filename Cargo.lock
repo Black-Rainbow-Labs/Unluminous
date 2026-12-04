@@ -6512,13 +6512,13 @@ dependencies = [
 
 [[package]]
 name = "termoil-input"
-version = "1.5.12"
-source = "git+https://github.com/Black-Rainbow-Labs/Termoil.git?branch=main#5db60c13cac3e0fb55ff4892c978994805dcea4d"
+version = "1.5.13"
+source = "git+https://github.com/Black-Rainbow-Labs/Termoil.git?branch=main#5e9aa6c38a27d853f45a58984d00f4d9dc898bca"
 
 [[package]]
 name = "termoil-pty"
-version = "1.5.12"
-source = "git+https://github.com/Black-Rainbow-Labs/Termoil.git?branch=main#5db60c13cac3e0fb55ff4892c978994805dcea4d"
+version = "1.5.13"
+source = "git+https://github.com/Black-Rainbow-Labs/Termoil.git?branch=main#5e9aa6c38a27d853f45a58984d00f4d9dc898bca"
 dependencies = [
  "libc",
  "rustix 1.1.4",
@@ -6528,8 +6528,8 @@ dependencies = [
 
 [[package]]
 name = "termoil-vt"
-version = "1.5.12"
-source = "git+https://github.com/Black-Rainbow-Labs/Termoil.git?branch=main#5db60c13cac3e0fb55ff4892c978994805dcea4d"
+version = "1.5.13"
+source = "git+https://github.com/Black-Rainbow-Labs/Termoil.git?branch=main#5e9aa6c38a27d853f45a58984d00f4d9dc898bca"
 dependencies = [
  "base64 0.22.1",
  "flate2",
@@ -7141,7 +7141,7 @@ checksum = "39ec24b3121d976906ece63c9daad25b85969647682eee313cb5779fdd69e14e"
 
 [[package]]
 name = "unluminous-app"
-version = "1.35.7"
+version = "1.35.8"
 dependencies = [
  "ab_glyph",
  "arboard",
@@ -7211,7 +7211,7 @@ dependencies = [
 
 [[package]]
 name = "unluminous-chat"
-version = "1.35.7"
+version = "1.35.8"
 dependencies = [
  "serde_json",
  "sha2",
@@ -7220,7 +7220,7 @@ dependencies = [
 
 [[package]]
 name = "unluminous-cli"
-version = "1.35.7"
+version = "1.35.8"
 dependencies = [
  "atrius-index",
  "blake3",
@@ -7231,7 +7231,7 @@ dependencies = [
 
 [[package]]
 name = "unluminous-core"
-version = "1.35.7"
+version = "1.35.8"
 dependencies = [
  "unicode-segmentation",
  "unicode-width",
@@ -7239,14 +7239,14 @@ dependencies = [
 
 [[package]]
 name = "unluminous-dap"
-version = "1.35.7"
+version = "1.35.8"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "unluminous-db"
-version = "1.35.7"
+version = "1.35.8"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.3.4",
@@ -7260,7 +7260,7 @@ dependencies = [
 
 [[package]]
 name = "unluminous-git"
-version = "1.35.7"
+version = "1.35.8"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
@@ -7268,14 +7268,14 @@ dependencies = [
 
 [[package]]
 name = "unluminous-jupyter"
-version = "1.35.7"
+version = "1.35.8"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "unluminous-lsp"
-version = "1.35.7"
+version = "1.35.8"
 dependencies = [
  "serde_json",
  "unluminous-core",
@@ -7284,7 +7284,7 @@ dependencies = [
 
 [[package]]
 name = "unluminous-sheet"
-version = "1.35.7"
+version = "1.35.8"
 dependencies = [
  "base64 0.22.1",
  "crc32fast",
@@ -7298,7 +7298,7 @@ dependencies = [
 
 [[package]]
 name = "unluminous-terminal"
-version = "1.35.7"
+version = "1.35.8"
 dependencies = [
  "ab_glyph_rasterizer",
  "kurbo 0.13.1",
@@ -7312,7 +7312,7 @@ dependencies = [
 
 [[package]]
 name = "unluminous-voice"
-version = "1.35.7"
+version = "1.35.8"
 dependencies = [
  "block2 0.6.2",
  "cpal",
@@ -7329,7 +7329,7 @@ dependencies = [
 
 [[package]]
 name = "unluminous-word"
-version = "1.35.7"
+version = "1.35.8"
 dependencies = [
  "ab_glyph",
  "aes",
