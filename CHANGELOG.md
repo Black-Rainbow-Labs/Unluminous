@@ -6,6 +6,13 @@ Written by `tools/changelog.mjs` from the git history, and rewritten by `tools/r
 `tools/release.sh` on every release, so it cannot fall behind. One line per ticket; the version
 bumps the release script makes are left out, because they are the boundaries rather than the work.
 
+## 1.36.0 — 2026-12-04
+
+- Lean 4 support: a .lean language plugin with lake serve completion, and Lean notebooks on a kernel Unluminous installs round the Lean REPL (`task-3224`)
+- Accept the Windows File menu pictures with New Lean Notebook (`task-3224`)
+- Agent Chat tabs, Send to Realm, pictures and dictation in a ticket's chat, selectable component text, wider bubbles, the tab close cross (`task-3233`)
+- Accept the Windows Agent Chat pictures with the tab strip and the wider question bubble (task-3237) (`task-3233`)
+
 ## 1.35.8 — 2026-12-04
 
 - A live test that Umbra titles a session started from Unluminous with the person's words (`task-3166`)
