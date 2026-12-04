@@ -86,3 +86,56 @@ fn claudes_adapter_answers_a_turn_and_carries_the_session_on_in_a_second() {
     assert!(said.to_lowercase().contains("teal"), "{said}");
     let _ = std::fs::remove_dir_all(&folder);
 }
+
+/// `task-3166`: Umbra titles an ACP session from the last text block of its first prompt, so a first turn with
+/// Unluminous's instructions in front is titled with the person's words. Needs `umbra` on `PATH` and a model it
+/// can reach:
+///
+/// `cargo test -p unluminous-chat --test acp_live umbra -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn umbra_titles_a_session_from_the_persons_words() {
+    let folder = std::env::temp_dir().join(format!("unluminous-umbra-live-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).expect("made");
+    let instructions = "You are answering in a chat pane inside Unluminous, a code editor.";
+    let said = "Reply with the single word ready";
+    let ask = Ask {
+        prompt: format!("{instructions}\n\n{said}"),
+        instructions: instructions.to_owned(),
+        folder: Some(folder.clone()),
+        permission: Permission::Full,
+        environment: Environment::of_this_process(),
+        ..Ask::default()
+    };
+    let umbra = unluminous_chat::Provider {
+        name: "umbra".to_owned(),
+        wire: unluminous_chat::Wire::Acp,
+        command: "umbra".to_owned(),
+        args: vec!["acp".to_owned()],
+        ..unluminous_chat::Provider::defaults().remove(0)
+    };
+    let replies = Mutex::new(Vec::new());
+    unluminous_chat::acp::run(
+        &umbra,
+        &ask,
+        &AtomicBool::new(false),
+        &Running::default(),
+        1,
+        &|reply| {
+            eprintln!("{reply:?}");
+            replies.lock().expect("lock").push(reply);
+            true
+        },
+    );
+    let replies = replies.into_inner().expect("lock");
+    assert!(replies.iter().any(|reply| matches!(reply, Reply::Finished { .. })), "{replies:?}");
+    let listed = std::process::Command::new("umbra")
+        .arg("sessions")
+        .current_dir(&folder)
+        .output()
+        .expect("umbra sessions");
+    let listed = String::from_utf8_lossy(&listed.stdout).to_string();
+    eprintln!("{listed}");
+    assert!(listed.contains(said), "the session is titled with the person's words: {listed}");
+    assert!(!listed.contains("You are answering"), "not with Unluminous's instructions: {listed}");
+}
