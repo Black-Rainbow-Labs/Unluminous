@@ -845,8 +845,7 @@ fn a_lean_error_fails_the_cell_with_its_place_and_a_sorry_shows_its_goal() {
         _ => None,
     });
     let (ename, evalue, traceback) = error
-        .unwrap_or_else(|| panic!("an error output: {failed:?}
-{}", session.kernel.stderr_tail()));
+        .unwrap_or_else(|| panic!("an error output: {failed:?}\n{}", session.kernel.stderr_tail()));
     assert_eq!(ename, "Lean error");
     assert!(evalue.contains("undefinedThing"), "{evalue}");
     assert!(traceback[0].starts_with("1:8: error:"), "{traceback:?}");
