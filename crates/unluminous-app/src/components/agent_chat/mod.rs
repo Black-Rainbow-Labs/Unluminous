@@ -35,6 +35,7 @@ pub mod composer;
 pub mod kit;
 pub mod message;
 pub mod settings_page;
+pub mod tabs;
 pub mod tool_view;
 pub mod welcome;
 
@@ -113,8 +114,14 @@ pub enum Act {
 pub fn pane(chat: &mut AgentChat, ui: &mut egui::Ui, look: &Look<'_>) -> Vec<Request> {
     let area = ui.available_rect_before_wrap();
     let mut acts = Vec::new();
+    let selected_before = chat.ui.selection.clone();
     if area.width() > 40.0 && area.height() > 40.0 {
         acts = surface(chat.parts(), ui, look, area);
+    }
+    // **One selection in the pane** (`task-3233`): words selected in a block take the place of lines picked in a
+    // component, and the component's own drag already cleared the words when it began.
+    if chat.ui.selection.is_some() && chat.ui.selection != selected_before {
+        chat.ui.picked = None;
     }
     // The pointer's own answer to a picture dropped on the pane. `egui` collects what the window
     // manager handed over, and a path that is a picture is attached exactly as the `+` would attach
@@ -136,6 +143,7 @@ pub fn pane(chat: &mut AgentChat, ui: &mut egui::Ui, look: &Look<'_>) -> Vec<Req
     // and would throw away the very selection the row is about.
     if chat.ui.menu.is_none() && a_press_landed_outside(ui, area) {
         chat.ui.selection = None;
+        chat.ui.picked = None;
     }
     if let Some(text) = copying(ui, chat) {
         acts.push(Act::Copy(text));
@@ -198,9 +206,15 @@ pub fn ticket_pane(chat: &mut AgentChat, ui: &mut egui::Ui, look: &Look<'_>) -> 
     child.set_clip_rect(below.intersect(ui.clip_rect()));
     let requests = pane(&mut ticket.chat.chat, &mut child, look);
     kit::end_frame(&chat.ui);
-    match pressed {
-        true => chat.ui.jump_to_bottom = true,
-        false => chat.ticket = Some(ticket),
+    // With tabs, the ticket is a tab of its own, and going back to the pane's own conversation is closing it
+    // (`task-3233`).
+    match (pressed, chat.tab_strip) {
+        (true, true) => {
+            chat.ticket = Some(ticket);
+            let _ = chat.close_tab(chat.showing_tab());
+        }
+        (true, false) => chat.ui.jump_to_bottom = true,
+        (false, _) => chat.ticket = Some(ticket),
     }
     requests
 }
@@ -857,7 +871,15 @@ fn message_menu(parts: &mut Parts<'_>, ui: &mut egui::Ui, look: &Look<'_>) -> Ve
         .selection
         .as_ref()
         .filter(|one| one.message == menu.message && !one.range.is_empty())
-        .and_then(|one| parts.state.rendered.slice(&one.key, one.range.range()));
+        .and_then(|one| parts.state.rendered.slice(&one.key, one.range.range()))
+        .or_else(|| {
+            parts
+                .state
+                .picked
+                .as_ref()
+                .filter(|one| one.message == menu.message && !one.text.is_empty())
+                .map(|one| one.text.clone())
+        });
     // The message's own source, whether it is in the conversation or still waiting in the queue.
     let source = parts
         .session
@@ -1608,9 +1630,9 @@ fn apply(chat: &mut AgentChat, acts: Vec<Act>) -> Vec<Request> {
     let mirror = chat.mirror.is_some();
     for act in acts {
         match act {
-            // **A mirror has one conversation and nothing to attach** (`task-2261`). The header draws no
-            // history and no new conversation button, so those cannot arrive from it; a picture can, by a drop or
-            // a paste, and a picture cannot be typed into a terminal.
+            // **A mirror has one conversation** (`task-2261`). The header draws no history and no new conversation
+            // button, so those cannot arrive from it. A picture can, and since `task-3233` it is sent to the agent's
+            // terminal as the path of a file holding it (`AgentChat::send_to_the_mirror`).
             Act::New
             | Act::Open(_)
             | Act::Remove(_)
@@ -1618,12 +1640,6 @@ fn apply(chat: &mut AgentChat, acts: Vec<Act>) -> Vec<Request> {
             | Act::ShowHistory(_)
             | Act::Rerun(_)
                 if mirror => {}
-            Act::Dropped(_) | Act::Paste if mirror => {
-                chat.problem = Some(
-                    "a picture cannot be typed into the agent's terminal, so only words are sent."
-                        .to_owned(),
-                );
-            }
             Act::Send => {
                 // **A notice rather than the status bar.** `task-1848` reported this as "nothing happens,
                 // no error": every reason `send` refuses — nothing typed, no endpoint configured, a
@@ -1639,9 +1655,11 @@ fn apply(chat: &mut AgentChat, acts: Vec<Act>) -> Vec<Request> {
                 }
             }
             Act::Stop => chat.stop(),
+            // A new conversation opens in a tab of its own, unless the tab showing is already an empty one
+            // (`task-3233`).
             Act::New => {
-                chat.new_conversation();
                 chat.ui.history_open = false;
+                chat.new_conversation_in_a_tab();
             }
             Act::Dropped(path) => {
                 // Same reason as `Act::Send`: a picture that could not be attached is a thing somebody
@@ -1656,11 +1674,16 @@ fn apply(chat: &mut AgentChat, acts: Vec<Act>) -> Vec<Request> {
             Act::Paste => requests.push(Request::ClipboardPicture {
                 id: crate::services::agent_chat::CLIPBOARD.to_owned(),
             }),
+            // A conversation already open in another tab is shown there rather than opened twice (`task-3233`).
             Act::Open(id) => {
-                if let Err(problem) = chat.open_conversation(&id) {
+                chat.ui.history_open = false;
+                let opened = match chat.tab_with_the_conversation(&id) {
+                    Some(index) => chat.show_tab(index),
+                    None => chat.open_conversation(&id),
+                };
+                if let Err(problem) = opened {
                     requests.push(Request::Message(problem));
                 }
-                chat.ui.history_open = false;
             }
             Act::Remove(id) => {
                 if let Err(problem) = chat.remove_conversation(&id) {
@@ -1696,7 +1719,11 @@ fn apply(chat: &mut AgentChat, acts: Vec<Act>) -> Vec<Request> {
             }
             Act::Dictate => {
                 let state = if chat.ui.voice.dictating { "off" } else { "on" };
-                requests.push(crate::services::agent_chat::voice_request("dictate", state));
+                requests.push(crate::services::agent_chat::voice_request_into(
+                    "dictate",
+                    state,
+                    chat.voice_into,
+                ));
             }
             Act::MicrophoneButton(on) => {
                 let mut arguments = serde_json::Map::new();

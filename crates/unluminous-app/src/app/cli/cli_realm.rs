@@ -324,10 +324,40 @@ impl UnluminousApp {
                 format!("There is no node called {name}. Unluminous has {}.", names.join(", ")),
             );
         };
+        // **Another realm is opened first** when one is named (`task-3233`), which is what an Agent Chat tab's
+        // `Send to Realm` asks for.
+        if let Some(named) = request.text("realm").filter(|named| !named.trim().is_empty()) {
+            let Some(path) = self.a_realm_called(&named) else {
+                return no(
+                    request,
+                    code::NOT_FOUND,
+                    format!("There is no realm called {}.", named.trim()),
+                );
+            };
+            if let Err(problem) = self.open_a_realm(&path) {
+                return no(request, code::REFUSED, problem);
+            }
+        }
         self.show_a_panel(dock::Panel::Realm, true);
         if let Some(why) = self.realm.realm.read_only_because() {
             return no(request, code::REFUSED, why.to_owned());
         }
+        // **An Agent Chat tab moves onto the node** (`task-3233`), taken out of the pane before the node is made so a
+        // refusal leaves nothing behind.
+        let tab = match request.whole("tab") {
+            None => None,
+            Some(_) if kind != Kind::Chat => {
+                return no(
+                    request,
+                    code::USAGE,
+                    "`--tab` moves an Agent Chat tab, so it goes with `realm add chat`.",
+                );
+            }
+            Some(index) => match self.take_a_chat_tab(index) {
+                Ok(tab) => Some(tab),
+                Err(problem) => return no(request, code::REFUSED, problem),
+            },
+        };
         let middle = self.middle_of_the_canvas();
         let at = Pos2::new(
             request.number("x").map(|x| x as f32).unwrap_or(middle.x),
@@ -391,6 +421,13 @@ impl UnluminousApp {
             }
             _ => self.add_a_realm_node(kind, at),
         };
+        if let Some(tab) = tab {
+            if let Err(problem) = self.put_a_chat_tab_on_a_node(node, tab) {
+                return no(request, code::REFUSED, problem);
+            }
+            self.fit_a_sent_node_into_the_view(node);
+            self.realm.realm.choose(Some(node));
+        }
         if let (Some(width), Some(height)) = (request.number("width"), request.number("height")) {
             self.realm.realm.resize_node(node, Vec2::new(width as f32, height as f32));
         }

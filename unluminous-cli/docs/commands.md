@@ -1614,7 +1614,7 @@ The microphone button: words fill a prompt as they are spoken.
 - `state` (optional) — on, off, or nothing to toggle
 
 - `--from <node>` — A chat node's prompt.
-- `--into <where>` — description: the open ticket's.
+- `--into <where>` — description or ticket-chat: the open ticket's description or its Chat tab.
 - `--send` — With off: send when done.
 
 ```sh
@@ -2575,7 +2575,7 @@ unluminous-cli realm info --json
 ### realm add
 
 ```
-unluminous-cli realm add <terminal|browser|folder|editor|chat|tasks|image|audio|video|note|shape> [file] [--x <points>] [--y <points>] [--width <points>] [--height <points>] [--title <text>] [--command <text>] [--url <address>] [--root <path>] [--path <path>] [--text <words>]
+unluminous-cli realm add <terminal|browser|folder|editor|chat|tasks|image|audio|video|note|shape> [file] [--x <points>] [--y <points>] [--width <points>] [--height <points>] [--title <text>] [--command <text>] [--url <address>] [--root <path>] [--path <path>] [--text <words>] [--tab <number>] [--realm <name>]
 ```
 
 Put a node on the realm that is open and answer with its id. A terminal node starts the machine's own shell in the project folder, or the program named by `--command`, with `unluminous-cli` on its PATH and pointed at this window, UNLUMINOUS_REALM_NODE set to its id so an agent started in it knows which node it is, UNLUMINOUS_REALM_HINT saying what to run first, and UNLUMINOUS_CLI and UNLUMINOUS_INSTANCE for a program that wants the path and the window outright. An image, audio or video node shows a file in this project, named as the second argument; a note node makes a Markdown file of that name in .realm-files/<realm>/, or shows an existing .md file when it is given one. A shape node is the shape named as the second argument, with `--text` for its words.
@@ -2593,9 +2593,12 @@ Put a node on the realm that is open and answer with its id. A terminal node sta
 - `--root <path>` — A folder node: which folder to show. The project when it is not given.
 - `--path <path>` — An editor node: which file to open.
 - `--text <words>` — A shape node: its words.
+- `--tab <number>` — A chat node: move this Agent-Chat pane tab onto it, numbered from 0 as `plugins run agent-chat tabs` lists them. Its conversation, and a turn that is running, go with it, and the tab closes in the pane.
+- `--realm <name>` — Put the node on this realm, opening it first when another is showing. A realm's name, as the realm bar shows it, or its path.
 
 ```sh
 unluminous-cli realm add terminal --command claude
+unluminous-cli realm add chat --tab 1 --realm Planning
 unluminous-cli realm add shape diamond --text Decide
 unluminous-cli realm add browser --url https://example.com/
 unluminous-cli realm add editor --path src/main.rs --x 900 --y 40

@@ -3636,6 +3636,13 @@ impl UiProvider for AgentTasks {
     /// The folder the window's picker answered with, for a ticket's `Other folder...`. A picker somebody
     /// cancelled leaves the ticket as it was. `task-2270`.
     fn answered(&mut self, id: &str, answer: Result<serde_json::Value, String>) {
+        // The clipboard's picture for the open ticket's Chat tab, whose composer asked for it (`task-3233`).
+        if id == crate::services::agent_chat::CLIPBOARD {
+            if let Some(ticket) = self.ticket_chat.as_mut() {
+                ticket.chat.answered(id, answer);
+            }
+            return;
+        }
         // A picture on the clipboard, for a ticket's description or comment box (`task-3135`). `null` is a
         // clipboard with no picture, which is what an ordinary text paste also asks about, so it does nothing.
         if let Some((place, task, at)) = read_picture_request(id) {

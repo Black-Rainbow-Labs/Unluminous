@@ -943,6 +943,9 @@ pub struct UnluminousApp {
     /// The last project and open file every provider was told about, so it is told only when it
     /// changes. See `tell_the_plugins_what_is_showing`.
     told_the_plugins: Option<(Option<PathBuf>, Option<PathBuf>)>,
+    /// A hash of the realm tabs the Agent-Chat pane was last told about, so it is told only when they change
+    /// (`task-3233`).
+    told_the_realms: Option<u64>,
     /// The AI endpoints `Settings -> AI Configuration` edits, which Agent Chat, a chat node and Agent Tasks
     /// pick from. See `services::ai_endpoints`.
     pub endpoints: crate::services::ai_endpoints::Endpoints,
@@ -1734,6 +1737,7 @@ impl UnluminousApp {
             plugin_ui: plugin_panes::PluginUi::default(),
             realm: realm::RealmState::default(),
             told_the_plugins: None,
+            told_the_realms: None,
             endpoints: crate::services::ai_endpoints::Endpoints::default(),
             told_the_endpoints: 0,
             canvases: crate::services::vello_canvas::Canvases::default(),

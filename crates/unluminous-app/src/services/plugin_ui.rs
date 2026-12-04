@@ -948,6 +948,12 @@ pub trait UiProvider: std::fmt::Debug {
         let _ = (project, file);
     }
 
+    /// The names of the realms open in the window, told when they change (`task-3233`). Agent-Chat lists them under
+    /// its tab menu's `Send to Realm`; nothing else needs them.
+    fn realms(&mut self, realms: &[String]) {
+        let _ = realms;
+    }
+
     /// The AI endpoints changed in `Settings -> AI Configuration` (`task-2247`).
     ///
     /// The list rather than a change to it, because there is one list and a provider that talks to a model
@@ -1063,7 +1069,13 @@ pub fn write_values(
 pub fn provider(name: &str) -> Option<Box<dyn UiProvider>> {
     match name {
         "agent-tasks" => Some(Box::new(crate::services::agent_tasks::AgentTasks::new())),
-        "agent-chat" => Some(Box::new(crate::services::agent_chat::AgentChat::new())),
+        "agent-chat" => {
+            // The side pane's chat is the one with tabs (`task-3233`); a chat node and a ticket's chat have one
+            // conversation each.
+            let mut chat = crate::services::agent_chat::AgentChat::new();
+            chat.tab_strip = true;
+            Some(Box::new(chat))
+        }
         "database" => Some(Box::new(crate::services::database::DatabaseExplorer::new())),
         "designer" => Some(Box::new(crate::services::designer::Designer::new())),
         "word" => Some(Box::new(crate::services::word::Word::new())),

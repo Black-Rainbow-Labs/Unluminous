@@ -2801,6 +2801,40 @@ its own custom layout (same behavior as if they were open in different windows).
   Tab`, `Next Project Tab` and `Previous Project Tab` (`Ctrl`/`Cmd`+`Alt`+`PageDown`/`PageUp`) are the agent's half.
   `tests/project_tabs.rs` is the tests.
 
+## What `task-3233` changed, and the rules it left
+
+`/notebook?noteId=8dcda784-ba48-4ea6-aff6-3828913ff6be` is the design.
+
+- **Agent Chat has tabs, and the showing tab's fields stay on `AgentChat`.** `services::agent_chat::tabs::ChatTab`
+  holds everything that belongs to one conversation (session, client, draft, pictures, queue, tool calls, pane
+  state, ticket, timers), `AgentChat::tabs` holds one per tab, and the showing tab's slot is empty because its
+  fields are `AgentChat`'s own. Showing another tab swaps the fields (`AgentChat::exchange`). A field added to
+  `AgentChat` that belongs to one conversation must be added to `ChatTab` and to `exchange`, or every tab shares it.
+- **A hidden tab keeps working**: `catch_up` swaps each hidden tab in (`for_each_hidden_tab`) and runs
+  `catch_up_one_tab`. **Every request a tab makes carries `tab:<id>:`** (`tabs::tagged`), added in `pane` and
+  `asking`, and `answered` hands the answer to that tab and calls `answered_here`. Match a request id in
+  `answered_here`, never in `answered`.
+- **Only the side pane's chat draws tabs** (`AgentChat::tab_strip`, set where the registry builds it). A chat node
+  and a ticket's mirrored chat hold one conversation. The tabs are written to `tabs.json` in the plugin's folder per
+  project, looked at once a second. `To Side Pane` opens the ticket in a tab of its own, and `ticket off` and
+  `Back to My Chat` close that tab. `tabs`, `tab-new`, `tab-show`, `tab-close`, `tab-rename` and `tab-move` are the
+  agent's half.
+- **Send to Realm is `realm add chat --tab <n> [--realm <name>]`**: the tab is taken out of the pane whole and put
+  on a new chat node (`put_a_chat_tab_on_a_node`), so a running turn keeps running. A ticket's tab and a tab waiting
+  on a tool Unluminous runs are refused. The window tells the pane the open realms through `UiProvider::realms`.
+- **A component's words can be picked.** `blocks::Kit::runs` records every line a component paints, and a drag on
+  the component's ground picks whole lines in reading order (`blocks::picked_lines`, `picked_text`: a tab between
+  the cells of a row, a line a row). `PaneState::picked` and `PaneState::selection` are never both set. A component
+  that paints words with `rux` directly records them in `kit.runs` itself, as `readouts` does.
+- **A mirror takes pictures**: they are written to `<temp>/unluminous-chat-pictures/` and their paths go after the
+  words (`write_pictures_for_an_agent`). The ticket modal's chat dictates with `voice dictate --into ticket-chat`
+  (`app::voice::Target::TicketChat`), and a ticket in the side pane is dictated into through the pane
+  (`AgentChat::hear` forwards to it).
+- **The person's bubble takes up to 90% of the row**, with no 300 point cap.
+- **A tab strip asks `contains_pointer`, never `hovered`, to decide what to draw under the pointer**: egui gives the
+  hover to the topmost widget, so a cross added over a tab took it, and the cross of a modified file flickered away
+  every other frame and could not be pressed.
+
 ## What `task-3153` changed, and the rules it left
 
 - **A message that ends with `tool_use` is not the end of a turn.** Claude Code writes its `can_use_tool` question

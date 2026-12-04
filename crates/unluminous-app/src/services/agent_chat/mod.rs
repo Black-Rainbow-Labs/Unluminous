@@ -24,6 +24,7 @@
 pub mod components;
 pub mod restore;
 pub mod store;
+pub mod tabs;
 pub mod tools;
 
 use std::path::{Path, PathBuf};
@@ -36,6 +37,7 @@ use crate::services::plugin_ui::{self, Answer, Context, Look, Request, UiProvide
 use crate::services::store::Values;
 
 use store::{Store, Summary};
+pub use tabs::{ChatTab, TabView};
 
 /// How many rounds of tools one turn may take before the pane stops asking.
 ///
@@ -599,6 +601,9 @@ pub struct PaneState {
     /// with nothing to say how the gap between them reads. Dragging inside another message replaces
     /// it, which is what every list of separately selectable blocks does. `task-2060`.
     pub selection: Option<Selected>,
+    /// Lines of a component picked by a drag over it (`task-3233`). Kept apart from [`Self::selection`]
+    /// because a component's words are painted lines rather than one rope, and only one of the two is ever set.
+    pub picked: Option<Picked>,
     /// Whether the primary button was held down on a message's words on the frame just drawn, which is a
     /// selection being dragged out. The conversation does not follow a streaming answer while it is, so the
     /// words stay under the pointer (`task-2269`). Set by the drawing of the words and read by the next frame.
@@ -723,6 +728,27 @@ pub struct Selected {
     pub range: unluminous_core::Selection,
 }
 
+/// Lines of one component picked by a drag over it (`task-3233`: *"In agent chat, I often cant select and copy
+/// text that is in table format."*).
+///
+/// A component's words are painted a line at a time, so what can be picked is whole lines, in reading order,
+/// from the line nearest where the press was to the line nearest the pointer. The two points are relative to the
+/// component's top left corner, so scrolling the conversation does not move what is picked.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Picked {
+    /// The message the component is in.
+    pub message: u64,
+    /// `message::block_key` of the component.
+    pub key: String,
+    /// Where the press was, from the component's corner.
+    pub from: egui::Vec2,
+    /// Where the pointer is, from the component's corner.
+    pub to: egui::Vec2,
+    /// The words picked, worked out each time the component is drawn: a tab between the lines of one row and a
+    /// new line between rows, so a table pastes into a spreadsheet as a table.
+    pub text: String,
+}
+
 /// The right click menu over a message: where it was opened, which message it is about, and the key of the
 /// block of rendered words it was opened over, which is what `Select All` selects.
 #[derive(Debug, Clone, PartialEq)]
@@ -844,6 +870,8 @@ pub struct SidePaneTicket {
     /// The agent's name, for the strip above the conversation.
     pub agent: String,
     pub chat: crate::services::agent_tasks::ticket_chat::TicketChat,
+    /// What `ticket` was given, which is what reads the transcript again when the pane's tabs come back.
+    pub words: String,
 }
 
 /// The id a request sent on behalf of a ticket in the side pane carries, so its answer is not taken for a tool's.
@@ -860,6 +888,9 @@ const REOPEN_SEARCH: usize = 50;
 pub struct AgentChat {
     /// Set when this pane shows a conversation another program is having. See [`Mirror`].
     pub mirror: Option<Mirror>,
+    /// Where this chat's microphone sends its words, as `voice dictate --into` names it: `None` for the side pane
+    /// and a chat node, `ticket-chat` for the ticket modal's Chat tab (`task-3233`).
+    pub voice_into: Option<&'static str>,
     open: bool,
     folder: Option<PathBuf>,
     /// When the configuration file was last read or written by this pane, so a change somebody else made is
@@ -936,13 +967,59 @@ pub struct AgentChat {
     told_waiting: bool,
     /// Whether this pane has already said that the login shell could not be read.
     told_login_shell: bool,
+    /// Every open tab, the showing one as an empty slot whose fields are this struct's own. See [`tabs`].
+    tabs: Vec<ChatTab>,
+    /// Which tab is showing.
+    shown_tab: usize,
+    /// The id the last tab made was given.
+    next_tab: u64,
+    /// What wakes the window when an answer arrives, given to each new tab's client.
+    wake: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
+    /// Whether this chat draws a strip of tabs and remembers them, which only the side pane's chat does: a chat
+    /// node on the canvas and a ticket's mirrored chat hold one conversation (`task-3233`).
+    pub tab_strip: bool,
+    /// The tabs as last written to `tabs.json`, so they are written only when they change.
+    tabs_written: Option<tabs::SavedTabs>,
+    /// When `catch_up` last looked at whether the tabs need writing.
+    tabs_looked: Option<std::time::Instant>,
+    /// The realms open in the window, by name, for the tab menu's `Send to Realm` (`task-3233`).
+    pub realms: Vec<String>,
+    /// What the tab strip remembers between frames: a rename being typed, the tab menu, a drag.
+    pub strip: TabStrip,
+}
+
+/// What the tab strip remembers between frames (`task-3233`).
+#[derive(Default)]
+pub struct TabStrip {
+    /// The tab being renamed and the name typed so far.
+    pub renaming: Option<(usize, String)>,
+    /// Whether the rename box has been given the keyboard yet.
+    pub rename_focused: bool,
+    /// The tab whose menu is open, and where.
+    pub menu: Option<(usize, egui::Pos2)>,
+    /// The `rux` drawing the strip's track and pills.
+    pub look: PaneState,
+    /// Where each tab's pill was drawn on the last frame, by the tab's index.
+    pub places: Vec<(usize, egui::Rect)>,
 }
 
 /// The request that runs `voice <verb> [state]` through `UnluminousApp::run_cli`. `task-2290`.
 /// @param verb - `dictate` or `listen`
 /// @param state - `on`, `off`, or empty to toggle
 pub fn voice_request(verb: &str, state: &str) -> Request {
+    voice_request_into(verb, state, None)
+}
+
+/// [`voice_request`] for a chat whose words go somewhere other than the side pane: `ticket-chat` for the ticket
+/// modal's Chat tab (`task-3233`). `None` is the side pane, which is what `voice dictate` with no `--into` means.
+/// @param verb - `dictate` or `listen`
+/// @param state - `on`, `off`, or empty to toggle
+/// @param into - the `--into` the window reads, or `None`
+pub fn voice_request_into(verb: &str, state: &str, into: Option<&str>) -> Request {
     let mut arguments = serde_json::Map::new();
+    if let Some(into) = into.filter(|_| verb == "dictate") {
+        arguments.insert("into".to_owned(), serde_json::json!(into));
+    }
     if !state.is_empty() {
         arguments.insert("state".to_owned(), serde_json::json!(state));
     }
@@ -1030,6 +1107,7 @@ impl AgentChat {
     pub fn new() -> Self {
         Self {
             mirror: None,
+            voice_into: None,
             open: false,
             folder: None,
             configuration_written: None,
@@ -1066,6 +1144,15 @@ impl AgentChat {
             waiting_since: None,
             told_waiting: false,
             told_login_shell: false,
+            tabs: vec![ChatTab::empty(1)],
+            shown_tab: 0,
+            next_tab: 1,
+            wake: None,
+            tab_strip: false,
+            tabs_written: None,
+            tabs_looked: None,
+            realms: Vec::new(),
+            strip: TabStrip::default(),
         }
     }
 
@@ -1078,6 +1165,12 @@ impl AgentChat {
     /// @param note - what the window heard for this prompt
     pub fn hear(&mut self, note: &crate::services::plugin_ui::Dictation) {
         use crate::services::plugin_ui::Dictation;
+        // **A ticket showing in the pane is the prompt being dictated into** (`task-3233`): the pane's own draft is
+        // hidden behind it, which is where the words used to go.
+        if let Some(ticket) = self.ticket.as_mut() {
+            ticket.chat.chat.hear(note);
+            return;
+        }
         match note {
             Dictation::Began => {
                 self.dictating = Some(Dictating::starting(&self.draft));
@@ -1106,7 +1199,7 @@ impl AgentChat {
     /// @param verb - `dictate` or `listen`
     /// @param state - `on`, `off`, or empty to toggle
     pub fn ask_the_voice(&mut self, verb: &str, state: &str) {
-        self.asking.push(voice_request(verb, state));
+        self.asking.push(voice_request_into(verb, state, self.voice_into));
     }
 
     /// The pane's own pieces, split so that the drawing can read the conversation while it writes
@@ -1201,7 +1294,15 @@ impl AgentChat {
             &folder,
             self.folder.as_deref(),
         );
-        self.ticket = Some(Box::new(SidePaneTicket { key: key.clone(), agent, chat }));
+        let mut chat = chat;
+        // Dictated into through the pane, which hands its words on (`AgentChat::hear`).
+        chat.chat.voice_into = None;
+        self.ticket = Some(Box::new(SidePaneTicket {
+            key: key.clone(),
+            agent,
+            chat,
+            words: words.to_owned(),
+        }));
         Ok(Answer::said(format!("{key}'s conversation is in the pane"))
             .with(serde_json::json!({ "ticket": key })))
     }
@@ -1722,18 +1823,24 @@ impl AgentChat {
     /// What [`Self::send`] does in a mirror: the words go onto [`Mirror::outgoing`] for the board to type into
     /// the agent's terminal, and are shown as queued until the agent's transcript records them.
     ///
-    /// A picture cannot be typed into a terminal, so a draft with one attached is refused rather than sent
-    /// without it.
+    /// A picture is written to a file and its path goes after the words, because a picture cannot be typed.
     fn send_to_the_mirror(&mut self) -> Result<u64, String> {
-        if !self.attachments.is_empty() {
-            let why = "a picture cannot be typed into the agent's terminal, so take it off and send the words."
-                .to_owned();
-            self.problem = Some(why.clone());
-            return Err(why);
-        }
-        let said = std::mem::take(&mut self.draft).trim_end().to_owned();
+        // **A picture goes to the agent's terminal as the path of a file holding it** (`task-3233`: *"In agent tasks
+        // chat ... I should have the ability to paste images"*). A picture cannot be typed, and every agent a
+        // ticket runs reads a picture from a path: Claude Code turns a pasted picture path into an image.
+        let paths = match write_pictures_for_an_agent(&self.attachments, &pictures_folder()) {
+            Ok(paths) => paths,
+            Err(problem) => {
+                self.problem = Some(problem.clone());
+                return Err(problem);
+            }
+        };
+        let words = std::mem::take(&mut self.draft).trim_end().to_owned();
+        let said = words_with_pictures(&words, &paths);
         let id = self.session.chat.next_id();
-        self.queued.push(Message::said(id, Role::User, said.clone()));
+        let mut shown = Message::said(id, Role::User, said.clone());
+        shown.parts.extend(self.take_the_attachments());
+        self.queued.push(shown);
         if let Some(mirror) = &mut self.mirror {
             mirror.outgoing.push(MirrorAsk::Say(said));
         }
@@ -1777,6 +1884,9 @@ impl AgentChat {
     /// heading comes back without its hashes and a list item without its dash. Copying the source is
     /// a separate row on the menu and is what the button beside the bubble has always done.
     pub fn selected_text(&self) -> Option<String> {
+        if let Some(picked) = self.ui.picked.as_ref().filter(|one| !one.text.is_empty()) {
+            return Some(picked.text.clone());
+        }
         let selected = self.ui.selection.as_ref().filter(|one| !one.range.is_empty())?;
         self.ui.rendered.slice(&selected.key, selected.range.range())
     }
@@ -1792,6 +1902,19 @@ impl AgentChat {
     /// Select the whole of one block of a message's rendered words: its answer, its thinking, a tool call's
     /// arguments or answer. What `Select All` on the right click menu over that block means.
     pub fn select_the_whole_block(&mut self, id: u64, key: &str) {
+        // A component's lines are picked whole: from its top left corner to past its bottom right, which every
+        // line lies between. Its words are worked out the next time it is drawn.
+        if key.starts_with("block-") && self.ui.rendered.length(key).is_none() {
+            self.ui.selection = None;
+            self.ui.picked = Some(Picked {
+                message: id,
+                key: key.to_owned(),
+                from: egui::Vec2::splat(-1.0e6),
+                to: egui::Vec2::splat(1.0e6),
+                text: String::new(),
+            });
+            return;
+        }
         let Some(length) = self.ui.rendered.length(key) else {
             return;
         };
@@ -2682,8 +2805,55 @@ impl AgentChat {
         })
     }
 
+    /// The tab named by `words`, a number from 0.
+    fn tab_index(&self, words: &str) -> Result<usize, String> {
+        let index = words
+            .trim()
+            .parse::<usize>()
+            .map_err(|_| format!("say which tab by its number from 0, not `{}`.", words.trim()))?;
+        match index < self.tab_count() {
+            true => Ok(index),
+            false => Err(format!("there is no tab {index}: the pane has {}.", self.tab_count())),
+        }
+    }
+
+    /// The open tabs as data.
+    fn tabs_value(&self) -> serde_json::Value {
+        let tabs: Vec<serde_json::Value> = self
+            .tab_views()
+            .into_iter()
+            .map(|view| {
+                serde_json::json!({
+                    "index": view.index,
+                    "name": view.name,
+                    "conversation": view.conversation,
+                    "ticket": view.ticket,
+                    "busy": view.busy,
+                    "showing": view.showing,
+                })
+            })
+            .collect();
+        serde_json::json!({ "showing": self.shown_tab, "tabs": tabs })
+    }
+
+    /// What `tabs` answers: each tab on a line, the showing one marked.
+    fn tabs_answer(&self) -> Answer {
+        let lines: Vec<String> = self
+            .tab_views()
+            .into_iter()
+            .map(|view| {
+                let mark = if view.showing { "*" } else { " " };
+                let busy = if view.busy { " (answering)" } else { "" };
+                format!("{mark} {}  {}{busy}", view.index, view.name)
+            })
+            .collect();
+        Answer::said(lines.join("\n")).with(self.tabs_value())
+    }
+
     fn view_value(&self) -> serde_json::Value {
         serde_json::json!({
+            // The open tabs and which is showing (`task-3233`).
+            "tabs": self.tabs_value(),
             // The ticket whose conversation the pane is showing in place of its own (`task-2269`).
             "ticket": self.ticket.as_ref().map(|ticket| serde_json::json!({
                 "key": ticket.key,
@@ -2814,6 +2984,61 @@ fn floor_char_boundary(text: &str, at: usize) -> usize {
 ///
 /// The bytes first, because a screenshot saved as `.png` that is really a JPEG is a thing that
 /// happens and an API told the wrong media type refuses the whole request.
+/// The folder the pictures a mirrored chat sends are written into: `unluminous-chat-pictures` in the temporary
+/// folder, which every agent can read and nothing in a project has to ignore.
+pub fn pictures_folder() -> PathBuf {
+    std::env::temp_dir().join("unluminous-chat-pictures")
+}
+
+/// Write each picture into `folder` under a name of its own, and answer their paths in order (`task-3233`).
+/// @param pictures - the pictures attached to the message
+/// @param folder - where to write them, made when it is missing
+pub fn write_pictures_for_an_agent(
+    pictures: &[Attachment],
+    folder: &Path,
+) -> Result<Vec<PathBuf>, String> {
+    if pictures.is_empty() {
+        return Ok(Vec::new());
+    }
+    std::fs::create_dir_all(folder).map_err(|problem| {
+        format!("the pictures could not be written to {}: {problem}", folder.display())
+    })?;
+    let millis = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|since| since.as_millis())
+        .unwrap_or_default();
+    let mut paths = Vec::with_capacity(pictures.len());
+    for (number, picture) in pictures.iter().enumerate() {
+        let extension = match picture.media.as_str() {
+            "image/jpeg" => "jpg",
+            "image/gif" => "gif",
+            "image/webp" => "webp",
+            _ => "png",
+        };
+        let path =
+            folder.join(format!("{millis}-{}-{}.{extension}", std::process::id(), number + 1));
+        crate::services::store::write_atomically(&path, &picture.bytes)
+            .map_err(|problem| format!("{} could not be written: {problem}", path.display()))?;
+        paths.push(path);
+    }
+    Ok(paths)
+}
+
+/// The words a mirrored chat types into the agent's terminal: what was written, then each picture's path on a line
+/// of its own.
+/// @param words - what was typed
+/// @param paths - the pictures' files
+pub fn words_with_pictures(words: &str, paths: &[PathBuf]) -> String {
+    let mut said = words.trim_end().to_owned();
+    for path in paths {
+        if !said.is_empty() {
+            said.push('\n');
+        }
+        said.push_str(&path.display().to_string());
+    }
+    said
+}
+
 fn media_type_of(path: &Path, bytes: &[u8]) -> Option<String> {
     let sniffed = match bytes {
         [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
@@ -2831,6 +3056,83 @@ fn media_type_of(path: &Path, bytes: &[u8]) -> Option<String> {
         Some("gif") => Some("image/gif".to_owned()),
         Some("webp") => Some("image/webp".to_owned()),
         _ => None,
+    }
+}
+
+impl AgentChat {
+    /// What the window answered, for the tab that is showing: a request id with no tab's tag in front of it.
+    fn answered_here(&mut self, id: &str, answer: Result<serde_json::Value, String>) {
+        // The folder the window's picker answered with, for `Other folder...` on the Settings page. A picker
+        // somebody cancelled leaves the folder as it was. `task-2270`.
+        if id.starts_with(PICK_FOLDER) {
+            if let Some(folder) =
+                answer.ok().as_ref().and_then(crate::services::folder_choice::picked)
+            {
+                self.configuration.folder = Some(folder);
+                if let Err(problem) = self.save_the_configuration() {
+                    self.problem = Some(problem);
+                }
+            }
+            return;
+        }
+        // The clipboard's picture, for a ticket showing in the pane: its composer pasted, so it is what takes it.
+        if id == CLIPBOARD {
+            if let Some(ticket) = self.ticket.as_mut() {
+                ticket.chat.chat.answered(id, answer);
+                return;
+            }
+        }
+        // What the board said about words typed for a ticket in this pane. A refusal is shown where the person
+        // typed, as the modal's own Chat tab shows one.
+        if id.starts_with(FOR_A_TICKET) {
+            if let (Err(problem), Some(ticket)) = (answer, self.ticket.as_mut()) {
+                ticket.chat.chat.problem = Some(problem);
+            }
+            return;
+        }
+        // The endpoint's mode, changed from the Chat settings or `mode` (`task-2392`). A refusal is said in the pane.
+        if id == "agent-chat-mode" {
+            if let Err(problem) = answer {
+                self.problem = Some(problem);
+            }
+            return;
+        }
+        // A `voice` command the microphone button or the Chat settings ran. A refusal is said where the person
+        // pressed. `task-2290`.
+        if id.starts_with(VOICE) {
+            if let Err(problem) = answer {
+                self.problem = Some(problem);
+            }
+            return;
+        }
+        // A tab sent to a realm from its menu (`task-3233`). On success the tab is gone; a refusal is said.
+        if id == "send-tab-to-realm" {
+            if let Err(problem) = answer {
+                self.asking.push(Request::Notice {
+                    text: problem,
+                    kind: crate::components::toast::Kind::Problem,
+                });
+            }
+            return;
+        }
+        // A file a component opened. A failure is the window's to report; nothing waits on it here.
+        if id.starts_with(OPENING) {
+            if let Err(problem) = answer {
+                self.problem = Some(problem);
+            }
+            return;
+        }
+        self.tool_answered(id, answer);
+    }
+
+    /// One tab's share of `catch_up`: its ticket followed, its replies taken, and what it should say about a quiet
+    /// turn said. Answers whether anything changed.
+    fn catch_up_one_tab(&mut self) -> bool {
+        let ticket = self.follow_the_ticket();
+        let replies = self.take_the_replies();
+        self.say_a_quiet_turn();
+        self.say_a_wait_on_a_tool();
+        replies | ticket
     }
 }
 
@@ -2868,6 +3170,7 @@ impl UiProvider for AgentChat {
             }
         }
         self.client.set_waker(context.wake.clone());
+        self.wake = context.wake.clone();
         self.refresh_the_history();
         // The newest conversation is reopened, because a pane that came back empty every time would
         // be a pane you cannot leave a question in — which is what `task-1693` asks a project to
@@ -2901,6 +3204,8 @@ impl UiProvider for AgentChat {
                 self.session = Session::new(Conversation::new(id, provider));
             }
         }
+        // The tabs this project had open, when the pane draws tabs (`task-3233`).
+        self.bring_the_tabs_back();
         self.open = true;
         Ok(())
     }
@@ -2922,10 +3227,28 @@ impl UiProvider for AgentChat {
     }
 
     fn pane(&mut self, ui: &mut egui::Ui, look: &Look<'_>) -> Vec<Request> {
-        if self.ticket.is_some() {
-            return crate::components::agent_chat::ticket_pane(self, ui, look);
-        }
-        crate::components::agent_chat::pane(self, ui, look)
+        let mut requests = Vec::new();
+        let area = ui.available_rect_before_wrap();
+        // The strip of tabs along the top, and the showing tab under it (`task-3233`). The strip's presses are
+        // applied before the tab is drawn, so the tab drawn is the one the strip now shows.
+        let body = match self.tab_strip {
+            true => {
+                let (below, asked) =
+                    crate::components::agent_chat::tabs::show(self, ui, look, area);
+                requests.extend(asked);
+                below
+            }
+            false => area,
+        };
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body));
+        child.set_clip_rect(body.intersect(ui.clip_rect()));
+        let drawn = match self.ticket.is_some() {
+            true => crate::components::agent_chat::ticket_pane(self, &mut child, look),
+            false => crate::components::agent_chat::pane(self, &mut child, look),
+        };
+        let tab = self.tabs.get(self.shown_tab).map(|tab| tab.id).unwrap_or_default();
+        requests.extend(drawn.into_iter().map(|request| tabs::tagged(request, tab)));
+        requests
     }
 
     fn settings(&mut self, ui: &mut egui::Ui, look: &Look<'_>) -> Vec<Request> {
@@ -2943,9 +3266,44 @@ impl UiProvider for AgentChat {
             // The window's own name for "put this pane on the screen", which `run_plugin_command`
             // acts on: the menu entry, the rail button and the command line are one path.
             "open-pane" => Ok(Answer::said("the chat")),
+            "ticket" if self.tab_strip => self.show_a_ticket_in_a_tab(&rest),
             "ticket" => self.show_a_ticket(&rest),
+            "tabs" => Ok(self.tabs_answer()),
+            "tab-new" => {
+                let index = self.new_tab();
+                Ok(Answer::said(format!("opened tab {index}")).with(self.tabs_value()))
+            }
+            "tab-show" => {
+                let index = self.tab_index(&rest)?;
+                self.show_tab(index)?;
+                Ok(Answer::said(format!("showing tab {index}")).with(self.tabs_value()))
+            }
+            "tab-close" => {
+                let index = match rest.trim() {
+                    "" => self.shown_tab,
+                    _ => self.tab_index(&rest)?,
+                };
+                let name = self.close_tab(index)?;
+                Ok(Answer::said(format!("closed {name}")).with(self.tabs_value()))
+            }
+            "tab-rename" => {
+                let (index, name) = rest.trim().split_once(' ').unwrap_or((rest.trim(), ""));
+                let index = self.tab_index(index)?;
+                self.rename_tab(index, name)?;
+                Ok(Answer::said(format!("renamed tab {index}")).with(self.tabs_value()))
+            }
+            "tab-move" => {
+                let mut words = rest.split_whitespace();
+                let from = self.tab_index(words.next().unwrap_or_default())?;
+                let to = words
+                    .next()
+                    .and_then(|word| word.parse::<usize>().ok())
+                    .ok_or_else(|| "tab-move takes the tab and where it goes: `tab-move 2 0`.".to_owned())?;
+                self.move_tab(from, to)?;
+                Ok(Answer::said(format!("moved tab {from} to {to}")).with(self.tabs_value()))
+            }
             "new" => {
-                self.new_conversation();
+                self.new_conversation_in_a_tab();
                 Ok(
                     Answer::said("a new conversation")
                         .with(serde_json::json!({ "id": self.session.chat.id })),
@@ -3115,7 +3473,11 @@ impl UiProvider for AgentChat {
                     .collect::<Vec<serde_json::Value>>())),
             ),
             "open" => {
-                self.open_conversation(rest.trim())?;
+                // A conversation already open in another tab is shown there rather than opened twice (`task-3233`).
+                match self.tab_with_the_conversation(rest.trim()) {
+                    Some(index) => self.show_tab(index)?,
+                    None => self.open_conversation(rest.trim())?,
+                }
                 Ok(Answer::said(format!(
                     "opened {}",
                     self.session.chat.display_name()
@@ -3205,62 +3567,48 @@ impl UiProvider for AgentChat {
     }
 
     fn catch_up(&mut self) -> bool {
-        let ticket = self.follow_the_ticket();
-        let replies = self.take_the_replies();
-        self.say_a_quiet_turn();
-        self.say_a_wait_on_a_tool();
-        replies | ticket
+        let showing = self.catch_up_one_tab();
+        // **A tab that is not showing keeps working** (`task-3233`): its answer arrives, its queue is sent, its
+        // ticket is followed, with nobody looking at it.
+        let hidden = self.for_each_hidden_tab(Self::catch_up_one_tab);
+        self.write_the_tabs();
+        showing | hidden
     }
 
     fn asking(&mut self) -> Vec<Request> {
-        std::mem::take(&mut self.asking)
+        // Each tab's requests carry the tab's id, so the answer goes back to the tab that asked.
+        let showing = self.tabs.get(self.shown_tab).map(|tab| tab.id).unwrap_or_default();
+        let mut out: Vec<Request> = std::mem::take(&mut self.asking)
+            .into_iter()
+            .map(|request| tabs::tagged(request, showing))
+            .collect();
+        for (index, tab) in self.tabs.iter_mut().enumerate() {
+            if index != self.shown_tab {
+                let id = tab.id;
+                out.extend(
+                    std::mem::take(&mut tab.asking).into_iter().map(|one| tabs::tagged(one, id)),
+                );
+            }
+        }
+        out
     }
 
     fn answered(&mut self, id: &str, answer: Result<serde_json::Value, String>) {
-        // The folder the window's picker answered with, for `Other folder...` on the Settings page. A picker
-        // somebody cancelled leaves the folder as it was. `task-2270`.
-        if id.starts_with(PICK_FOLDER) {
-            if let Some(folder) =
-                answer.ok().as_ref().and_then(crate::services::folder_choice::picked)
-            {
-                self.configuration.folder = Some(folder);
-                if let Err(problem) = self.save_the_configuration() {
-                    self.problem = Some(problem);
-                }
-            }
+        // An answer to a request a tab made goes to that tab, whether or not it is the one showing; one for a tab
+        // closed since is dropped (`task-3233`).
+        let Some((tab, own)) = tabs::untagged(id) else {
+            self.answered_here(id, answer);
+            return;
+        };
+        let Some(index) = self.tabs.iter().position(|one| one.id == tab) else { return };
+        if index == self.shown_tab {
+            self.answered_here(own, answer);
             return;
         }
-        // What the board said about words typed for a ticket in this pane. A refusal is shown where the person
-        // typed, as the modal's own Chat tab shows one.
-        if id.starts_with(FOR_A_TICKET) {
-            if let (Err(problem), Some(ticket)) = (answer, self.ticket.as_mut()) {
-                ticket.chat.chat.problem = Some(problem);
-            }
-            return;
-        }
-        // The endpoint's mode, changed from the Chat settings or `mode` (`task-2392`). A refusal is said in the pane.
-        if id == "agent-chat-mode" {
-            if let Err(problem) = answer {
-                self.problem = Some(problem);
-            }
-            return;
-        }
-        // A `voice` command the microphone button or the Chat settings ran. A refusal is said where the person
-        // pressed. `task-2290`.
-        if id.starts_with(VOICE) {
-            if let Err(problem) = answer {
-                self.problem = Some(problem);
-            }
-            return;
-        }
-        // A file a component opened. A failure is the window's to report; nothing waits on it here.
-        if id.starts_with(OPENING) {
-            if let Err(problem) = answer {
-                self.problem = Some(problem);
-            }
-            return;
-        }
-        self.tool_answered(id, answer);
+        let mut slot = std::mem::replace(&mut self.tabs[index], ChatTab::empty(0));
+        let own = own.to_owned();
+        self.with_tab(&mut slot, |chat| chat.answered_here(&own, answer));
+        self.tabs[index] = slot;
     }
 
     /// Keep the point the pointer was over still through a zoom of the pane. `task-1771`.
@@ -3279,6 +3627,9 @@ impl UiProvider for AgentChat {
 
     fn voice(&mut self, view: &crate::services::plugin_ui::VoiceView) {
         self.ui.voice = view.clone();
+        if let Some(ticket) = self.ticket.as_mut() {
+            ticket.chat.chat.ui.voice = view.clone();
+        }
     }
 
     fn dictation(&mut self, note: &crate::services::plugin_ui::Dictation) {
@@ -3312,7 +3663,18 @@ impl UiProvider for AgentChat {
     fn close(&mut self) {
         self.stop();
         self.write_the_conversation();
+        self.for_each_hidden_tab(|chat| {
+            chat.stop();
+            chat.write_the_conversation();
+            false
+        });
+        self.write_the_tabs_now();
         self.open = false;
+    }
+
+    /// The realms open in the window, which the tab menu's `Send to Realm` lists (`task-3233`).
+    fn realms(&mut self, realms: &[String]) {
+        self.realms = realms.to_vec();
     }
 }
 
@@ -3776,8 +4138,9 @@ mod tests {
             panic!("{asked:?}");
         };
         // **The position rather than the server's id**, because two calls can carry one id and
-        // answering by id then left the second running for ever. See `Outstanding`.
-        assert_eq!(id, "0");
+        // answering by id then left the second running for ever. See `Outstanding`. Behind the tab's own tag,
+        // which sends the answer back to the tab that asked (`task-3233`).
+        assert_eq!(tabs::untagged(id).map(|(_, own)| own), Some("0"), "{id}");
         assert_eq!(command, "git.status");
 
         // The answer goes back into the conversation as a tool result. Found by its role rather than
@@ -4245,11 +4608,20 @@ mod tests_task_2261 {
         assert!(chat.take_what_the_mirror_asked().is_empty(), "taken once");
         assert!(chat.the_mirror_heard("and push it "), "the transcript recorded it");
         assert!(chat.queued().is_empty());
-        // A picture cannot be typed into a terminal.
-        chat.attach_bytes("p.png".to_owned(), "image/png".to_owned(), vec![1, 2, 3]);
+        // A picture goes as the path of a file holding it, after the words (`task-3233`).
+        chat.attach_bytes("p.png".to_owned(), "image/png".to_owned(), vec![0x89, b'P', b'N', b'G']);
         chat.draft = "look".to_owned();
-        assert!(chat.send().is_err());
-        assert!(chat.take_what_the_mirror_asked().is_empty());
+        chat.send().expect("sent with the picture");
+        assert!(chat.attachments.is_empty(), "the picture went with the words");
+        let asked = chat.take_what_the_mirror_asked();
+        let [MirrorAsk::Say(said)] = asked.as_slice() else { panic!("{asked:?}") };
+        let (words, path) = said.split_once('\n').expect("the path on a line of its own");
+        assert_eq!(words, "look");
+        let path = std::path::Path::new(path);
+        assert!(path.starts_with(pictures_folder()), "{}", path.display());
+        assert_eq!(std::fs::read(path).expect("the picture's file"), vec![0x89, b'P', b'N', b'G']);
+        let _ = std::fs::remove_file(path);
+        assert_eq!(chat.queued().len(), 1, "shown as waiting, with its picture");
     }
 
     /// The program's own turn is what the pane says about whether it is busy.
@@ -4270,3 +4642,171 @@ mod tests_task_2285;
 mod tests_task_2317;
 #[cfg(test)]
 mod tests_task_2737;
+
+#[cfg(test)]
+mod tests_task_3233 {
+    use super::*;
+
+    fn a_folder(name: &str) -> PathBuf {
+        let folder = std::env::temp_dir()
+            .join(format!("unluminous-chat-tabs-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).expect("a folder");
+        folder
+    }
+
+    /// A chat with tabs, opened on a folder of its own, as the side pane's is.
+    fn a_pane(folder: &Path) -> AgentChat {
+        let mut chat = AgentChat::new();
+        chat.tab_strip = true;
+        chat.open(&Context { folder: Some(folder.to_path_buf()), ..Context::default() })
+            .expect("opened");
+        chat
+    }
+
+    /// Say `words` into the tab showing, as a finished exchange.
+    fn say(chat: &mut AgentChat, words: &str) {
+        let id = chat.session_mut().chat.next_id();
+        chat.session_mut().chat.push(Message::said(id, Role::User, words.to_owned()));
+    }
+
+    /// Tabs open, show, rename, move and close, and each keeps its own conversation and draft while another shows.
+    #[test]
+    fn each_tab_keeps_its_own_conversation_and_draft() {
+        let mut chat = a_pane(&a_folder("own"));
+        say(&mut chat, "first");
+        chat.draft = "half typed".to_owned();
+        let first = chat.conversation_id().to_owned();
+        assert_eq!(chat.new_tab(), 1);
+        assert!(chat.chat().messages.is_empty(), "a new tab is a new conversation");
+        assert!(chat.draft.is_empty(), "with an empty prompt");
+        say(&mut chat, "second");
+        assert_ne!(chat.conversation_id(), first);
+        chat.show_tab(0).expect("shown");
+        assert_eq!(chat.conversation_id(), first);
+        assert_eq!(chat.draft, "half typed", "the draft came back with its tab");
+        assert_eq!(chat.chat().messages[0].text(), "first");
+        chat.rename_tab(1, "Release notes").expect("renamed");
+        let names: Vec<String> = chat.tab_views().into_iter().map(|view| view.name).collect();
+        assert_eq!(names[1], "Release notes");
+        chat.move_tab(1, 0).expect("moved");
+        let views = chat.tab_views();
+        assert_eq!(views[0].name, "Release notes");
+        assert!(views[1].showing, "the tab showing is still the one showing");
+        assert_eq!(chat.conversation_id(), first);
+        chat.close_tab(1).expect("closed");
+        assert_eq!(chat.tab_count(), 1);
+        assert_eq!(chat.chat().messages[0].text(), "second", "the tab beside it shows");
+        // The last tab closes into an empty conversation, so there is always one.
+        chat.close_tab(0).expect("closed");
+        assert_eq!(chat.tab_count(), 1);
+        assert!(chat.chat().messages.is_empty());
+    }
+
+    /// `New Conversation` opens a tab, unless the tab showing is already an empty conversation.
+    #[test]
+    fn a_new_conversation_opens_a_tab_unless_this_one_is_empty() {
+        let mut chat = a_pane(&a_folder("new"));
+        let empty = chat.chat().messages.is_empty();
+        let tabs = chat.tab_count();
+        chat.new_conversation_in_a_tab();
+        assert_eq!(chat.tab_count(), if empty { tabs } else { tabs + 1 });
+        say(&mut chat, "something");
+        let before = chat.tab_count();
+        chat.new_conversation_in_a_tab();
+        assert_eq!(chat.tab_count(), before + 1);
+    }
+
+    /// A request a tab makes carries the tab's id, and the answer reaches that tab even when another is showing.
+    #[test]
+    fn an_answer_reaches_the_tab_that_asked_for_it() {
+        let request = Request::ClipboardPicture { id: CLIPBOARD.to_owned() };
+        let tagged = tabs::tagged(request, 7);
+        let Request::ClipboardPicture { id } = &tagged else { panic!("{tagged:?}") };
+        assert_eq!(tabs::untagged(id), Some((7, CLIPBOARD)));
+        assert_eq!(tabs::untagged("clipboard"), None);
+
+        let mut chat = a_pane(&a_folder("answers"));
+        chat.new_tab();
+        // The second tab asks for the clipboard's picture, and the first is shown before the answer arrives.
+        let asked = UiProvider::asking(&mut chat);
+        assert!(asked.is_empty());
+        let second = chat.tab_views()[1].id;
+        chat.show_tab(0).expect("shown");
+        let picture = serde_json::json!({
+            "name": "pasted.png",
+            "media": "image/png",
+            "data": unluminous_chat::base64::encode(&[0x89, b'P', b'N', b'G', 0, 0, 0, 0]),
+        });
+        UiProvider::answered(&mut chat, &format!("tab:{second}:{CLIPBOARD}"), Ok(picture));
+        assert!(chat.attachments.is_empty(), "the tab showing did not take it");
+        chat.show_tab(1).expect("shown");
+        assert_eq!(chat.attachments.len(), 1, "the tab that asked did");
+    }
+
+    /// The tabs a project had are opened again when the pane is, with their names and the one that was showing.
+    #[test]
+    fn the_tabs_come_back_when_the_pane_is_opened_again() {
+        let folder = a_folder("again");
+        let mut chat = a_pane(&folder);
+        say(&mut chat, "kept one");
+        chat.dirty = true;
+        chat.write_the_conversation();
+        let first = chat.conversation_id().to_owned();
+        chat.new_tab();
+        say(&mut chat, "kept two");
+        chat.dirty = true;
+        chat.write_the_conversation();
+        let second = chat.conversation_id().to_owned();
+        chat.rename_tab(1, "Two").expect("renamed");
+        chat.show_tab(0).expect("shown");
+        UiProvider::close(&mut chat);
+
+        let again = a_pane(&folder);
+        let views = again.tab_views();
+        assert_eq!(views.len(), 2, "{views:?}");
+        assert_eq!(views[0].conversation, first);
+        assert_eq!(views[1].conversation, second);
+        assert_eq!(views[1].name, "Two");
+        assert!(views[0].showing);
+    }
+
+    /// The commands reach the tabs, and `tabs` lists them.
+    #[test]
+    fn the_tab_commands_answer() {
+        let mut chat = a_pane(&a_folder("commands"));
+        say(&mut chat, "one");
+        let run = |chat: &mut AgentChat, command: &str, words: &[&str]| {
+            let words: Vec<String> = words.iter().map(|one| (*one).to_owned()).collect();
+            UiProvider::command(chat, command, &words)
+        };
+        run(&mut chat, "tab-new", &[]).expect("a new tab");
+        run(&mut chat, "tab-rename", &["1", "Second", "tab"]).expect("renamed");
+        let listed = run(&mut chat, "tabs", &[]).expect("listed");
+        assert!(listed.message.contains("Second tab"), "{}", listed.message);
+        run(&mut chat, "tab-show", &["0"]).expect("shown");
+        assert_eq!(chat.showing_tab(), 0);
+        run(&mut chat, "tab-move", &["0", "1"]).expect("moved");
+        assert_eq!(chat.showing_tab(), 1);
+        run(&mut chat, "tab-close", &["0"]).expect("closed");
+        assert_eq!(chat.tab_count(), 1);
+        assert!(run(&mut chat, "tab-show", &["4"]).is_err());
+    }
+
+    /// A tab taken out for a chat node keeps its conversation, and a chat given it shows that conversation.
+    #[test]
+    fn a_tab_moves_onto_another_chat_whole() {
+        let mut chat = a_pane(&a_folder("move"));
+        say(&mut chat, "stays");
+        chat.new_tab();
+        say(&mut chat, "goes to the canvas");
+        let going = chat.conversation_id().to_owned();
+        let tab = chat.take_out_a_tab_for_a_node(1).expect("taken");
+        assert_eq!(chat.tab_count(), 1);
+        assert_eq!(chat.chat().messages[0].text(), "stays");
+        let mut node = AgentChat::new();
+        node.put_in_a_tab(tab);
+        assert_eq!(node.conversation_id(), going);
+        assert_eq!(node.chat().messages[0].text(), "goes to the canvas");
+    }
+}
