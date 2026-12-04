@@ -4170,19 +4170,27 @@ fn a_window_sends_usage_statistics_while_the_setting_is_on_and_nothing_once_it_i
 
     let mut harness = harness("# a file\n");
     harness.state_mut().use_store(unluminous_app::services::store::Store::at(&settings));
-    // `task-3116`: a process `cargo` started sends nothing, and a test is one, so with nothing in the
-    // environment the window refuses to run telemetry.
-    std::env::remove_var("UNLUMINOUS_TELEMETRY");
+    // `task-3116`: `off` in the environment wins over the setting, and nothing is counted or sent.
+    std::env::set_var("UNLUMINOUS_TELEMETRY", "off");
     harness.state_mut().allow_telemetry(false, true);
     pump(&mut harness);
     let status = did(&mut harness, "settings telemetry --json");
-    assert_eq!(status["running"], false, "started by cargo, so it does not run: {status}");
-    assert_eq!(status["permission"], "started by cargo", "{status}");
+    assert_eq!(status["running"], false, "off in the environment, so it does not run: {status}");
     did(&mut harness, "action run toggle-terminal");
     assert!(
         received.recv_timeout(std::time::Duration::from_secs(1)).is_err(),
-        "nothing is sent from a process cargo started"
+        "nothing is sent while the environment says off"
     );
+    // A process `cargo` started sends nothing either. `cargo test` sets `CARGO`; the window suite's
+    // runner starts this binary itself and does not, so the rule is only checked when it applies.
+    std::env::remove_var("UNLUMINOUS_TELEMETRY");
+    if std::env::var_os("CARGO").is_some() {
+        harness.state_mut().allow_telemetry(false, true);
+        pump(&mut harness);
+        let status = did(&mut harness, "settings telemetry --json");
+        assert_eq!(status["running"], false, "started by cargo, so it does not run: {status}");
+        assert_eq!(status["permission"], "started by cargo", "{status}");
+    }
 
     // `on` in the environment is how a test, or a developer, asks for it anyway.
     std::env::set_var("UNLUMINOUS_TELEMETRY", "on");
