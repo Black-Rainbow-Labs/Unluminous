@@ -1780,6 +1780,18 @@ impl UnluminousApp {
     }
 }
 
+/// Count a reply that failed as an error on its command's `feature` row and a `feature_error`, which is a
+/// failed result an agent or a person at the command line saw. Telemetry contract v2, `task-3116`.
+///
+/// @param category - `Command` for a command line request, `AgentTool` for a model's tool call
+/// @param command - the request's command, which is only counted when the catalogue has it
+/// @param reply - the answer
+fn count_a_failed_reply(category: Category, command: &str, reply: &Reply) {
+    if let (false, Some(failure)) = (reply.ok, reply.error.as_ref()) {
+        crate::services::telemetry::note_command_failure(category, command, &failure.code);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1854,17 +1866,5 @@ mod tests {
         // The second character is one byte in and two bytes wide, so the third is at three.
         assert_eq!(offset_at(&text, 1, 3), 3);
         assert_eq!(offset_at(&text, 2, 1), 7);
-    }
-}
-
-/// Count a reply that failed as an error on its command's `feature` row and a `feature_error`, which is a
-/// failed result an agent or a person at the command line saw. Telemetry contract v2, `task-3116`.
-///
-/// @param category - `Command` for a command line request, `AgentTool` for a model's tool call
-/// @param command - the request's command, which is only counted when the catalogue has it
-/// @param reply - the answer
-fn count_a_failed_reply(category: Category, command: &str, reply: &Reply) {
-    if let (false, Some(failure)) = (reply.ok, reply.error.as_ref()) {
-        crate::services::telemetry::note_command_failure(category, command, &failure.code);
     }
 }
