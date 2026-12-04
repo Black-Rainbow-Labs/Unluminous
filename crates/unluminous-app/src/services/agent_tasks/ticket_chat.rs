@@ -246,7 +246,13 @@ impl TicketChat {
             task_id,
             session: session.to_owned(),
             folder: folder.to_path_buf(),
-            chat: AgentChat::mirroring(&title, speaker, READING, chat_folder),
+            chat: {
+                // The ticket modal's microphone dictates into this chat (`task-3233`). A ticket shown in the side pane
+                // is dictated into through the pane, which `AgentChat::show_a_ticket` sets back.
+                let mut chat = AgentChat::mirroring(&title, speaker, READING, chat_folder);
+                chat.voice_into = Some("ticket-chat");
+                chat
+            },
             transcript: a_reader(agent == Assignee::Pi.name()),
             pi: agent == Assignee::Pi.name(),
             path: None,

@@ -1094,6 +1094,7 @@ impl UnluminousApp {
         }
         crate::services::frame_trace::phase("plugins-asked");
         self.tell_the_plugins_what_is_showing();
+        self.tell_the_chat_the_realms();
         self.take_the_acp_agents_that_arrived(ctx);
         self.tell_the_plugins_the_endpoints();
         self.act_on_the_designer_wants();
@@ -1107,6 +1108,37 @@ impl UnluminousApp {
             ctx.request_repaint_after(std::time::Duration::from_millis(120));
         }
         crate::services::frame_trace::phase("plugins-realm");
+    }
+
+    /// Tell the Agent-Chat pane the names of the realms open in the window, which its tab menu's `Send to Realm`
+    /// lists (`task-3233`).
+    ///
+    /// **Only when they have changed**: a hash of the realm tabs, the open realm and how many realm files there are,
+    /// which walks a few paths and allocates nothing, and the names are worked out only when it moves.
+    fn tell_the_chat_the_realms(&mut self) {
+        use std::hash::{Hash, Hasher};
+        const AGENT_CHAT: &str = "agent-chat";
+        if !self.plugin_ui.is_open(AGENT_CHAT) {
+            return;
+        }
+        let on = self.realm_is_on();
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        on.hash(&mut hasher);
+        self.realm.tabs.hash(&mut hasher);
+        self.realm.realm.path.hash(&mut hasher);
+        self.realm.files.len().hash(&mut hasher);
+        let key = hasher.finish();
+        if self.told_the_realms == Some(key) {
+            return;
+        }
+        self.told_the_realms = Some(key);
+        let names: Vec<String> = match on {
+            true => self.realms_for_the_bar().into_iter().map(|(_, name)| name).collect(),
+            false => Vec::new(),
+        };
+        if let Some(provider) = self.plugin_ui.provider(AGENT_CHAT) {
+            provider.realms(&names);
+        }
     }
 
     /// Tell every open provider which project is open and which file is showing.

@@ -100,6 +100,10 @@ pub struct Kit<'a, 'r> {
     /// The pane's selection and right click menu while drawing, so the markdown in a component can be
     /// selected and copied like the answer around it (`task-2375`). `None` while measuring.
     pub(super) held: Option<super::message::Held<'a, 'a>>,
+    /// Every line of words painted while drawing, with where it was painted, so a drag over the component can
+    /// pick lines and copy them (`task-3233`). The whole text of a line that was cut with an ellipsis, because
+    /// what is copied is what the component says rather than what fitted.
+    pub runs: Vec<(Rect, String)>,
 }
 
 impl Kit<'_, '_> {
@@ -134,6 +138,14 @@ impl Kit<'_, '_> {
         let galley = rux::text::elided(self.rux.painter(), style, text, colour, width.max(0.0));
         let wide = galley.size().x;
         if self.draw {
+            let tall = galley.size().y;
+            if !text.trim().is_empty() {
+                let at = Rect::from_min_size(
+                    Pos2::new(left, middle - tall / 2.0),
+                    Vec2::new(wide, tall),
+                );
+                self.runs.push((at, text.to_owned()));
+            }
             rux::text::draw_left_capitals(
                 self.rux.painter(),
                 Pos2::new(left, middle),
@@ -161,6 +173,9 @@ impl Kit<'_, '_> {
         let galley = rux::text::wrapped(self.rux.painter(), style, text, colour, width.max(1.0));
         let height = galley.size().y;
         if self.draw {
+            if !text.trim().is_empty() {
+                self.runs.push((Rect::from_min_size(at, galley.size()), text.to_owned()));
+            }
             self.rux.painter().galley(at, galley, colour);
         }
         height
@@ -1093,6 +1108,17 @@ fn readouts(kit: &mut Kit<'_, '_>, cells: &[Cell], at: Pos2, width: f32) -> f32 
                     Vec2::new(each, height),
                 );
                 let (value, unit, colour) = readout(cell);
+                // `rux` paints a readout's words itself, so they are recorded here for picking: the label as the
+                // top line and the figure under it (`task-3233`).
+                let line = rect.height() / 3.0;
+                let top = Rect::from_min_size(rect.min, Vec2::new(rect.width(), line));
+                kit.runs.push((top, cell.label.clone()));
+                let figure = [format!("{value}{unit}"), cell.delta.clone(), cell.note.clone()]
+                    .into_iter()
+                    .filter(|part| !part.trim().is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                kit.runs.push((top.translate(Vec2::new(0.0, line)), figure));
                 Readout::new(&cell.label, &value, &unit)
                     .delta(&cell.delta, colour)
                     .note(&cell.note)
@@ -1781,6 +1807,80 @@ fn table(
         }
     }
     height
+}
+
+/// The lines a component painted, in reading order: top to bottom by rows, and left to right in a row.
+///
+/// Lines whose middles are within half a line of the first line of a row are that row, so the cells of a table
+/// row, which are painted at one middle, are one row whatever their order of painting.
+fn reading_order(runs: &[(Rect, String)]) -> Vec<(usize, usize)> {
+    let mut by_middle: Vec<usize> = (0..runs.len()).collect();
+    by_middle.sort_by(|a, b| runs[*a].0.center().y.total_cmp(&runs[*b].0.center().y));
+    let mut rowed: Vec<(usize, usize)> = Vec::with_capacity(runs.len());
+    let mut row = 0;
+    let mut row_middle = f32::NEG_INFINITY;
+    for index in by_middle {
+        let (rect, _) = &runs[index];
+        if rect.center().y > row_middle + rect.height().max(1.0) / 2.0 {
+            if !rowed.is_empty() {
+                row += 1;
+            }
+            row_middle = rect.center().y;
+        }
+        rowed.push((row, index));
+    }
+    rowed.sort_by(|a, b| a.0.cmp(&b.0).then(runs[a.1].0.left().total_cmp(&runs[b.1].0.left())));
+    rowed
+}
+
+/// Which painted lines a drag from `from` to `to` picks, in reading order (`task-3233`).
+///
+/// Every line from the one nearest `from` to the one nearest `to`, whichever way the drag went. Nearest is the
+/// line whose row is closest above or below, and in that row the line closest along it, which is how a drag
+/// that starts in the gap between two cells picks the cell beside it.
+/// @param runs - each line's rectangle and words, as `Kit::runs` recorded them
+/// @param from - where the press was
+/// @param to - where the pointer is
+pub fn picked_lines(runs: &[(Rect, String)], from: Pos2, to: Pos2) -> Vec<usize> {
+    let order = reading_order(runs);
+    if order.is_empty() {
+        return Vec::new();
+    }
+    let nearest = |at: Pos2| -> usize {
+        let far = |low: f32, high: f32, x: f32| (low - x).max(x - high).max(0.0);
+        (0..order.len())
+            .min_by(|a, b| {
+                let (ra, rb) = (runs[order[*a].1].0, runs[order[*b].1].0);
+                let key =
+                    |r: Rect| (far(r.top(), r.bottom(), at.y), far(r.left(), r.right(), at.x));
+                let (ka, kb) = (key(ra), key(rb));
+                ka.0.total_cmp(&kb.0).then(ka.1.total_cmp(&kb.1))
+            })
+            .unwrap_or(0)
+    };
+    let (a, b) = (nearest(from), nearest(to));
+    let (first, last) = (a.min(b), a.max(b));
+    order[first..=last].iter().map(|(_, index)| *index).collect()
+}
+
+/// The words of the picked lines: a tab between the lines of one row and a new line between rows, so a table
+/// pastes into a spreadsheet as rows and columns.
+/// @param runs - each line's rectangle and words
+/// @param picked - the lines, in reading order, as [`picked_lines`] answers them
+pub fn picked_text(runs: &[(Rect, String)], picked: &[usize]) -> String {
+    let order = reading_order(runs);
+    let row_of = |index: usize| order.iter().find(|(_, one)| *one == index).map(|(row, _)| *row);
+    let mut out = String::new();
+    let mut last_row = None;
+    for index in picked {
+        let row = row_of(*index);
+        if last_row.is_some() {
+            out.push(if row == last_row { '\t' } else { '\n' });
+        }
+        out.push_str(runs[*index].1.trim());
+        last_row = row;
+    }
+    out
 }
 
 /// How wide each column of a table is drawn, from how wide what is in it wants to be.
@@ -2615,6 +2715,31 @@ mod tests {
         assert_eq!(change_of(128.0, 178.0).as_deref(), Some("+39%"));
         assert_eq!(change_of(41.0, 38.0).as_deref(), Some("\u{2212}7%"));
         assert_eq!(change_of(0.0, 3.0), None);
+    }
+
+    #[test]
+    fn a_drag_over_a_tables_lines_picks_whole_rows_with_a_tab_between_the_cells() {
+        let cell = |left: f32, top: f32, words: &str| {
+            (Rect::from_min_size(Pos2::new(left, top), Vec2::new(40.0, 14.0)), words.to_owned())
+        };
+        // Painted header first, then the rows, with the second column painted before the first in one row.
+        let runs = vec![
+            cell(0.0, 0.0, "Name"),
+            cell(60.0, 0.0, "Size"),
+            cell(0.0, 20.0, "alpha"),
+            cell(60.0, 20.0, "10"),
+            cell(60.0, 40.0, "20"),
+            cell(0.0, 40.0, "bravo"),
+        ];
+        let all = picked_lines(&runs, Pos2::new(-1.0e6, -1.0e6), Pos2::new(1.0e6, 1.0e6));
+        assert_eq!(picked_text(&runs, &all), "Name\tSize\nalpha\t10\nbravo\t20");
+        // From the middle of the second row to the end, dragged backwards: the same lines either way.
+        let some = picked_lines(&runs, Pos2::new(110.0, 47.0), Pos2::new(5.0, 27.0));
+        assert_eq!(picked_text(&runs, &some), "alpha\t10\nbravo\t20");
+        // One cell.
+        let one = picked_lines(&runs, Pos2::new(5.0, 27.0), Pos2::new(8.0, 27.0));
+        assert_eq!(picked_text(&runs, &one), "alpha");
+        assert!(picked_lines(&[], Pos2::ZERO, Pos2::ZERO).is_empty());
     }
 
     #[test]

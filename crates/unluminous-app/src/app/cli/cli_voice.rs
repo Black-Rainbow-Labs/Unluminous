@@ -51,11 +51,14 @@ impl UnluminousApp {
         let target = match (request.whole("from"), request.text("into").as_deref()) {
             (Some(node), _) => Target::Node(node as crate::services::realm::NodeId),
             (None, Some("description")) => Target::Description,
+            (None, Some("ticket-chat")) => Target::TicketChat,
             (None, Some(other)) => {
                 return no(
                     request,
                     code::USAGE,
-                    format!("`--into` takes description, the open ticket's, and not {other}."),
+                    format!(
+                        "`--into` takes description or ticket-chat, the open ticket's description or its Chat tab, and not {other}."
+                    ),
                 )
             }
             (None, None) => Target::Pane,
@@ -241,6 +244,7 @@ impl UnluminousApp {
             Target::Pane => json!("pane"),
             Target::Node(node) => json!({ "node": node }),
             Target::Description => json!("description"),
+            Target::TicketChat => json!("ticket-chat"),
             Target::Nowhere => json!(null),
         });
         json!({

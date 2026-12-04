@@ -38,6 +38,8 @@ pub enum Target {
     Node(crate::services::realm::NodeId),
     /// The description of the ticket open in the Agent-Tasks modal (`task-2293`).
     Description,
+    /// The Chat tab of the ticket open in the Agent-Tasks modal (`task-3233`).
+    TicketChat,
     /// Nobody's: a transcription the command line asked for and reads back itself.
     Nowhere,
 }
@@ -418,8 +420,21 @@ impl UnluminousApp {
                     board.dictation(note);
                 }
             }
+            Target::TicketChat => {
+                if let Some(chat) = self.the_open_tickets_chat() {
+                    chat.hear(note);
+                }
+            }
             Target::Nowhere => {}
         }
+    }
+
+    /// The chat of the ticket open in the Agent-Tasks modal, while there is one (`task-3233`).
+    fn the_open_tickets_chat(&mut self) -> Option<&mut crate::services::agent_chat::AgentChat> {
+        let board = self.plugin_ui.provider(AGENT_TASKS)?;
+        let board =
+            board.as_any_mut()?.downcast_mut::<crate::services::agent_tasks::AgentTasks>()?;
+        board.ticket_chat.as_mut().map(|ticket| &mut ticket.chat)
     }
 
     /// Shows the Agent-Chat side pane, which is where a wake's words go.
@@ -443,7 +458,7 @@ impl UnluminousApp {
             true => self.voice.engine.as_ref().map(Voice::snapshot).unwrap_or_default(),
             false => Default::default(),
         };
-        let mut targets = vec![Target::Pane, Target::Description];
+        let mut targets = vec![Target::Pane, Target::Description, Target::TicketChat];
         targets.extend(self.realm.live.chat_nodes().into_iter().map(Target::Node));
         for target in targets {
             let dictating = self.voice.dictating.is_some_and(|(_, t)| t == target);
@@ -469,6 +484,14 @@ impl UnluminousApp {
                 },
                 Target::Description => match self.plugin_ui.provider(AGENT_TASKS) {
                     Some(board) => board.voice(&view),
+                    None => continue,
+                },
+                // Told every frame it differs, because the ticket open in the modal changes under it.
+                Target::TicketChat => match self.the_open_tickets_chat() {
+                    Some(chat) => {
+                        chat.ui.voice = view.clone();
+                        continue;
+                    }
                     None => continue,
                 },
                 Target::Nowhere => continue,

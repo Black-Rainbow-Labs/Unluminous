@@ -3857,7 +3857,8 @@ fn a_drag_over_an_answer_selects_only_the_words_it_crossed() {
     // Find a point on the answer's first line: a click there puts a caret in the answer. Below the header,
     // whose buttons open dialogs.
     let mut start = None;
-    let mut y = pane.top() + 120.0;
+    // Below the tab strip and the header, whose buttons open dialogs (`task-3233` put the strip above it).
+    let mut y = pane.top() + 170.0;
     while y < pane.bottom() - 120.0 && start.is_none() {
         let at = egui::pos2(pane.left() + 40.0, y);
         click_at(&mut harness, at);
@@ -3894,7 +3895,8 @@ fn a_drag_over_an_answer_selects_only_the_words_it_crossed() {
 /// click puts a caret in that message.
 fn a_point_on_the_answer(harness: &mut Harness<'static, UnluminousApp>) -> egui::Pos2 {
     let pane = harness.state().plugin_pane_area_for("agent-chat/chat").expect("the chat pane");
-    let mut y = pane.top() + 120.0;
+    // Below the tab strip and the header, whose buttons open dialogs (`task-3233` put the strip above it).
+    let mut y = pane.top() + 170.0;
     while y < pane.bottom() - 120.0 {
         let at = egui::pos2(pane.left() + 40.0, y);
         click_at(harness, at);
@@ -4057,7 +4059,8 @@ fn words_selected_while_an_answer_streams_in_are_only_the_words_dragged_over() {
     let pane = harness.state().plugin_pane_area_for("agent-chat/chat").expect("the chat pane");
     // A point on the last finished answer, found the way a click finds one.
     let mut start = None;
-    let mut y = pane.top() + 120.0;
+    // Below the tab strip and the header, whose buttons open dialogs (`task-3233` put the strip above it).
+    let mut y = pane.top() + 170.0;
     while y < pane.bottom() - 120.0 && start.is_none() {
         let at = egui::pos2(pane.left() + 40.0, y);
         click_at(&mut harness, at);
@@ -5240,12 +5243,20 @@ fn to_side_pane_shows_the_tickets_chat_in_the_agent_chat_pane_and_closes_the_mod
     assert_eq!(chat["ticket"]["reading"], false, "{chat}");
     assert_eq!(chat["ticket"]["messages"], 3, "the same conversation the modal showed: {chat}");
     assert!(harness.query_by_label("Back to My Chat").is_some());
+    // **The ticket is a tab of its own** (`task-3233`), beside the pane's own conversation.
+    assert_eq!(chat["tabs"]["tabs"].as_array().map(Vec::len), Some(2), "{chat}");
+    assert_eq!(chat["tabs"]["tabs"][1]["ticket"], "task-1", "{chat}");
     harness.snapshot(shot("agent_chat_side_pane_ticket").as_str());
 
     harness.get_by_label("Back to My Chat").click();
     steady(&mut harness);
     let chat = did(&mut harness, "plugins view agent-chat");
     assert!(chat["ticket"].is_null(), "the pane is back on its own conversation: {chat}");
+    assert_eq!(
+        chat["tabs"]["tabs"].as_array().map(Vec::len),
+        Some(1),
+        "the ticket's tab closed: {chat}"
+    );
     assert!(harness.query_by_label("Back to My Chat").is_none());
 
     // The agent's half is the same path.
@@ -6171,8 +6182,8 @@ fn a_point_in_the_chat_block(
     key: &str,
 ) -> Option<egui::Pos2> {
     let pane = harness.state().plugin_pane_area_for("agent-chat/chat").expect("the chat pane");
-    // Below the pane's header and the chat's own row of round buttons, which a click would press.
-    let mut y = pane.top() + unluminous_app::components::agent_tasks::PANE_HEADER + 70.0;
+    // Below the pane's header, the chat's tab strip and its own row of round buttons, which a click would press.
+    let mut y = pane.top() + unluminous_app::components::agent_tasks::PANE_HEADER + 120.0;
     while y < pane.bottom() - 90.0 {
         let at = egui::pos2(pane.left() + 40.0, y);
         click_at(harness, at);
@@ -6477,4 +6488,192 @@ fn a_card_waiting_on_a_permission_menu_has_allow_always_and_deny() {
     }
     let said = harness.state().message.clone().unwrap_or_default();
     assert!(said.contains("task-1"), "the press reached `choice task-1 allow`: {said}");
+}
+
+/// `task-3233`: *"In agent chat, I often cant select and copy text that is in table format."* A drag across a
+/// Markdown table in an answer selects the words in its cells, the way a drag across a paragraph does.
+#[test]
+fn a_drag_across_a_markdown_table_in_an_answer_selects_its_cells() {
+    let table = "| Name | Size |\n| --- | --- |\n| alpha | 10 |\n| bravo | 20 |\n| charlie | 30 |\n| delta | 40 |";
+    let mut harness = a_chat(&[
+        (unluminous_chat::Role::User, "Show me the table."),
+        (unluminous_chat::Role::Assistant, table),
+    ]);
+    steady(&mut harness);
+    let start = a_point_on_the_answer(&mut harness);
+    drag_from(&mut harness, start, start + egui::vec2(120.0, 60.0));
+    let selected = chat_selection(&mut harness).unwrap_or_default();
+    assert!(
+        ["alpha", "bravo", "charlie", "Name", "Size"].iter().any(|word| selected.contains(word)),
+        "a drag across the table selects words in it: {selected:?}"
+    );
+}
+
+/// `task-3233`: the words of a component are painted lines rather than one block of text, so a drag over a
+/// `table` component picks whole cells, and a copy takes them with a tab between the cells and a line a row.
+#[test]
+fn a_drag_over_a_table_component_copies_its_rows() {
+    let table = r#"{"type": "table", "title": "Slowest test binaries", "columns": ["Binary", {"label": "Tests", "align": "right"}, {"label": "Time", "align": "right"}], "rows": [["plugins_board_and_chat", 142, "61 s"], ["canvas_realm", 97, "48 s"], ["editor_formatting", 64, "22 s"]]}"#;
+    let answer = format!("Here they are.\n\n```ui\n{table}\n```\n");
+    let mut harness = a_chat(&[
+        (unluminous_chat::Role::User, "Which binaries are slowest?"),
+        (unluminous_chat::Role::Assistant, answer.as_str()),
+    ]);
+    steady(&mut harness);
+    let header = harness.get_by_label("Order by Binary").rect();
+    let time = harness.get_by_label("Order by Time").rect();
+    // From the first row's first cell to the last row's last cell.
+    let from = egui::pos2(header.left() + 20.0, header.bottom() + 12.0);
+    let to = egui::pos2(time.right() - 10.0, header.bottom() + 80.0);
+    drag_from(&mut harness, from, to);
+    steady(&mut harness);
+    let picked = chat_selection(&mut harness).unwrap_or_default();
+    assert!(
+        picked.starts_with("plugins_board_and_chat\t142\t61 s\ncanvas_realm\t97\t48 s"),
+        "the rows dragged over, a tab between the cells: {picked:?}"
+    );
+    assert_eq!(copied(&mut harness), picked, "Ctrl/Cmd+C copies what was picked");
+    // Select All on the component picks every line, its title and its header included.
+    with_the_chat(&mut harness, |chat| {
+        let id = chat.chat().messages.last().expect("the answer").id;
+        chat.select_the_whole_block(id, &format!("block-{id}-1"));
+    });
+    steady(&mut harness);
+    let all = chat_selection(&mut harness).unwrap_or_default();
+    assert!(all.contains("Slowest test binaries"), "{all:?}");
+    assert!(all.contains("Binary\tTests\tTime"), "{all:?}");
+    assert!(all.ends_with("editor_formatting\t64\t22 s"), "{all:?}");
+}
+
+/// `task-3233`: *"the message from the user is often not wide enough ... It seems to only use 30% of the available
+/// width, but should be more like 90%."* A long question in a wide pane is drawn in a bubble most of the pane wide.
+#[test]
+fn a_long_question_takes_most_of_the_width_of_the_pane() {
+    let question =
+        "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november \
+                    oscar papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu";
+    let mut harness = a_chat(&[(unluminous_chat::Role::User, question)]);
+    // Along the bottom, which is the window's whole width.
+    did(&mut harness, "plugins pane agent-chat/chat --side bottom");
+    steady(&mut harness);
+    let pane = harness.state().plugin_pane_area_for("agent-chat/chat").expect("the chat pane");
+    let landed = |harness: &mut Harness<'static, UnluminousApp>, at: egui::Pos2| {
+        click_at(harness, at);
+        let mut landed = false;
+        with_the_chat(harness, |chat| landed = chat.ui.selection.is_some());
+        landed
+    };
+    // A row of the question's words, found near the pane's right edge where the bubble always is.
+    let mut row = None;
+    // Below the tab strip and the header.
+    let mut y = pane.top() + 110.0;
+    while y < pane.bottom() - 40.0 && row.is_none() {
+        if landed(&mut harness, egui::pos2(pane.right() - 80.0, y)) {
+            row = Some(y);
+        }
+        y += 6.0;
+    }
+    let row = row.expect("a row of the question's words");
+    // The leftmost point along that row whose click lands in the words.
+    let mut left = None;
+    let mut x = pane.left() + 10.0;
+    while x < pane.right() - 80.0 && left.is_none() {
+        if landed(&mut harness, egui::pos2(x, row)) {
+            left = Some(x);
+        }
+        x += 25.0;
+    }
+    let left = left.or(Some(pane.right() - 80.0));
+    let left = left.expect("a point on the question's words");
+    let share = (pane.right() - left) / pane.width();
+    assert!(share > 0.7, "the question's words start {share:.2} of the pane from its right edge");
+}
+
+/// `task-3233`: *"I want agent chat to support tabs, so I can have multiple tabs open at a time ... Reorder tabs,
+/// rename, close tab, etc should be supported."* The strip's own buttons open and close a tab, and a double press
+/// renames one.
+#[test]
+fn the_chat_pane_has_tabs_that_open_rename_and_close() {
+    let mut harness = a_chat(&[
+        (unluminous_chat::Role::User, "First question"),
+        (unluminous_chat::Role::Assistant, "First answer"),
+    ]);
+    steady(&mut harness);
+    harness.get_by_label("New chat tab").click();
+    steady(&mut harness);
+    let chat = did(&mut harness, "plugins view agent-chat");
+    assert_eq!(chat["tabs"]["tabs"].as_array().map(Vec::len), Some(2), "{chat}");
+    assert_eq!(chat["tabs"]["showing"], 1, "the new tab shows: {chat}");
+    harness.snapshot(shot("agent_chat_tabs").as_str());
+    // A double press on the first tab's pill renames it.
+    let first = chat["tabs"]["tabs"][0]["name"].as_str().unwrap_or_default().to_owned();
+    let pill = harness.get_by_label(&format!("Agent chat tab: {first}")).rect();
+    let at = pill.left_center() + egui::vec2(40.0, 0.0);
+    a_frame_after(&mut harness, 0.05, &[egui::Event::PointerMoved(at)]);
+    for pressed in [true, false, true, false] {
+        a_frame_after(
+            &mut harness,
+            0.05,
+            &[egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::default(),
+            }],
+        );
+    }
+    steady(&mut harness);
+    harness.get_by_label("Chat tab name").type_text(" renamed");
+    steady(&mut harness);
+    harness.key_press(egui::Key::Enter);
+    steady(&mut harness);
+    let chat = did(&mut harness, "plugins view agent-chat");
+    assert_eq!(
+        chat["tabs"]["tabs"][0]["name"].as_str(),
+        Some(format!("{first} renamed").as_str()),
+        "{chat}"
+    );
+    // The cross closes a tab; the pane keeps the other.
+    harness.get_by_label(&format!("Close agent chat tab: {first} renamed")).click();
+    steady(&mut harness);
+    let chat = did(&mut harness, "plugins view agent-chat");
+    assert_eq!(chat["tabs"]["tabs"].as_array().map(Vec::len), Some(1), "{chat}");
+}
+
+/// `task-3233`: *"We also want the ability to send an agent chat tab to a realm."* `realm add chat --tab` moves the
+/// tab onto a chat node on the canvas, with its conversation, and the tab closes in the pane.
+#[test]
+fn an_agent_chat_tab_is_sent_to_a_realm_as_a_chat_node() {
+    let mut harness = a_chat(&[
+        (unluminous_chat::Role::User, "Send me to the canvas"),
+        (unluminous_chat::Role::Assistant, "On my way"),
+    ]);
+    steady(&mut harness);
+    let mut conversation = String::new();
+    with_the_chat(&mut harness, |chat| {
+        conversation = chat.conversation_id().to_owned();
+        chat.new_tab();
+    });
+    steady(&mut harness);
+    let added = did(&mut harness, "realm add chat --tab 0");
+    steady(&mut harness);
+    let node = added["node"].as_u64().or_else(|| added["id"].as_u64()).expect("the node's id");
+    let chat = did(&mut harness, "plugins view agent-chat");
+    assert_eq!(
+        chat["tabs"]["tabs"].as_array().map(Vec::len),
+        Some(1),
+        "the tab left the pane: {chat}"
+    );
+    let held = harness
+        .state_mut()
+        .realm
+        .live
+        .chat(node)
+        .map(|chat| chat.conversation_id().to_owned())
+        .expect("the node holds a chat");
+    assert_eq!(held, conversation, "the node holds the tab's conversation");
+    // A ticket's tab and a tab that is not there are refused, and nothing is added.
+    let nodes = harness.state().realm.realm.nodes.len();
+    assert_eq!(refused(&mut harness, "realm add chat --tab 9"), "refused");
+    assert_eq!(harness.state().realm.realm.nodes.len(), nodes, "nothing was added");
 }

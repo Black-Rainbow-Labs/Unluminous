@@ -1939,6 +1939,49 @@ impl UnluminousApp {
         }
     }
 
+    /// Take the Agent-Chat pane's tab at `index` out of the pane, to put on a chat node (`task-3233`).
+    pub(crate) fn take_a_chat_tab(
+        &mut self,
+        index: usize,
+    ) -> Result<crate::services::agent_chat::ChatTab, String> {
+        let Some(provider) = self.plugin_ui.provider(AGENT_CHAT) else {
+            return Err("The Agent-Chat pane is not open, so it has no tab to send.".to_owned());
+        };
+        let Some(chat) = provider
+            .as_any_mut()
+            .and_then(|any| any.downcast_mut::<crate::services::agent_chat::AgentChat>())
+        else {
+            return Err("The Agent-Chat pane is not open, so it has no tab to send.".to_owned());
+        };
+        chat.take_out_a_tab_for_a_node(index)
+    }
+
+    /// Put a tab taken out of the Agent-Chat pane on the chat node `node`: the node's chat is opened and the tab's
+    /// conversation, and a turn that is running, take its place (`task-3233`). The node is titled with the tab's
+    /// name when somebody gave it one.
+    pub(crate) fn put_a_chat_tab_on_a_node(
+        &mut self,
+        node: NodeId,
+        tab: crate::services::agent_chat::ChatTab,
+    ) -> Result<(), String> {
+        let name = tab.name.clone();
+        let context = self.plugin_ui.context_for(AGENT_CHAT);
+        let mut chat = crate::services::agent_chat::AgentChat::new();
+        crate::services::plugin_ui::UiProvider::open(&mut chat, &context)?;
+        chat.put_in_a_tab(tab);
+        let conversation = chat.conversation_id().to_owned();
+        self.realm.live.put_a_chat(node, chat);
+        self.realm.realm.change(node, |state| {
+            if let State::Chat(held) = state {
+                held.conversation = conversation;
+            }
+        });
+        if let Some(name) = name {
+            self.realm.realm.title_node(node, &name);
+        }
+        Ok(())
+    }
+
     /// Act on what one chat node's own chat asked for.
     ///
     /// **A copy of `act_on_a_plugin_request` in only the two places it has to be**: an answer goes back to
@@ -4121,7 +4164,7 @@ impl UnluminousApp {
     /// node read as drawn wrongly. It keeps its own size when that fits, and is never made smaller than its
     /// kind allows. Nothing happens while the canvas has not been laid out yet.
     /// @param node - the node that was just made
-    fn fit_a_sent_node_into_the_view(&mut self, node: NodeId) {
+    pub(crate) fn fit_a_sent_node_into_the_view(&mut self, node: NodeId) {
         let body = self.realm.body;
         let Some(found) = self.realm.realm.node(node) else { return };
         if body.width() < 2.0 || body.height() < 2.0 {

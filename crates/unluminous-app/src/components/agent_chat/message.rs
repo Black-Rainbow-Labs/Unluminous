@@ -41,8 +41,6 @@ const PAD_Y: f32 = 12.0;
 /// A bubble's corner radius, and the one at its foot on the person's side: `22px 22px 8px 22px`.
 const RADIUS: f32 = 22.0;
 const CORNER: f32 = 8.0;
-/// The widest a bubble is: `max-width: 300px`.
-const BUBBLE_MOST: f32 = 300.0;
 /// The avatar row over an answer: a 30 point round avatar and the agent's name.
 const SPEAKER: f32 = 30.0;
 /// Between the parts of one row: the avatar, the words, a picture.
@@ -55,10 +53,11 @@ const PIECE_GAP: f32 = 12.0;
 /// other half of that: at 85% of a 420 point pane less the card's padding, an answer had about 340 points
 /// of line, and the eye runs out of words before the end of the sentence.
 ///
-/// So 82 and 94 in a pane. Still short of the full width, because the alignment has to keep saying who
-/// spoke: an earlier version used 96 and at 96 the assistant bubble filled the pane and the alignment
-/// stopped meaning anything. The difference between 94 and the user's 82 is what carries it now.
-const USER_SHARE: f32 = 0.82;
+/// The person's bubble takes up to 90% of the row (`task-3233`). It was 82% and also capped at the
+/// reference's `max-width: 300px`, so in a wide pane a long question used about a third of the row and
+/// wrapped into a tall narrow column. A short question is still as wide as its words, and the bubble
+/// still sits against the right edge, which is what says who spoke.
+const USER_SHARE: f32 = 0.90;
 /// How wide a report is: a tool block, a failure, the thinking. Nearly the whole row, because none of
 /// them is speech.
 const BLOCK_SHARE: f32 = 0.98;
@@ -158,9 +157,9 @@ fn pieces(
 ) -> (Vec<Piece>, f32, f32, String) {
     let scale = look.scale();
     let mine = message.role == Role::User;
-    // A bubble is as wide as its words up to 300 points, and an answer's words take the whole row.
+    // A bubble is as wide as its words up to its share of the row, and an answer's words take the whole row.
     let most = match mine {
-        true => (width * USER_SHARE).min(BUBBLE_MOST * scale),
+        true => width * USER_SHARE,
         false => width,
     };
     let text = message.text();
@@ -1867,6 +1866,7 @@ fn measure_block(
         acts: Vec::new(),
         scope,
         held: None,
+        runs: Vec::new(),
     };
     super::blocks::block(&mut kit, read, source, key, Pos2::ZERO, width)
 }
@@ -1894,6 +1894,7 @@ fn block_show(
         selection,
         selecting,
         menu,
+        picked,
         ..
     } = state;
     let rux_state = kept.get_or_insert_with(blocks_rux);
@@ -1907,7 +1908,22 @@ fn block_show(
     // A component takes a press over its own rectangle, for the reason `welcome::show` gives: on a
     // canvas a press nothing in a node takes falls through and chooses no node. Added before the
     // component's own controls, so they win the points they are drawn on.
-    let _ = ui.interact(rect, id.with("ground"), egui::Sense::click());
+    //
+    // **A drag on the ground picks the component's lines** (`task-3233`), so the words of a table, a list of
+    // names and values or a row of figures can be selected and copied. Senses a drag as well as a click, and is
+    // still added first, so a button, a sort header and the selectable words inside a card keep their points.
+    let ground = ui.interact(rect, id.with("ground"), egui::Sense::click_and_drag());
+    pick_with_the_ground(
+        &ground,
+        rect,
+        message,
+        &key,
+        picked,
+        selection,
+        selecting,
+        menu,
+        ui.ctx(),
+    );
     rux::layer(ui, rux_state, id, rect.expand(reach), |rux| {
         let mut kit = super::blocks::Kit {
             rux,
@@ -1919,10 +1935,72 @@ fn block_show(
             acts: Vec::new(),
             scope,
             held: Some(Held { selection, selecting, menu, message, key: "".into() }),
+            runs: Vec::new(),
         };
         super::blocks::block(&mut kit, &read, source, &key, rect.min, rect.width());
+        if let Some(one) = picked.as_mut().filter(|one| one.key == key) {
+            let lines =
+                super::blocks::picked_lines(&kit.runs, rect.min + one.from, rect.min + one.to);
+            one.text = super::blocks::picked_text(&kit.runs, &lines);
+            // Over the words rather than behind them, because the component's own surfaces are painted in this
+            // layer after anything a caller could put underneath, so the colour is the selection's, let through.
+            let colour = crate::theme::color::text_selection().gamma_multiply(0.55);
+            let painter = kit.rux.ui.painter().clone();
+            for index in lines {
+                painter.rect_filled(kit.runs[index].0.expand(2.0), 3.0, colour);
+            }
+        }
         kit.acts
     })
+}
+
+/// What a press, a drag and a right click on a component's ground do: a drag picks its lines, a right click opens
+/// the message's menu about the component (`task-3233`).
+#[allow(clippy::too_many_arguments)]
+fn pick_with_the_ground(
+    ground: &egui::Response,
+    rect: Rect,
+    message: u64,
+    key: &str,
+    picked: &mut Option<crate::services::agent_chat::Picked>,
+    selection: &mut Option<crate::services::agent_chat::Selected>,
+    selecting: &mut bool,
+    menu: &mut Option<crate::services::agent_chat::MessageMenu>,
+    ctx: &egui::Context,
+) {
+    let corner = rect.min.to_vec2();
+    if ground.drag_started() {
+        if let Some(at) = ground.interact_pointer_pos() {
+            *selection = None;
+            *picked = Some(crate::services::agent_chat::Picked {
+                message,
+                key: key.to_owned(),
+                from: at.to_vec2() - corner,
+                to: at.to_vec2() - corner,
+                text: String::new(),
+            });
+        }
+    } else if ground.dragged() {
+        if let (Some(at), Some(one)) = (ground.interact_pointer_pos(), picked.as_mut()) {
+            if one.key == key {
+                one.to = at.to_vec2() - corner;
+            }
+        }
+    }
+    // A click on the ground with no drag puts the pick away, the way a click in words puts their selection away.
+    if ground.clicked() && picked.as_ref().is_some_and(|one| one.key == key) {
+        *picked = None;
+    }
+    if ground.dragged() {
+        *selecting = true;
+        ctx.set_cursor_icon(egui::CursorIcon::Text);
+    }
+    if ground.secondary_clicked() {
+        if let Some(at) = ctx.pointer_interact_pos() {
+            *menu =
+                Some(crate::services::agent_chat::MessageMenu { at, message, key: key.to_owned() });
+        }
+    }
 }
 
 #[cfg(test)]

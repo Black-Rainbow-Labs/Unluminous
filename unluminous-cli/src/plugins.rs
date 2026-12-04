@@ -380,7 +380,13 @@ pub const WORD: &[(&str, &str)] = &[
 pub const AGENT_CHAT: &[(&str, &str)] = &[
             ("open-pane", "Show the chat pane."),
             ("mic", "The microphone button inside the prompt: start or stop dictation into this prompt, `on`, `off` or nothing to toggle. The same as `voice dictate`."),
-            ("new", "Start a new conversation."),
+            ("new", "Start a new conversation, in a tab of its own unless the tab showing is already an empty one."),
+            ("tabs", "The tabs open in the pane, numbered from 0, with which is showing, each one's conversation or ticket, and which are answering."),
+            ("tab-new", "Open a new tab on a new conversation and show it."),
+            ("tab-show", "Show a tab: `tab-show <n>`."),
+            ("tab-close", "Close a tab, the one showing with nothing given. Its turn is stopped and its conversation kept in the history."),
+            ("tab-rename", "Name a tab: `tab-rename <n> <name>`, or with no name call it after its conversation again."),
+            ("tab-move", "Move a tab along the strip: `tab-move <from> <to>`."),
             (
                 "send",
                 "Add a message and start the answer. While one is arriving it is queued instead and goes when that turn ends. Does not wait; `state` says when it has finished and how many are queued.",
@@ -455,7 +461,7 @@ pub const AGENT_CHAT: &[(&str, &str)] = &[
             ("tab", "Choose a tab: `tab <message id or last> <label or number>`."),
             (
                 "ticket",
-                "Show a ticket's conversation in place of the pane's own, which `plugins run agent-tasks to-side-pane` asks for, or go back with `ticket off`.",
+                "Show a ticket's conversation in a tab of its own, which `plugins run agent-tasks to-side-pane` asks for, or close that tab with `ticket off`.",
             ),
         ];
 

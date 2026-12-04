@@ -423,7 +423,13 @@ fn draw_tab(
     }
     let painter = ui.painter();
     if crate::theme::is_glass() {
-        glass_tab(painter, rect, active, at.focused, response.hovered() || response.dragged());
+        glass_tab(
+            painter,
+            rect,
+            active,
+            at.focused,
+            response.contains_pointer() || response.dragged(),
+        );
     } else if active {
         controls::pill(painter, rect, 0);
         // The accent line, quiet in a pane that has not got the keyboard, so which pane is being
@@ -437,7 +443,7 @@ fn draw_tab(
             CornerRadius::ZERO,
             line,
         );
-    } else if response.hovered() {
+    } else if response.contains_pointer() {
         painter.rect_filled(rect, CornerRadius::ZERO, color::control());
     }
     // A tab being carried is outlined, so it is clear which one is in the air. The insertion mark
@@ -487,7 +493,11 @@ fn draw_tab(
         Pos2::new(rect.right() - PADDING - 5.0, rect.center().y),
         Vec2::splat(16.0),
     );
-    if tab.modified && !response.hovered() {
+    // **Whether the pointer is on the tab is `contains_pointer`, never `hovered`** (`task-3233`). egui gives the
+    // hover to the topmost widget, so once the cross was added over the tab the tab stopped being hovered, the
+    // next frame drew the dot and no cross, and the frame after that the cross again. A press on the cross of a
+    // tab with unsaved changes landed on whichever frame it landed on, and most of the time did nothing.
+    if tab.modified && !response.contains_pointer() {
         painter.circle_filled(shut.center(), 3.5, color::unsaved());
     } else {
         // **`Close tab <name>` rather than `Close <name>`** (`task-1984` S8): an editor tab and a File
