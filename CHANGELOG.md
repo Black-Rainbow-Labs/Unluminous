@@ -6,6 +6,10 @@ Written by `tools/changelog.mjs` from the git history, and rewritten by `tools/r
 `tools/release.sh` on every release, so it cannot fall behind. One line per ticket; the version
 bumps the release script makes are left out, because they are the boundaries rather than the work.
 
+## 1.36.2 — 2026-12-05
+
+- The update tests cannot hang or leave their addresses behind (`task-3238`)
+
 ## 1.36.1 — 2026-12-04
 
 - Lean notebooks on Windows: the REPL finds Lean's DLLs, a missing one fails the cell, and elan installs from a PowerShell 7 window (`task-3224`)
