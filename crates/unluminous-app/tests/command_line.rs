@@ -1935,6 +1935,7 @@ fn every_catalogue_command_is_driven_both_ways() {
                 (name, handle)
             })
             .collect();
+        wait_for_the_drives(&running);
         for (name, handle) in running {
             match handle.join() {
                 Ok(faults) => coverage.faults.extend(faults),
@@ -1975,6 +1976,39 @@ fn every_catalogue_command_is_driven_both_ways() {
 
     let faults: Vec<String> = coverage.faults.into_iter().chain(missing).collect();
     assert!(faults.is_empty(), "{} faults:\n  {}", faults.len(), faults.join("\n  "));
+}
+
+/// The longest the walk's drives may take together. On a quiet machine they take under a minute, and
+/// 282 s was the longest a loaded machine has been measured to take.
+const DRIVES_MAY_TAKE: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
+/// Wait for every drive to finish, or end the test binary naming the drives still running.
+///
+/// `task-3238`. A drive that never returned held this test, and `std::thread::scope` waits for every
+/// thread even after a panic, so the whole binary ran for 55 minutes until it was stopped by hand, and
+/// its output was lost with it. Past [`DRIVES_MAY_TAKE`] this writes which drives are still running to
+/// the stream itself, past libtest's capture, and exits with a failure, so the run log says what held.
+fn wait_for_the_drives(running: &[(&&str, std::thread::ScopedJoinHandle<'_, Vec<String>>)]) {
+    let deadline = std::time::Instant::now() + DRIVES_MAY_TAKE;
+    while running.iter().any(|(_, handle)| !handle.is_finished()) {
+        if std::time::Instant::now() >= deadline {
+            let held: Vec<&str> = running
+                .iter()
+                .filter(|(_, handle)| !handle.is_finished())
+                .map(|(name, _)| **name)
+                .collect();
+            use std::io::Write;
+            let _ = writeln!(
+                std::io::stderr(),
+                "every_catalogue_command_is_driven_both_ways: these drives were still running after \
+                 {} seconds, so the test binary is ending: {}",
+                DRIVES_MAY_TAKE.as_secs(),
+                held.join(", ")
+            );
+            std::process::exit(101);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
 }
 
 /// A value a command has no name for is a usage refusal, whatever the command.
@@ -3495,14 +3529,8 @@ fn update_check_does_not_block_the_frame_it_arrives_on() {
     let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|held| held.into_inner());
 
     // A releases endpoint that accepts and says nothing, which is what a slow GitHub looks like.
-    let silent = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
-    let port = silent.local_addr().expect("the address").port();
-    let held_open = std::thread::spawn(move || {
-        let taken = silent.accept();
-        std::thread::sleep(std::time::Duration::from_millis(1500));
-        drop(taken);
-    });
-    std::env::set_var("UNLUMINOUS_RELEASES", format!("http://127.0.0.1:{port}/releases/latest"));
+    let silent = ReleasesPage::silent();
+    let _address = ReleasesAddress::both(silent.port);
 
     let mut harness = harness("# a file\n");
     let ctx = harness.ctx.clone();
@@ -3514,33 +3542,43 @@ fn update_check_does_not_block_the_frame_it_arrives_on() {
         answered.is_none(),
         "the answer belongs to a later frame, as every slow command's does"
     );
+    // The silent page never answers, so a command that waited for the check would take the whole
+    // 20 second timeout. The limit is well short of that and well above what a frame costs on a loaded
+    // machine: `task-3238` saw the 500 ms this used to allow `status` missed under load while the
+    // frames were still answering, because a debug window beside 24 busy threads draws slowly.
     assert!(
-        took < std::time::Duration::from_millis(1000),
+        took < std::time::Duration::from_secs(10),
         "the command came back in {took:?}; on the code as it was it held the frame for the whole \
          timeout, which is what makes a window look like it has crashed"
     );
-    // And the window really is still drawing while the check is in flight.
+    // And the window really is still drawing while the check is in flight: `status` is answered on a
+    // frame, and the check is still waiting on the silent page when it is. A frame blocked on the
+    // check could only answer once the check had ended.
     for _ in 0..4 {
         pump(&mut harness);
     }
     let began = std::time::Instant::now();
     let status = did(&mut harness, "status");
-    assert!(
-        began.elapsed() < std::time::Duration::from_millis(500),
-        "the control channel is read at the top of a frame too, so a blocked frame stops `status` \n         answering as well -- and it answered at once"
-    );
+    let answered_in = began.elapsed();
     assert!(status.get("window").is_some(), "and answered with a window: {status}");
-
-    std::env::remove_var("UNLUMINOUS_RELEASES");
-    let _ = held_open.join();
+    assert_eq!(
+        harness.state().update_line().as_deref(),
+        Some("Checking..."),
+        "the control channel is read at the top of a frame too, so a blocked frame stops `status` \
+         answering until the check ends -- and it answered in {answered_in:?} with the check still asking"
+    );
 }
 
-/// A scripted releases page on loopback that answers every connection with `body` until it is dropped.
+/// A scripted releases page on loopback that answers every connection until it is dropped.
 ///
 /// `task-2353`. A check asks the releases address and, beside it, both channels' version lists at the
 /// same address (`fetch_the_version_lists`), so a server that answered one connection and closed left
 /// whichever request came second refused. Which one that was depended on timing, and on a busy machine
 /// it was the check: `Could not check: 127.0.0.1:51083: io: Connection refused`.
+///
+/// `task-3238`. Nothing here waits without a deadline: the listener is polled, a connection that sends
+/// nothing is given up on after [`ReleasesPage::READ_FOR`], and dropping the page stops the thread
+/// within a poll. The silent page keeps the connections it took open until it is dropped.
 struct ReleasesPage {
     port: u16,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -3548,20 +3586,47 @@ struct ReleasesPage {
 }
 
 impl ReleasesPage {
+    /// How long a connection is given to send its request before the page gives up on it.
+    const READ_FOR: std::time::Duration = std::time::Duration::from_secs(5);
+
+    /// A page that answers every request with `body`.
     fn answering(body: &'static str) -> Self {
-        use std::io::{Read as _, Write as _};
+        Self::on(Self::free_port(), move |_| Some(body.to_owned()))
+    }
+
+    /// A page that takes every connection and says nothing, which is what a slow GitHub looks like.
+    fn silent() -> Self {
+        Self::on(Self::free_port(), |_| None)
+    }
+
+    /// A port nothing is listening on yet, for a page whose answers name its own address.
+    fn free_port() -> u16 {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
-        let port = listener.local_addr().expect("the address").port();
+        listener.local_addr().expect("the address").port()
+    }
+
+    /// A page on `port` that answers each request with what `answer` says for the request's text, or
+    /// holds the connection open when it says nothing.
+    fn on(port: u16, answer: impl Fn(&str) -> Option<String> + Send + 'static) -> Self {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind(("127.0.0.1", port)).expect("the page's port");
         listener.set_nonblocking(true).expect("a listener that does not wait");
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stopping = stop.clone();
         let thread = std::thread::spawn(move || {
+            let mut held = Vec::new();
             while !stopping.load(std::sync::atomic::Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
                         let _ = stream.set_nonblocking(false);
+                        let _ = stream.set_read_timeout(Some(Self::READ_FOR));
                         let mut buffer = [0u8; 4096];
-                        let _ = stream.read(&mut buffer);
+                        let read = stream.read(&mut buffer).unwrap_or(0);
+                        let asked = String::from_utf8_lossy(&buffer[..read]).to_string();
+                        let Some(body) = answer(&asked) else {
+                            held.push(stream);
+                            continue;
+                        };
                         let _ = stream.write_all(
                             format!(
                                 "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\
@@ -3591,6 +3656,57 @@ impl Drop for ReleasesPage {
     }
 }
 
+/// Where the window's update checks ask, for the length of one test, and nowhere once it ends.
+///
+/// `task-3238`. The update tests set `UNLUMINOUS_RELEASES`, `UNLUMINOUS_RELEASES_STABLE` and
+/// `UNLUMINOUS_RELEASES_NIGHTLY`, which are process wide, and took them away again on the last line. A
+/// test that failed never reached that line, so the next update test asked a page that had gone. The
+/// channel variables win over `UNLUMINOUS_RELEASES`, so a channel address left behind sent the next
+/// check to a closed port: `update_check_answers_with_what_the_releases_page_said` failed, and
+/// `update_check_does_not_block_the_frame_it_arrives_on` waited for ever for a connection that went
+/// elsewhere, holding `ONE_AT_A_TIME`. Each guard sets all three, and dropping it removes all three,
+/// on a panic too.
+struct ReleasesAddress;
+
+impl ReleasesAddress {
+    const NAMES: [&'static str; 3] =
+        ["UNLUMINOUS_RELEASES", "UNLUMINOUS_RELEASES_STABLE", "UNLUMINOUS_RELEASES_NIGHTLY"];
+
+    /// Both channels ask the page on `port`, at one address.
+    fn both(port: u16) -> Self {
+        Self::clear();
+        std::env::set_var(
+            "UNLUMINOUS_RELEASES",
+            format!("http://127.0.0.1:{port}/releases/latest"),
+        );
+        Self
+    }
+
+    /// Each channel asks the page on `port` for its own manifest.
+    fn per_channel(port: u16) -> Self {
+        Self::clear();
+        for channel in ["stable", "nightly"] {
+            std::env::set_var(
+                format!("UNLUMINOUS_RELEASES_{}", channel.to_ascii_uppercase()),
+                format!("http://127.0.0.1:{port}/releases/{channel}.json"),
+            );
+        }
+        Self
+    }
+
+    fn clear() {
+        for name in Self::NAMES {
+            std::env::remove_var(name);
+        }
+    }
+}
+
+impl Drop for ReleasesAddress {
+    fn drop(&mut self) {
+        Self::clear();
+    }
+}
+
 /// And the answer, when the releases page does answer, is the one it gave.
 #[test]
 fn update_check_answers_with_what_the_releases_page_said() {
@@ -3599,8 +3715,7 @@ fn update_check_answers_with_what_the_releases_page_said() {
     let page = ReleasesPage::answering(
         r#"{"tag_name":"v99.0.0","html_url":"https://example.invalid/99","body":"newer"}"#,
     );
-    let port = page.port;
-    std::env::set_var("UNLUMINOUS_RELEASES", format!("http://127.0.0.1:{port}/releases/latest"));
+    let _address = ReleasesAddress::both(page.port);
 
     let mut harness = harness("# a file\n");
     let ctx = harness.ctx.clone();
@@ -3616,24 +3731,21 @@ fn update_check_answers_with_what_the_releases_page_said() {
         Some("99.0.0 is available"),
         "the scripted releases page named 99.0.0"
     );
-
-    std::env::remove_var("UNLUMINOUS_RELEASES");
-    drop(page);
 }
 
-/// A scripted unluminous.com serving both channels' manifests, answering `count` requests by path.
-fn two_channels(count: usize) -> (u16, std::thread::JoinHandle<()>) {
-    channels_listing(count, &["90.1.0", "90.0.0"], &["91.2.0", "91.1.0", "90.1.0"])
+/// A scripted unluminous.com serving both channels' manifests by path, until it is dropped.
+fn two_channels() -> ReleasesPage {
+    channels_listing(&["90.1.0", "90.0.0"], &["91.2.0", "91.1.0", "90.1.0"])
 }
 
 /// The same, with the versions each channel lists, newest first.
-fn channels_listing(
-    count: usize,
-    stable: &[&str],
-    nightly: &[&str],
-) -> (u16, std::thread::JoinHandle<()>) {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
-    let port = listener.local_addr().expect("the address").port();
+///
+/// `task-3238`. This used to answer exactly two connections and then end, and the test joined it. A
+/// window that asked a third time, which a retried list or another test's window asking the address
+/// this one had set does, was refused; one that asked only once left the join waiting for ever, with
+/// `ONE_AT_A_TIME` held, so every update test after it waited too. It serves until it is dropped now.
+fn channels_listing(stable: &[&str], nightly: &[&str]) -> ReleasesPage {
+    let port = ReleasesPage::free_port();
     let manifest = |channel: &str, versions: &[&str]| {
         let entry = |version: &str| {
             serde_json::json!({
@@ -3654,25 +3766,9 @@ fn channels_listing(
     };
     let stable = manifest("stable", stable);
     let nightly = manifest("nightly", nightly);
-    let served = std::thread::spawn(move || {
-        for _ in 0..count {
-            let Ok((mut stream, _)) = listener.accept() else { return };
-            use std::io::{Read as _, Write as _};
-            let mut buffer = [0u8; 4096];
-            let read = stream.read(&mut buffer).unwrap_or(0);
-            let asked = String::from_utf8_lossy(&buffer[..read]).to_string();
-            let body = if asked.contains("/nightly.json") { &nightly } else { &stable };
-            let _ = stream.write_all(
-                format!(
-                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\
-                     connection: close\r\n\r\n{body}",
-                    body.len()
-                )
-                .as_bytes(),
-            );
-        }
-    });
-    (port, served)
+    ReleasesPage::on(port, move |asked| {
+        Some(if asked.contains("/nightly.json") { nightly.clone() } else { stable.clone() })
+    })
 }
 
 /// `update versions` lists both channels, and the `Check for Updates` submenu lists the same versions under
@@ -3681,15 +3777,8 @@ fn channels_listing(
 #[test]
 fn update_versions_lists_both_channels_and_the_menu_shows_them() {
     let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|held| held.into_inner());
-    let (port, served) = two_channels(2);
-    std::env::set_var(
-        "UNLUMINOUS_RELEASES_STABLE",
-        format!("http://127.0.0.1:{port}/releases/stable.json"),
-    );
-    std::env::set_var(
-        "UNLUMINOUS_RELEASES_NIGHTLY",
-        format!("http://127.0.0.1:{port}/releases/nightly.json"),
-    );
+    let page = two_channels();
+    let _address = ReleasesAddress::per_channel(page.port);
 
     let mut harness = harness("# a file\n");
     let ctx = harness.ctx.clone();
@@ -3740,10 +3829,6 @@ fn update_versions_lists_both_channels_and_the_menu_shows_them() {
     // And the setting reaches the channel the checks ask.
     did(&mut harness, "settings set update.channel nightly");
     assert_eq!(did(&mut harness, "update status --json")["channel"], "nightly");
-
-    std::env::remove_var("UNLUMINOUS_RELEASES_STABLE");
-    std::env::remove_var("UNLUMINOUS_RELEASES_NIGHTLY");
-    let _ = served.join();
 }
 
 /// `Latest` on a channel whose newest version is the one running answers that, and the status bar stops
@@ -3753,15 +3838,8 @@ fn update_versions_lists_both_channels_and_the_menu_shows_them() {
 fn installing_the_latest_when_it_is_already_running_says_so_and_clears_the_status_bar() {
     let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|held| held.into_inner());
     let running = env!("CARGO_PKG_VERSION");
-    let (port, served) = channels_listing(2, &[running], &[running, "0.0.1"]);
-    std::env::set_var(
-        "UNLUMINOUS_RELEASES_STABLE",
-        format!("http://127.0.0.1:{port}/releases/stable.json"),
-    );
-    std::env::set_var(
-        "UNLUMINOUS_RELEASES_NIGHTLY",
-        format!("http://127.0.0.1:{port}/releases/nightly.json"),
-    );
+    let page = channels_listing(&[running], &[running, "0.0.1"]);
+    let _address = ReleasesAddress::per_channel(page.port);
 
     let mut harness = harness(
         "# a file
@@ -3804,10 +3882,6 @@ fn installing_the_latest_when_it_is_already_running_says_so_and_clears_the_statu
         did(&mut harness, "update status --json")["install"].is_null(),
         "nothing is downloaded"
     );
-
-    std::env::remove_var("UNLUMINOUS_RELEASES_STABLE");
-    std::env::remove_var("UNLUMINOUS_RELEASES_NIGHTLY");
-    let _ = served.join();
 }
 
 /// A newer version is offered in a notice with two buttons, and `Don't Ask Again` declines that one
@@ -3821,8 +3895,7 @@ fn a_newer_version_is_offered_and_dont_ask_again_declines_that_version() {
     let page = ReleasesPage::answering(
         r#"{"version":"98.0.0","url":"https://example.invalid/98","notes":"much later"}"#,
     );
-    let port = page.port;
-    std::env::set_var("UNLUMINOUS_RELEASES", format!("http://127.0.0.1:{port}/releases/latest"));
+    let address = ReleasesAddress::both(page.port);
     let mut harness = harness("# a file\n");
     let ctx = harness.ctx.clone();
     // Before any check there is nothing to decline and nothing to install, and both say so.
@@ -3857,7 +3930,7 @@ fn a_newer_version_is_offered_and_dont_ask_again_declines_that_version() {
     // that the command took it on.
     let started = did(&mut harness, "update install --no-restart");
     assert_eq!(started["install"]["restart"], serde_json::json!(false), "{started}");
-    std::env::remove_var("UNLUMINOUS_RELEASES");
+    drop(address);
     // And a version can be declined by name.
     did(&mut harness, "update skip v97.0.0");
     assert_eq!(harness.state().settings.update_skip, "97.0.0");
