@@ -36,6 +36,8 @@ const OUTLINE_WIDTH: f32 = 118.0;
 /// be cut to the chip's own width (`task-3245`).
 const OUTLINE_LIST: f32 = 320.0;
 const OUTLINE_LIST_MOST: f32 = 520.0;
+/// The least the kernel picker is drawn at, which the toolbar's buttons give way to.
+const KERNEL_LEAST: f32 = 150.0;
 const BANNER: f32 = 30.0;
 
 /// How wide the kernel picker's list is at the least, so a Python's name, version and the quiet
@@ -106,21 +108,31 @@ impl UnluminousApp {
         // draws them at one and puts back whatever the Word tab had asked for.
         let word_zoom = crate::components::word::kit::zoom(ui.ctx());
         crate::components::word::kit::set_zoom(ui.ctx(), 1.0);
-        let x = self.show_the_toolbar_buttons(ui, area) + GROUP_GAP;
+        // **Nothing on the toolbar is drawn past it** (`task-3245`): a chip is a `rux` layer of its own, which the
+        // `Ui`'s clip does not reach, so in a narrow editing area the run chips were drawn over the pane beside it. A
+        // button that does not fit before the variables chip is left off; `notebook` commands still reach it.
+        let limit = area.right() - 10.0 - CHIP - 8.0;
+        let x = self.show_the_toolbar_buttons(ui, area, limit) + GROUP_GAP;
         let variables = Rect::from_center_size(
             Pos2::new(area.right() - 10.0 - CHIP / 2.0, area.center().y),
             Vec2::splat(CHIP),
         );
+        let variables = match variables.left() >= area.left() + 10.0 {
+            true => variables,
+            false => Rect::from_min_size(Pos2::new(area.right(), area.top()), Vec2::ZERO),
+        };
         let showing =
             self.files.at(index).notebook.as_deref().is_some_and(|tab| tab.variables_showing);
-        if notebook_view::toolbar_chip(
-            ui,
-            variables,
-            "Variables",
-            notebook_view::Mark::Svg(&crate::theme::svg_icon::VARIABLE),
-            notebook_view::Tint::Plain,
-            showing,
-        ) {
+        if variables.width() > 0.0
+            && notebook_view::toolbar_chip(
+                ui,
+                variables,
+                "Variables",
+                notebook_view::Mark::Svg(&crate::theme::svg_icon::VARIABLE),
+                notebook_view::Tint::Plain,
+                showing,
+            )
+        {
             self.notebook_wanted = Some(Action::Notebook(NotebookAction::ToggleVariables));
         }
         let room = (variables.left() - 8.0 - x).max(0.0);
@@ -150,15 +162,18 @@ impl UnluminousApp {
         self.show_what_is_running(ui, between, index);
     }
 
-    /// The row of icon buttons at the left of the toolbar. Pressing one asks for its action. Answers
-    /// where the row ends.
-    fn show_the_toolbar_buttons(&mut self, ui: &mut egui::Ui, area: Rect) -> f32 {
+    /// The row of icon buttons at the left of the toolbar, as many as fit before `limit` with room left for the
+    /// kernel picker (`toolbar_buttons_that_fit`). Pressing one asks for its action. Answers where the row ends.
+    fn show_the_toolbar_buttons(&mut self, ui: &mut egui::Ui, area: Rect, limit: f32) -> f32 {
+        let room = limit - (area.left() + 10.0) - KERNEL_LEAST - GROUP_GAP;
         let mut x = area.left() + 10.0;
-        for (at, (what, name, mark, tint)) in toolbar_buttons().into_iter().enumerate() {
+        let mut group = None;
+        for (what, name, mark, tint, in_group) in toolbar_buttons_that_fit(room) {
             // A wider gap between the groups: adding and moving, running, and the kernel.
-            if at == 3 || at == 5 {
+            if group.is_some_and(|was| was != in_group) {
                 x += GROUP_GAP - CHIP_GAP;
             }
+            group = Some(in_group);
             let place = Rect::from_center_size(
                 Pos2::new(x + CHIP / 2.0, area.center().y),
                 Vec2::splat(CHIP),
@@ -169,7 +184,10 @@ impl UnluminousApp {
             }
             x += CHIP + CHIP_GAP;
         }
-        x - CHIP_GAP
+        match group {
+            Some(_) => x - CHIP_GAP,
+            None => area.left() + 10.0 - GROUP_GAP,
+        }
     }
 
     /// The chosen cell's kind, which choosing another converts it to.
@@ -726,7 +744,6 @@ pub struct ToolbarRoom {
 /// See [`ToolbarRoom`].
 pub fn toolbar_room(room: f32) -> ToolbarRoom {
     const KERNEL_MOST: f32 = 300.0;
-    const KERNEL_LEAST: f32 = 150.0;
     const SELECT_LEAST: f32 = 64.0;
     let selects = KIND_WIDTH + 8.0 + OUTLINE_WIDTH + 8.0;
     let kernel = (room - selects).clamp(KERNEL_LEAST.min(room), KERNEL_MOST);
@@ -744,10 +761,13 @@ pub fn toolbar_room(room: f32) -> ToolbarRoom {
     ToolbarRoom { kind, outline, kernel }
 }
 
-/// The toolbar's buttons in order: what each does, its name, its mark and what its colour says. Lucide's marks
-/// beside the design's own, at one weight (`task-3245`: *"Most of the icons look bad"*).
-fn toolbar_buttons() -> [(NotebookAction, &'static str, notebook_view::Mark, notebook_view::Tint); 8]
-{
+/// One of the toolbar's buttons: what it does, its name, its mark, what its colour says, and which group it is in.
+type ToolbarButton =
+    (NotebookAction, &'static str, notebook_view::Mark, notebook_view::Tint, usize);
+
+/// The toolbar's buttons in order: what each does, its name, its mark, what its colour says and its group. Lucide's
+/// marks beside the design's own, at one weight (`task-3245`: *"Most of the icons look bad"*).
+fn toolbar_buttons() -> [ToolbarButton; 8] {
     use crate::theme::svg_icon;
     use notebook_view::{Mark, Tint};
     [
@@ -756,35 +776,82 @@ fn toolbar_buttons() -> [(NotebookAction, &'static str, notebook_view::Mark, not
             "Code Cell Below",
             Mark::Svg(&svg_icon::PLUS),
             Tint::Plain,
+            0,
         ),
-        (NotebookAction::MoveUp, "Move Cell Up", Mark::Svg(&svg_icon::CHEVRON_UP), Tint::Plain),
+        (NotebookAction::MoveUp, "Move Cell Up", Mark::Svg(&svg_icon::CHEVRON_UP), Tint::Plain, 0),
         (
             NotebookAction::MoveDown,
             "Move Cell Down",
             Mark::Svg(&svg_icon::CHEVRON_DOWN),
             Tint::Plain,
+            0,
         ),
         (
             NotebookAction::RunCellSelectBelow,
             "Run Cell and Select Below (Shift+Enter)",
             Mark::Rux(rux::Icon::Start),
             Tint::Go,
+            1,
         ),
         (
             NotebookAction::RunAll,
             "Run All (Ctrl+Alt+Shift+Enter)",
             Mark::Svg(&svg_icon::FAST_FORWARD),
             Tint::Go,
+            1,
         ),
-        (NotebookAction::Interrupt, "Interrupt Kernel", Mark::Svg(&svg_icon::SQUARE), Tint::Plain),
-        (NotebookAction::Restart, "Restart Kernel", Mark::Svg(&svg_icon::ROTATE_CCW), Tint::Plain),
+        (
+            NotebookAction::Interrupt,
+            "Interrupt Kernel",
+            Mark::Svg(&svg_icon::SQUARE),
+            Tint::Plain,
+            2,
+        ),
+        (
+            NotebookAction::Restart,
+            "Restart Kernel",
+            Mark::Svg(&svg_icon::ROTATE_CCW),
+            Tint::Plain,
+            2,
+        ),
         (
             NotebookAction::ClearAllOutputs,
             "Clear All Outputs",
             Mark::Svg(&svg_icon::ERASER),
             Tint::Danger,
+            2,
         ),
     ]
+}
+
+/// The toolbar's buttons that fit in `room` points, in their order (`task-3245`). The moves give way first, then
+/// clearing the outputs, restarting, interrupting and adding a cell; the two run buttons go last. Each is still on
+/// the `Notebook` menu and its keys.
+fn toolbar_buttons_that_fit(room: f32) -> Vec<ToolbarButton> {
+    let width = |buttons: &[ToolbarButton]| -> f32 {
+        let mut groups: Vec<usize> = buttons.iter().map(|button| button.4).collect();
+        groups.dedup();
+        buttons.len() as f32 * (CHIP + CHIP_GAP) - CHIP_GAP
+            + groups.len().saturating_sub(1) as f32 * (GROUP_GAP - CHIP_GAP)
+    };
+    let mut buttons = toolbar_buttons().to_vec();
+    let leaving = [
+        NotebookAction::MoveDown,
+        NotebookAction::MoveUp,
+        NotebookAction::ClearAllOutputs,
+        NotebookAction::Restart,
+        NotebookAction::Interrupt,
+        NotebookAction::AddBelow(CellKind::Code),
+        NotebookAction::RunAll,
+        NotebookAction::RunCellSelectBelow,
+    ];
+    for what in leaving {
+        if buttons.is_empty() || width(&buttons) <= room {
+            break;
+        }
+        buttons.retain(|button| button.0 != what);
+    }
+    buttons
 }
 
 /// The rows of the kernel picker: each Python found, each kernel the chosen one has, and the ways out.
@@ -901,6 +968,23 @@ pub fn python_name(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_toolbar_buttons_give_way_moves_first_and_running_last() {
+        let all = toolbar_buttons_that_fit(1000.0);
+        assert_eq!(all.len(), 8);
+        let names = |room: f32| -> Vec<&'static str> {
+            toolbar_buttons_that_fit(room).into_iter().map(|button| button.1).collect()
+        };
+        assert!(!names(250.0).contains(&"Move Cell Up"), "{:?}", names(250.0));
+        let two = names(CHIP * 2.0 + CHIP_GAP);
+        assert_eq!(
+            two,
+            ["Run Cell and Select Below (Shift+Enter)", "Run All (Ctrl+Alt+Shift+Enter)"],
+            "the run buttons stay longest"
+        );
+        assert!(names(0.0).is_empty());
+    }
 
     #[test]
     fn the_toolbar_gives_the_kernel_room_first_and_drops_the_outline_before_the_cell_type() {

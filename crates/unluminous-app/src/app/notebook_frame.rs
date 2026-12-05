@@ -1015,8 +1015,9 @@ fn paint_the_cell_buttons(
     let corner = Pos2::new(frame.area.right() - 14.0, frame.origin.y + drawing.place.top - 14.0);
     let rendered = drawing.shape == Shape::Rendered;
     let salt = format!("cell {}", cell + 1);
+    let most = (corner.x - frame.area.left() - 8.0).max(0.0);
     let (button, card) =
-        notebook_view::cell_buttons(ui, corner, drawing.kind, rendered, debuggable, &salt);
+        notebook_view::cell_buttons(ui, corner, drawing.kind, rendered, debuggable, most, &salt);
     let Some(button) = button else {
         return;
     };

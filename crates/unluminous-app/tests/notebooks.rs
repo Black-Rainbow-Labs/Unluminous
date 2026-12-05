@@ -79,6 +79,36 @@ fn the_run_button_sits_in_the_gutter_and_the_outline_list_holds_its_rows() {
     let row = harness.get_by_label_contains("import sys").rect();
     assert!(row.width() >= 300.0, "the outline's rows are cut to the chip's width: {row:?}");
     harness.snapshot(shot("notebook_outline"));
+    harness.key_press(egui::Key::Escape);
+    // In a narrow window the toolbar leaves off what does not fit rather than drawing it past the notebook, and
+    // the cell's buttons stay inside the cell.
+    harness.set_size(egui::vec2(640.0, 560.0));
+    steady(&mut harness);
+    let variables = harness.get_by_label("Variables").rect();
+    for name in [
+        "Code Cell Below",
+        "Move Cell Up",
+        "Move Cell Down",
+        "Run Cell and Select Below (Shift+Enter)",
+        "Run All (Ctrl+Alt+Shift+Enter)",
+        "Interrupt Kernel",
+        "Restart Kernel",
+        "Clear All Outputs",
+    ] {
+        if let Some(node) = harness.query_by_label(name) {
+            let rect = node.rect();
+            assert!(rect.max.x <= variables.min.x, "{name} {rect:?} runs past {variables:?}");
+        }
+    }
+    let run = harness.get_by_label("Run cell 2").rect();
+    let more = harness.get_by_label("More Cell Actions cell 2").rect();
+    assert!(more.max.x <= 640.0, "{more:?}");
+    let card_left = harness
+        .query_by_label("Run Cell cell 2")
+        .map(|node| node.rect().min.x)
+        .unwrap_or(more.min.x);
+    assert!(card_left > run.max.x, "the cell's buttons ran over the gutter: {card_left} {run:?}");
+    harness.snapshot(shot("notebook_narrow"));
 }
 
 #[test]

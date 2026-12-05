@@ -834,6 +834,7 @@ pub fn cell_buttons(
     kind: CellKind,
     rendered: bool,
     debuggable: bool,
+    most: f32,
     salt: &str,
 ) -> (Option<CellButton>, Rect) {
     let size = 26.0;
@@ -893,6 +894,15 @@ pub fn cell_buttons(
         Mark::Svg(&crate::theme::svg_icon::ELLIPSIS),
         Tint::Plain,
     ));
+    // **No wider than the cell** (`task-3245`): in a narrow editing area the card ran over the gutter and out of
+    // the pane. The moves go first, then debugging, then delete; run and the menu stay, and the menu has the rest.
+    for leaving in [CellButton::MoveDown, CellButton::MoveUp, CellButton::Debug, CellButton::Delete]
+    {
+        if size * buttons.len() as f32 + pad * 2.0 <= most {
+            break;
+        }
+        buttons.retain(|(button, ..)| *button != leaving);
+    }
     let width = size * buttons.len() as f32 + pad * 2.0;
     let card = Rect::from_min_size(
         Pos2::new(top_right.x - width, top_right.y),
