@@ -8,7 +8,7 @@
 
 use std::path::{Path, PathBuf};
 
-use egui::{Color32, CornerRadius, Pos2, Rect, Stroke, Vec2};
+use egui::{CornerRadius, Pos2, Rect, Stroke, Vec2};
 use unluminous_jupyter::kernel::{KernelState, Python, Variable};
 use unluminous_jupyter::nbformat::CellKind;
 
@@ -18,10 +18,24 @@ use crate::app::notebook_actions::NotebookAction;
 use crate::app::UnluminousApp;
 use crate::components::controls;
 use crate::components::controls::WithHint;
-use crate::theme::{color, icon};
+use crate::components::notebook_view;
+use crate::theme::color;
 
-/// How tall the toolbar is, and the line under it offering to install `ipykernel`.
-const TOOLBAR: f32 = 34.0;
+/// How tall the toolbar is, and the line under it offering to install `ipykernel`. Tall enough for the window's
+/// 30 point chips with the bar's own room round them (`task-3245`).
+const TOOLBAR: f32 = 42.0;
+/// A round chip on the toolbar, and the gap between two.
+const CHIP: f32 = 30.0;
+const CHIP_GAP: f32 = 4.0;
+/// The gap between two groups of chips.
+const GROUP_GAP: f32 = 14.0;
+/// How wide the cell type and the outline select chips are.
+const KIND_WIDTH: f32 = 118.0;
+const OUTLINE_WIDTH: f32 = 118.0;
+/// How wide the outline's list is at the least and at the most: wide enough for a heading's words, which used to
+/// be cut to the chip's own width (`task-3245`).
+const OUTLINE_LIST: f32 = 320.0;
+const OUTLINE_LIST_MOST: f32 = 520.0;
 const BANNER: f32 = 30.0;
 
 /// How wide the kernel picker's list is at the least, so a Python's name, version and the quiet
@@ -82,36 +96,55 @@ impl UnluminousApp {
         }
     }
 
-    /// The toolbar across the top of a notebook.
+    /// The toolbar across the top of a notebook, in the window's furniture (`task-3245`): round chips raised out of
+    /// the bar with the design's line marks, the run marks in the run widget's green, and the cell type, the outline
+    /// and the kernel as the window's select chips, whose lists are as wide as their rows.
     fn show_the_notebook_toolbar(&mut self, ui: &mut egui::Ui, area: Rect, index: usize) {
         ui.painter().rect_filled(area, CornerRadius::ZERO, color::toolbar());
         ui.painter().hline(area.x_range(), area.bottom() - 0.5, Stroke::new(1.0, color::divider()));
-        let x = self.show_the_toolbar_buttons(ui, area) + 8.0;
-        let kind_area = Rect::from_min_size(
-            Pos2::new(x, area.top() + 5.0),
-            Vec2::new(112.0, area.height() - 10.0),
-        );
-        self.show_the_cell_type(ui, kind_area, index);
-        let outline_area = Rect::from_min_size(
-            Pos2::new(kind_area.right() + 6.0, kind_area.top()),
-            Vec2::new(104.0, kind_area.height()),
-        );
-        self.show_the_outline(ui, outline_area, index);
-        let kind_area = kind_area.union(outline_area);
+        // The select chips are the Word tab's, which are sized by that tab's zoom. The toolbar does not zoom, so it
+        // draws them at one and puts back whatever the Word tab had asked for.
+        let word_zoom = crate::components::word::kit::zoom(ui.ctx());
+        crate::components::word::kit::set_zoom(ui.ctx(), 1.0);
+        let x = self.show_the_toolbar_buttons(ui, area) + GROUP_GAP;
         let variables = Rect::from_center_size(
-            Pos2::new(area.right() - 20.0, area.center().y),
-            Vec2::splat(24.0),
+            Pos2::new(area.right() - 10.0 - CHIP / 2.0, area.center().y),
+            Vec2::splat(CHIP),
         );
-        if controls::icon_button(ui, variables, "Variables", icon::table) {
+        let showing =
+            self.files.at(index).notebook.as_deref().is_some_and(|tab| tab.variables_showing);
+        if notebook_view::toolbar_chip(
+            ui,
+            variables,
+            "Variables",
+            notebook_view::Mark::Svg(&crate::theme::svg_icon::VARIABLE),
+            notebook_view::Tint::Plain,
+            showing,
+        ) {
             self.notebook_wanted = Some(Action::Notebook(NotebookAction::ToggleVariables));
         }
-        let kernel_area = Rect::from_min_max(
-            Pos2::new((area.right() - 300.0).max(kind_area.right() + 8.0), area.top() + 5.0),
-            Pos2::new(variables.left() - 6.0, area.bottom() - 5.0),
-        );
+        let room = (variables.left() - 8.0 - x).max(0.0);
+        let parts = toolbar_room(room);
+        let chip = |left: f32, width: f32| {
+            Rect::from_min_size(
+                Pos2::new(left, area.center().y - CHIP / 2.0),
+                Vec2::new(width, CHIP),
+            )
+        };
+        let mut pen = x;
+        if parts.kind > 0.0 {
+            self.show_the_cell_type(ui, chip(pen, parts.kind), index);
+            pen += parts.kind + 8.0;
+        }
+        if parts.outline > 0.0 {
+            self.show_the_outline(ui, chip(pen, parts.outline), index);
+            pen += parts.outline + 8.0;
+        }
+        let kernel_area = chip(variables.left() - 8.0 - parts.kernel, parts.kernel);
         self.show_the_kernel_picker(ui, kernel_area, index);
+        crate::components::word::kit::set_zoom(ui.ctx(), word_zoom);
         let between = Rect::from_min_max(
-            Pos2::new(kind_area.right() + 12.0, area.top()),
+            Pos2::new(pen + 4.0, area.top()),
             Pos2::new(kernel_area.left() - 8.0, area.bottom()),
         );
         self.show_what_is_running(ui, between, index);
@@ -120,17 +153,23 @@ impl UnluminousApp {
     /// The row of icon buttons at the left of the toolbar. Pressing one asks for its action. Answers
     /// where the row ends.
     fn show_the_toolbar_buttons(&mut self, ui: &mut egui::Ui, area: Rect) -> f32 {
-        let mut x = area.left() + 8.0;
-        for (what, name, draw) in toolbar_buttons() {
-            let place =
-                Rect::from_center_size(Pos2::new(x + 12.0, area.center().y), Vec2::splat(24.0));
-            if controls::icon_button(ui, place, name, draw) {
+        let mut x = area.left() + 10.0;
+        for (at, (what, name, mark, tint)) in toolbar_buttons().into_iter().enumerate() {
+            // A wider gap between the groups: adding and moving, running, and the kernel.
+            if at == 3 || at == 5 {
+                x += GROUP_GAP - CHIP_GAP;
+            }
+            let place = Rect::from_center_size(
+                Pos2::new(x + CHIP / 2.0, area.center().y),
+                Vec2::splat(CHIP),
+            );
+            if notebook_view::toolbar_chip(ui, place, name, mark, tint, false) {
                 self.notebook_wanted = Some(Action::Notebook(what));
                 self.focus = crate::app::Focus::Editor;
             }
-            x += 28.0;
+            x += CHIP + CHIP_GAP;
         }
-        x
+        x - CHIP_GAP
     }
 
     /// The chosen cell's kind, which choosing another converts it to.
@@ -149,15 +188,22 @@ impl UnluminousApp {
             CellKind::Markdown => "Markdown",
             CellKind::Raw => "Raw",
         };
-        let picked = controls::dropdown(ui, area, label(kind), "Cell type", None, |ui| {
-            let mut picked = None;
-            for option in [CellKind::Code, CellKind::Markdown, CellKind::Raw] {
-                if controls::menu_row(ui, label(option), "", true, option == kind, 0.0) {
-                    picked = Some(option);
+        let picked = crate::components::word::kit::select_chip(
+            ui,
+            area,
+            "Cell type",
+            label(kind),
+            160.0,
+            |ui| {
+                let mut picked = None;
+                for option in [CellKind::Code, CellKind::Markdown, CellKind::Raw] {
+                    if controls::menu_row(ui, label(option), "", true, option == kind, 0.0) {
+                        picked = Some(option);
+                    }
                 }
-            }
-            picked
-        });
+                picked
+            },
+        );
         if let Some(option) = picked {
             self.notebook_wanted = Some(Action::Notebook(NotebookAction::Convert(option)));
         }
@@ -168,22 +214,44 @@ impl UnluminousApp {
     fn show_the_outline(&mut self, ui: &mut egui::Ui, area: Rect, index: usize) {
         let Some(tab) = self.files.at_mut(index).notebook.as_deref_mut() else { return };
         if std::mem::take(&mut tab.outline_wanted) {
-            // `Notebook Outline` opens the dropdown's own popup, which `controls::dropdown` keeps
-            // under its button's id with "popup" joined on.
-            let button = ui.id().with(("dropdown", OUTLINE_NAME));
+            // `Notebook Outline` opens the select chip's own popup, which egui keeps under the chip's id.
+            let button = ui.id().with(("word-select", OUTLINE_NAME));
             egui::Popup::open_id(ui.ctx(), button.with("popup"));
         }
         let rows = outline_rows(&tab.model.cells);
-        let picked = controls::dropdown(ui, area, "Outline", OUTLINE_NAME, None, |ui| {
-            let mut picked = None;
-            for (cell, depth, words) in &rows {
-                let indent = 12.0 * *depth as f32;
-                if controls::menu_row(ui, words, "", true, false, indent) {
-                    picked = Some(*cell);
+        // As wide as the longest row, between [`OUTLINE_LIST`] and [`OUTLINE_LIST_MOST`]: the list was the chip's
+        // own width and cut every heading to a few letters (`task-3245`).
+        let font = egui::FontId::proportional(12.5);
+        let widest = rows
+            .iter()
+            .map(|(_, depth, words)| {
+                let words = ui.fonts_mut(|fonts| {
+                    fonts.layout_no_wrap(words.clone(), font.clone(), color::text()).size().x
+                });
+                words + 12.0 * *depth as f32 + 48.0
+            })
+            .fold(0.0f32, f32::max);
+        let list = widest.clamp(OUTLINE_LIST, OUTLINE_LIST_MOST);
+        let picked = crate::components::word::kit::select_chip(
+            ui,
+            area,
+            OUTLINE_NAME,
+            "Outline",
+            list,
+            |ui| {
+                if rows.is_empty() {
+                    controls::menu_row(ui, "No headings or code cells yet", "", false, false, 0.0);
                 }
-            }
-            picked
-        });
+                let mut picked = None;
+                for (cell, depth, words) in &rows {
+                    let indent = 12.0 * *depth as f32;
+                    if controls::menu_row(ui, words, "", true, false, indent) {
+                        picked = Some(*cell);
+                    }
+                }
+                picked
+            },
+        );
         if let Some(cell) = picked {
             self.choose_a_cell(index, cell, false);
             self.focus = crate::app::Focus::Editor;
@@ -244,8 +312,8 @@ impl UnluminousApp {
         let pythons: Vec<Python> = self.pythons.found().to_vec();
         let python = self.notebook_python(index);
         if let Some(path) = &python {
-            // `controls::dropdown` keeps its popup under its button's id with "popup" joined on.
-            let popup = ui.id().with(("dropdown", "Kernel")).with("popup");
+            // The select chip's popup, which egui keeps under the chip's id.
+            let popup = ui.id().with(("word-select", "Kernel")).with("popup");
             let stale = self
                 .kernelspecs_asked
                 .get(path)
@@ -259,9 +327,11 @@ impl UnluminousApp {
             .as_ref()
             .and_then(|path| self.kernelspecs.get(path).cloned().flatten().and_then(Result::ok))
             .unwrap_or_default();
-        let choice = controls::dropdown_wide(ui, area, &words, "Kernel", KERNEL_LIST, |ui| {
-            kernel_rows(ui, &pythons, python.as_deref(), &specs)
-        });
+        let list = KERNEL_LIST.max(area.width());
+        let choice =
+            crate::components::word::kit::select_chip(ui, area, "Kernel", &words, list, |ui| {
+                kernel_rows(ui, &pythons, python.as_deref(), &specs)
+            });
         if let Some(choice) = choice {
             self.take_a_kernel_choice(index, choice);
         }
@@ -562,7 +632,7 @@ impl UnluminousApp {
     fn show_the_variables(&mut self, ui: &mut egui::Ui, area: Rect, index: usize) {
         ui.painter().rect_filled(area, CornerRadius::ZERO, color::explorer());
         ui.painter().vline(area.left(), area.y_range(), Stroke::new(1.0, color::divider()));
-        let heading = Rect::from_min_size(area.min, Vec2::new(area.width(), 30.0));
+        let heading = Rect::from_min_size(area.min, Vec2::new(area.width(), 36.0));
         ui.painter().text(
             Pos2::new(heading.left() + 12.0, heading.center().y),
             egui::Align2::LEFT_CENTER,
@@ -571,10 +641,17 @@ impl UnluminousApp {
             color::text_strong(),
         );
         let refresh = Rect::from_center_size(
-            Pos2::new(heading.right() - 18.0, heading.center().y),
-            Vec2::splat(22.0),
+            Pos2::new(heading.right() - 20.0, heading.center().y),
+            Vec2::splat(24.0),
         );
-        if controls::icon_button(ui, refresh, "Refresh Variables", icon::rerun) {
+        if notebook_view::toolbar_chip(
+            ui,
+            refresh,
+            "Refresh Variables",
+            notebook_view::Mark::Svg(&crate::theme::svg_icon::ROTATE_CCW),
+            notebook_view::Tint::Plain,
+            false,
+        ) {
             self.ask_for_the_variables(index);
         }
         let Some(tab) = self.files.at(index).notebook.as_deref() else { return };
@@ -635,18 +712,78 @@ fn paint_a_variable(painter: &egui::Painter, area: Rect, y: f32, row: &Variable)
     );
 }
 
-/// The toolbar's icon buttons in order: what each does, its name, and the icon drawn on it.
-fn toolbar_buttons() -> [(NotebookAction, &'static str, crate::components::notebook_view::Draw); 8]
+/// How wide the cell type chip, the outline chip and the kernel picker are drawn in `room` points of toolbar
+/// between the buttons and the variables chip (`task-3245`). The kernel picker gives way first, down to 150 points,
+/// then the two select chips share what is left down to 64 points each, then the outline is left off, then the cell
+/// type. A width of nothing means the chip is not drawn.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ToolbarRoom {
+    pub kind: f32,
+    pub outline: f32,
+    pub kernel: f32,
+}
+
+/// See [`ToolbarRoom`].
+pub fn toolbar_room(room: f32) -> ToolbarRoom {
+    const KERNEL_MOST: f32 = 300.0;
+    const KERNEL_LEAST: f32 = 150.0;
+    const SELECT_LEAST: f32 = 64.0;
+    let selects = KIND_WIDTH + 8.0 + OUTLINE_WIDTH + 8.0;
+    let kernel = (room - selects).clamp(KERNEL_LEAST.min(room), KERNEL_MOST);
+    let rest = (room - kernel - 8.0).max(0.0);
+    let (kind, outline) = if rest >= KIND_WIDTH + 8.0 + OUTLINE_WIDTH {
+        (KIND_WIDTH, OUTLINE_WIDTH)
+    } else if rest >= SELECT_LEAST * 2.0 + 8.0 {
+        let each = (rest - 8.0) / 2.0;
+        (each, each)
+    } else if rest >= SELECT_LEAST {
+        (rest.min(KIND_WIDTH), 0.0)
+    } else {
+        (0.0, 0.0)
+    };
+    ToolbarRoom { kind, outline, kernel }
+}
+
+/// The toolbar's buttons in order: what each does, its name, its mark and what its colour says. Lucide's marks
+/// beside the design's own, at one weight (`task-3245`: *"Most of the icons look bad"*).
+fn toolbar_buttons() -> [(NotebookAction, &'static str, notebook_view::Mark, notebook_view::Tint); 8]
 {
+    use crate::theme::svg_icon;
+    use notebook_view::{Mark, Tint};
     [
-        (NotebookAction::AddBelow(CellKind::Code), "Code Cell Below", icon::plus),
-        (NotebookAction::MoveUp, "Move Cell Up", icon::chevron_up),
-        (NotebookAction::MoveDown, "Move Cell Down", icon::chevron_down),
-        (NotebookAction::RunCellSelectBelow, "Run Cell and Select Below (Shift+Enter)", icon::run),
-        (NotebookAction::RunAll, "Run All (Ctrl+Alt+Shift+Enter)", run_all),
-        (NotebookAction::Interrupt, "Interrupt Kernel", icon::stop),
-        (NotebookAction::Restart, "Restart Kernel", icon::rerun),
-        (NotebookAction::ClearAllOutputs, "Clear All Outputs", icon::clear),
+        (
+            NotebookAction::AddBelow(CellKind::Code),
+            "Code Cell Below",
+            Mark::Svg(&svg_icon::PLUS),
+            Tint::Plain,
+        ),
+        (NotebookAction::MoveUp, "Move Cell Up", Mark::Svg(&svg_icon::CHEVRON_UP), Tint::Plain),
+        (
+            NotebookAction::MoveDown,
+            "Move Cell Down",
+            Mark::Svg(&svg_icon::CHEVRON_DOWN),
+            Tint::Plain,
+        ),
+        (
+            NotebookAction::RunCellSelectBelow,
+            "Run Cell and Select Below (Shift+Enter)",
+            Mark::Rux(rux::Icon::Start),
+            Tint::Go,
+        ),
+        (
+            NotebookAction::RunAll,
+            "Run All (Ctrl+Alt+Shift+Enter)",
+            Mark::Svg(&svg_icon::FAST_FORWARD),
+            Tint::Go,
+        ),
+        (NotebookAction::Interrupt, "Interrupt Kernel", Mark::Svg(&svg_icon::SQUARE), Tint::Plain),
+        (NotebookAction::Restart, "Restart Kernel", Mark::Svg(&svg_icon::ROTATE_CCW), Tint::Plain),
+        (
+            NotebookAction::ClearAllOutputs,
+            "Clear All Outputs",
+            Mark::Svg(&svg_icon::ERASER),
+            Tint::Danger,
+        ),
     ]
 }
 
@@ -761,15 +898,24 @@ pub fn python_name(path: &Path) -> String {
     folder.unwrap_or_else(|| path.display().to_string())
 }
 
-/// Two triangles side by side: run every cell.
-fn run_all(painter: &egui::Painter, centre: Pos2, colour: Color32) {
-    icon::run_scaled(painter, Pos2::new(centre.x - 3.5, centre.y), colour, 0.75);
-    icon::run_scaled(painter, Pos2::new(centre.x + 3.5, centre.y), colour, 0.75);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_toolbar_gives_the_kernel_room_first_and_drops_the_outline_before_the_cell_type() {
+        let wide = toolbar_room(900.0);
+        assert_eq!((wide.kind, wide.outline, wide.kernel), (KIND_WIDTH, OUTLINE_WIDTH, 300.0));
+        let middling = toolbar_room(400.0);
+        assert_eq!(middling.kernel, 150.0, "{middling:?}");
+        assert!(middling.kind > 64.0 && middling.outline > 64.0, "{middling:?}");
+        let narrow = toolbar_room(240.0);
+        assert_eq!((narrow.outline, narrow.kernel), (0.0, 150.0), "{narrow:?}");
+        assert!(narrow.kind >= 64.0, "{narrow:?}");
+        let tiny = toolbar_room(120.0);
+        assert_eq!((tiny.kind, tiny.outline), (0.0, 0.0), "{tiny:?}");
+        assert!(tiny.kernel <= 120.0, "{tiny:?}");
+    }
 
     #[test]
     fn the_outline_lists_each_heading_by_its_level_and_each_code_cell_under_it() {

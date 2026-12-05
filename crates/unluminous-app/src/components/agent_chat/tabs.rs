@@ -1,40 +1,47 @@
-//! Agent Chat's strip of tabs (`task-3233`): one pill a conversation in a carved track, the one showing raised out
-//! of it, and a round `New tab` button after the last.
+//! Agent Chat's tabs (`task-3233`), drawn in the pane's own header beside its close cross and in the shape of the
+//! file tabs (`task-3245`).
 //!
-//! Drawn the way the Designer pane's strip is (`components::designer::tabs`), which is the way the Database pane
-//! and the Agent-Tasks board draw their views. A pill is the chat's mark, the tab's name and a cross; a ticket's tab
-//! carries the board's mark. A press shows a tab, a drag along the strip moves it, a double press renames it, a
-//! middle press closes it, and a right press opens its menu: `Rename`, `Close`, `Close Other Tabs` and
-//! `Send to Realm`, whose submenu lists the realms open in the window.
+//! `task-3245`: *"We want the tabs to be up in the "Agent-Chat" area with the x, and look similar to how our file
+//! tabs look."* The window draws a pane's header and asks the provider to draw into the room between its left edge
+//! and the cross (`UiProvider::header`), so the tabs take the place of the pane's name. A tab is the chat's mark,
+//! the conversation's name and a cross, on the toolbar's ground; the tab showing is the file tabs' pill with the
+//! accent line along its bottom edge, and a tab under the pointer is washed. A `New chat tab` plus follows the last
+//! tab. Under glass a tab is the file tabs' rounded piece of glass (`file_tabs::glass_tab`).
 //!
-//! **What gives way when the strip is narrow**: each name is cut shorter, down to a few letters, and a tab that
+//! A press shows a tab, a drag along the strip moves it, a double press renames it, a middle press closes it, and
+//! a right press opens its menu: `Rename`, `Close`, `Close Other Tabs` and `Send to Realm`, whose submenu lists the
+//! realms open in the window. The part of the header no tab wants is still the pane's drag handle, because the
+//! window adds the handle before it asks the provider to draw.
+//!
+//! **What gives way when the header is narrow**: each name is cut shorter, down to a few letters, and a tab that
 //! still does not fit is left off the strip. The tab showing is always drawn, and `plugins run agent-chat tabs`
 //! lists every one.
 
-use egui::{Pos2, Rect, Sense, Vec2};
-use rux::icon::{Icon, Mark};
-use rux::{Fill, Style};
+use egui::{CornerRadius, Pos2, Rect, Sense, Stroke, Vec2};
 
-use super::kit;
 use crate::components::controls;
+use crate::components::controls::{TextBoxes, WithHint};
 use crate::services::agent_chat::{AgentChat, TabView};
 use crate::services::plugin_ui::{Look, Request};
+use crate::theme::color;
+use crate::theme::crisp::CrispPainter;
 
-/// How tall the strip is: a 36 point track holding 28 point pills.
-pub const STRIP: f32 = 36.0;
-const PILL: f32 = 28.0;
-/// The room inside the track round its pills, and between two pills.
-const TRACK_PAD: f32 = 4.0;
-const PILL_GAP: f32 = 3.0;
-/// The room above the strip, and the gap under it.
-const TOP: f32 = 10.0;
-const UNDER: f32 = 0.0;
+/// The room either side of a tab's contents, and between two tabs: the file tabs' own.
+const PADDING: f32 = 10.0;
+const GAP: f32 = 2.0;
+/// The accent line under the tab showing.
+const UNDERLINE: f32 = 2.0;
 /// The widest a tab's name is drawn before it is cut short.
 const LONGEST_NAME: f32 = 150.0;
-/// The `New tab` button.
-const NEW_TAB: f32 = 28.0;
+/// The shortest a name is cut to before a tab is left off instead.
+const SHORTEST_NAME: f32 = 40.0;
+/// The `New chat tab` button, and the gap before it.
+const NEW_TAB: f32 = 22.0;
+const NEW_TAB_GAP: f32 = 4.0;
 /// The tab menu's width.
 const MENU_WIDTH: f32 = 200.0;
+/// The size the words are set in, which is the file tabs'.
+const WORDS: f32 = 12.0;
 
 /// What a press on the strip asks for, applied once the strip has been drawn.
 #[derive(Debug, Clone, PartialEq)]
@@ -53,117 +60,89 @@ pub enum Act {
     SendToRealm(usize, String),
 }
 
-/// One tab's pill, measured before anything is drawn.
-struct Pill {
+/// One tab, measured before anything is drawn.
+struct Tab {
     index: usize,
     title: String,
-    icon: Icon,
+    ticket: bool,
     busy: bool,
     width: f32,
 }
 
-/// Draw the strip along the top of `area` and apply what was pressed. Answers the room under the strip, which is
-/// where the showing tab is drawn, and what the window has to do.
+/// Draw the tabs into `room`, which is the part of the pane's header between its left edge and its close cross,
+/// and apply what was pressed. Answers what the window has to do.
 /// @param chat - the side pane's chat
-/// @param ui - where to draw
-/// @param look - the pane's look
-/// @param area - the whole pane
-pub fn show(
-    chat: &mut AgentChat,
-    ui: &mut egui::Ui,
-    look: &Look<'_>,
-    area: Rect,
-) -> (Rect, Vec<Request>) {
-    let scale = look.scale();
-    let side = super::SIDE * scale;
-    let strip = Rect::from_min_size(
-        Pos2::new(area.left() + side, area.top() + TOP * scale),
-        Vec2::new((area.width() - side * 2.0).max(0.0), STRIP * scale),
-    );
-    let below = Rect::from_min_max(
-        Pos2::new(area.left(), (strip.bottom() + UNDER * scale).min(area.bottom())),
-        area.max,
-    );
-    if strip.width() < 80.0 || area.height() < (STRIP + TOP) * scale * 3.0 {
-        return (area, Vec::new());
+/// @param ui - the header's `Ui`, clipped to `room`
+/// @param look - the pane's look, whose zoom the header does not follow
+/// @param room - where the tabs may go
+pub fn show(chat: &mut AgentChat, ui: &mut egui::Ui, look: &Look<'_>, room: Rect) -> Vec<Request> {
+    let _ = look;
+    if room.width() < 60.0 {
+        return Vec::new();
     }
     let views = chat.tab_views();
-    let mut acts = the_strip(chat, &views, ui, look, strip);
-    acts.extend(renaming(chat, &views, ui, look, strip));
+    let mut acts = the_strip(chat, &views, ui, room);
+    acts.extend(renaming(chat, ui));
     acts.extend(menu(chat, &views, ui));
-    (below, apply(chat, acts))
+    apply(chat, acts)
 }
 
-/// Where each pill goes along the track, and the track itself.
-fn lay_out(
-    rux: &rux::Rux<'_>,
-    views: &[TabView],
-    scale: f32,
-    strip: Rect,
-) -> (Rect, Vec<(Pill, Rect)>) {
-    let style = Style::sans(12.0).medium();
-    let room = strip.width() - (NEW_TAB + 10.0) * scale - TRACK_PAD * 2.0 * scale;
-    let showing = views.iter().position(|view| view.showing).unwrap_or(0);
-    // Each pill is a mark, the name and a cross: `padding: 0 8px 0 12px; gap: 7px`.
-    let furniture = (12.0 + 13.0 + 7.0 + 8.0 + 16.0 + 8.0) * scale;
-    let measure = |longest: f32| -> Vec<Pill> {
+/// How wide a tab is with its name cut to `longest`: the mark, the gap after it, the name, the gap before the
+/// cross, and the cross, which is the file tabs' own measure (`file_tabs::tab_width`).
+fn tab_width(words: f32) -> f32 {
+    PADDING + 8.0 + 8.0 + words + 8.0 + 14.0 + PADDING
+}
+
+/// Which tabs are drawn and how wide each is, so that they and the plus fit in `room`.
+fn lay_out(painter: &egui::Painter, views: &[TabView], room: f32) -> Vec<Tab> {
+    let font = egui::FontId::proportional(WORDS);
+    let measured: Vec<f32> = views
+        .iter()
+        .map(|view| {
+            painter
+                .crisp_layout_no_wrap(view.name.clone(), font.clone(), color::text_control())
+                .size()
+                .x
+        })
+        .collect();
+    let space = room - NEW_TAB - NEW_TAB_GAP * 2.0;
+    let measure = |longest: f32| -> Vec<Tab> {
         views
             .iter()
-            .map(|view| {
-                let words = rux.measure(rux.zs(style), &view.name).x.min(longest);
-                Pill {
-                    index: view.index,
-                    title: view.name.clone(),
-                    icon: match view.ticket {
-                        Some(_) => Icon::Board,
-                        None => Icon::Bubble,
-                    },
-                    busy: view.busy,
-                    width: furniture + words,
-                }
+            .zip(&measured)
+            .map(|(view, words)| Tab {
+                index: view.index,
+                title: view.name.clone(),
+                ticket: view.ticket.is_some(),
+                busy: view.busy,
+                width: tab_width(words.min(longest)),
             })
             .collect()
     };
-    let total = |pills: &[Pill]| -> f32 {
-        pills.iter().map(|pill| pill.width).sum::<f32>()
-            + PILL_GAP * scale * pills.len().saturating_sub(1) as f32
+    let total = |tabs: &[Tab]| -> f32 {
+        tabs.iter().map(|tab| tab.width).sum::<f32>() + GAP * tabs.len().saturating_sub(1) as f32
     };
-    let mut longest = LONGEST_NAME * scale;
-    let mut pills = measure(longest);
-    while total(&pills) > room && longest > 40.0 * scale {
-        longest -= 10.0 * scale;
-        pills = measure(longest);
+    let mut longest = LONGEST_NAME;
+    let mut tabs = measure(longest);
+    while total(&tabs) > space && longest > SHORTEST_NAME {
+        longest -= 10.0;
+        tabs = measure(longest);
     }
-    while total(&pills) > room && pills.len() > 1 {
-        match pills.iter().rposition(|pill| pill.index != showing) {
+    let showing = views.iter().position(|view| view.showing).unwrap_or(0);
+    while total(&tabs) > space && tabs.len() > 1 {
+        match tabs.iter().rposition(|tab| tab.index != showing) {
             Some(at) => {
-                pills.remove(at);
+                tabs.remove(at);
             }
             None => break,
         }
     }
-    let track = Rect::from_min_size(
-        Pos2::new(strip.left(), strip.center().y - STRIP * scale / 2.0),
-        Vec2::new(total(&pills) + TRACK_PAD * 2.0 * scale, STRIP * scale),
-    );
-    let mut x = track.left() + TRACK_PAD * scale;
-    let placed = pills
-        .into_iter()
-        .map(|pill| {
-            let rect = Rect::from_min_size(
-                Pos2::new(x, track.center().y - PILL * scale / 2.0),
-                Vec2::new(pill.width, PILL * scale),
-            );
-            x = rect.right() + PILL_GAP * scale;
-            (pill, rect)
-        })
-        .collect();
-    (track, placed)
+    tabs
 }
 
-/// Where a tab carried along the strip lands: after every pill whose middle the pointer has passed, which is the
+/// Where a tab carried along the strip lands: after every tab whose middle the pointer has passed, which is the
 /// file tabs' own rule (`file_tabs::Strip::position_at`).
-/// @param middles - each drawn pill's index and middle, left to right
+/// @param middles - each drawn tab's index and middle, left to right
 /// @param pointer - where the pointer is along the strip
 /// @param from - the tab being carried
 pub fn landing(middles: &[(usize, f32)], pointer: f32, from: usize) -> usize {
@@ -176,188 +155,251 @@ pub fn landing(middles: &[(usize, f32)], pointer: f32, from: usize) -> usize {
     }
 }
 
-/// The track of pills and the `New tab` button after it.
-fn the_strip(
-    chat: &mut AgentChat,
-    views: &[TabView],
-    ui: &mut egui::Ui,
-    look: &Look<'_>,
-    strip: Rect,
-) -> Vec<Act> {
-    let scale = look.scale();
+/// The tabs and the `New chat tab` plus after them.
+fn the_strip(chat: &mut AgentChat, views: &[TabView], ui: &mut egui::Ui, room: Rect) -> Vec<Act> {
     let mut acts = Vec::new();
-    let style = Style::sans(12.0).medium();
     let renaming = chat.strip.renaming.as_ref().map(|(index, _)| *index);
-    let places = kit::layer(
-        &mut chat.strip.look,
-        look,
-        ui,
-        "agent-chat-tabs",
-        strip,
-        kit::SMALL_REACH,
-        |rux| {
-            let theme = rux.theme();
-            let tint = theme.chat;
-            let (track, placed) = lay_out(rux, views, scale, strip);
-            rux.chrome.surface(track, track.height() / 2.0, tint.well, tint.carved_sm());
-            let middles: Vec<(usize, f32)> =
-                placed.iter().map(|(pill, rect)| (pill.index, rect.center().x)).collect();
-            for (pill, rect) in &placed {
-                let on = views.get(pill.index).is_some_and(|view| view.showing);
-                let response = rux.ui.interact(
-                    *rect,
-                    rux.ui.id().with(("agent-chat-tab", views[pill.index].id)),
-                    Sense::click_and_drag(),
-                );
-                let hovered = response.contains_pointer();
-                if hovered {
-                    rux.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                }
-                if on {
-                    rux.chrome.surface(
-                        *rect,
-                        rect.height() / 2.0,
-                        Fill::gradient(tint.chip, *rect),
-                        tint.raised_chip(),
-                    );
-                }
-                let ink = match (on, hovered) {
-                    (true, _) => theme.ink.i900,
-                    (false, true) => tint.sky,
-                    (false, false) => theme.ink.i500,
-                };
-                // A tab whose agent is answering has its mark in sky, so a turn running in a tab nobody is looking at
-                // can be seen.
-                let mark_ink = if pill.busy { tint.sky } else { ink };
-                rux.mark(
-                    Mark::new(pill.icon, rux.z(13.0)),
-                    Pos2::new(rect.left() + (12.0 + 6.5) * scale, rect.center().y),
-                    mark_ink,
-                );
-                if renaming != Some(pill.index) {
-                    let words_left = rect.left() + (12.0 + 13.0 + 7.0) * scale;
-                    let words_room = rect.right() - (8.0 + 16.0 + 8.0) * scale - words_left;
-                    let galley = rux.elided(rux.zs(style), &pill.title, ink, words_room);
-                    rux::text::draw_left_capitals(
-                        rux.painter(),
-                        Pos2::new(words_left, rect.center().y),
-                        galley,
-                        rux.zs(style),
-                        ink,
-                    );
-                }
-                // Named `Agent chat tab: …`, because the history list names a row for every conversation, the ticket modal has a `Chat tab`, and two controls
-                // must not share a name.
-                let named = format!("Agent chat tab: {}", pill.title);
-                response.widget_info(|| {
-                    egui::WidgetInfo::selected(egui::WidgetType::Button, true, on, named.clone())
-                });
-                if response.double_clicked() {
-                    acts.push(Act::StartRenaming(pill.index));
-                } else if response.clicked() && !on {
-                    acts.push(Act::Show(pill.index));
-                }
-                if response.middle_clicked() {
-                    acts.push(Act::Close(pill.index));
-                }
-                if response.secondary_clicked() {
-                    if let Some(at) = rux.ui.ctx().pointer_interact_pos() {
-                        acts.push(Act::Menu(pill.index, at));
-                    }
-                }
-                if response.dragged() {
-                    if let Some(at) = response.interact_pointer_pos() {
-                        let to = landing(&middles, at.x, pill.index);
-                        let mark =
-                            placed.iter().find(|(one, _)| one.index == to).map(|(_, rect)| *rect);
-                        if let Some(mark) = mark {
-                            let x = match to > pill.index {
-                                true => mark.right() + PILL_GAP * scale / 2.0,
-                                false => mark.left() - PILL_GAP * scale / 2.0,
-                            };
-                            rux.painter().line_segment(
-                                [Pos2::new(x, mark.top()), Pos2::new(x, mark.bottom())],
-                                egui::Stroke::new(2.0 * scale, tint.sky),
-                            );
-                        }
-                    }
-                }
-                if response.drag_stopped() {
-                    if let Some(at) = response.interact_pointer_pos() {
-                        let to = landing(&middles, at.x, pill.index);
-                        if to != pill.index {
-                            acts.push(Act::Move(pill.index, to));
-                        }
-                    }
-                }
-                // The cross is added after the pill, so it takes the press over the pill under it.
-                let cross = Rect::from_center_size(
-                    Pos2::new(rect.right() - (8.0 + 8.0) * scale, rect.center().y),
-                    Vec2::splat(18.0 * scale),
-                );
-                let close = rux.ui.interact(
-                    cross,
-                    rux.ui.id().with(("agent-chat-tab-close", views[pill.index].id)),
-                    Sense::click(),
-                );
-                if close.hovered() {
-                    rux.wash(cross, cross.height() / 2.0, theme.ink.i900.gamma_multiply(0.08));
-                    rux.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                }
-                let cross_ink = match close.hovered() {
-                    true => theme.ink.i900,
-                    false => theme.ink.i400,
-                };
-                rux.mark(Mark::new(Icon::X, rux.z(9.0)).stroke(1.8), cross.center(), cross_ink);
-                let named = format!("Close agent chat tab: {}", pill.title);
-                close.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::WidgetType::Button, true, named.clone())
-                });
-                if close.clicked() {
-                    acts.push(Act::Close(pill.index));
-                }
-            }
-            let new = Rect::from_center_size(
-                Pos2::new(track.right() + 10.0 * scale + NEW_TAB * scale / 2.0, strip.center().y),
-                Vec2::splat(NEW_TAB * scale),
-            );
-            if rux::components::RoundButton::mark(Icon::Plus, 13.0, "New chat tab")
-                .show(rux, new)
-                .clicked()
-            {
-                acts.push(Act::New);
-            }
-            placed.iter().map(|(pill, rect)| (pill.index, *rect)).collect::<Vec<_>>()
-        },
+    let tabs = lay_out(ui.painter(), views, room.width());
+    let mut x = room.left();
+    let placed: Vec<(Tab, Rect)> = tabs
+        .into_iter()
+        .map(|tab| {
+            let rect =
+                Rect::from_min_size(Pos2::new(x, room.top()), Vec2::new(tab.width, room.height()));
+            x = rect.right() + GAP;
+            (tab, rect)
+        })
+        .collect();
+    let middles: Vec<(usize, f32)> =
+        placed.iter().map(|(tab, rect)| (tab.index, rect.center().x)).collect();
+    for (tab, rect) in &placed {
+        let on = views.get(tab.index).is_some_and(|view| view.showing);
+        let id = views.get(tab.index).map(|view| view.id).unwrap_or_default();
+        acts.extend(one_tab(
+            ui,
+            tab,
+            *rect,
+            on,
+            id,
+            renaming == Some(tab.index),
+            &placed,
+            &middles,
+        ));
+    }
+    let after = placed.last().map(|(_, rect)| rect.right()).unwrap_or(room.left());
+    let new = Rect::from_center_size(
+        Pos2::new(after + NEW_TAB_GAP + NEW_TAB / 2.0, room.center().y),
+        Vec2::splat(NEW_TAB),
     );
-    chat.strip.places = places;
+    if new_tab_button(ui, new) {
+        acts.push(Act::New);
+    }
+    chat.strip.places = placed.iter().map(|(tab, rect)| (tab.index, *rect)).collect();
     acts
 }
 
-/// The box a tab's name is typed into while it is renamed, over the tab's pill.
-fn renaming(
-    chat: &mut AgentChat,
-    views: &[TabView],
+/// The `New chat tab` plus: a mark in the quiet ink, washed under the pointer, with the hand cursor.
+fn new_tab_button(ui: &mut egui::Ui, rect: Rect) -> bool {
+    let response = ui
+        .interact(rect, ui.id().with("agent-chat-new-tab"), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .with_hint("New chat tab");
+    if response.hovered() {
+        ui.painter().rect_filled(rect, CornerRadius::same(4), color::control());
+    }
+    let ink = match response.hovered() {
+        true => color::text_strong(),
+        false => color::text_dim(),
+    };
+    crate::theme::icon::plus(ui.painter(), rect.center(), ink);
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "New chat tab"));
+    response.clicked()
+}
+
+/// One tab: its ground, the chat's mark (the board's for a ticket), its name and its cross, and what was pressed.
+#[allow(clippy::too_many_arguments)]
+fn one_tab(
     ui: &mut egui::Ui,
-    look: &Look<'_>,
-    strip: Rect,
+    tab: &Tab,
+    rect: Rect,
+    on: bool,
+    id: u64,
+    renaming: bool,
+    placed: &[(Tab, Rect)],
+    middles: &[(usize, f32)],
 ) -> Vec<Act> {
+    let mut acts = Vec::new();
+    let response = ui.interact(rect, ui.id().with(("agent-chat-tab", id)), Sense::click_and_drag());
+    let pointed = response.contains_pointer();
+    let painter = ui.painter().clone();
+    if crate::theme::is_glass() {
+        crate::components::file_tabs::glass_tab(
+            &painter,
+            rect,
+            on,
+            true,
+            pointed || response.dragged(),
+        );
+    } else if on {
+        controls::pill(&painter, rect, 0);
+        painter.rect_filled(
+            Rect::from_min_size(
+                Pos2::new(rect.left(), rect.bottom() - UNDERLINE),
+                Vec2::new(rect.width(), UNDERLINE),
+            ),
+            CornerRadius::ZERO,
+            color::accent(),
+        );
+    } else if pointed {
+        painter.rect_filled(rect, CornerRadius::ZERO, color::control());
+    }
+    if pointed && !response.dragged() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if response.dragged() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        painter.rect_stroke(
+            rect.shrink(1.0),
+            CornerRadius::same(3),
+            Stroke::new(1.0, color::accent()),
+            egui::StrokeKind::Inside,
+        );
+    }
+    // A tab whose agent is answering has its mark in the accent, so a turn running in a tab nobody is looking at
+    // can be seen.
+    let ink = match on {
+        true => color::text_strong(),
+        false => color::text_control(),
+    };
+    let mark_ink = if tab.busy { color::accent() } else { ink };
+    let mark = Pos2::new(rect.left() + PADDING + 4.0, rect.center().y);
+    match tab.ticket {
+        true => {
+            crate::theme::icon::scaled(&painter, mark, mark_ink, 0.85, crate::theme::icon::board)
+        }
+        false => {
+            crate::theme::icon::scaled(&painter, mark, mark_ink, 0.85, crate::theme::icon::chat)
+        }
+    }
+    if !renaming {
+        let font = egui::FontId::proportional(WORDS);
+        let room = rect.width() - (PADDING + 16.0) - (8.0 + 14.0 + PADDING);
+        let top = crate::theme::crisp::top_centring_capitals(&painter, &font, rect.center().y);
+        let shown = cut_to(&painter, &tab.title, &font, room);
+        let galley = painter.crisp_layout_no_wrap(shown, font, ink);
+        painter.crisp_galley(Pos2::new(rect.left() + PADDING + 16.0, top), galley, ink);
+    }
+    // Named `Agent chat tab: …`, because the history list names a row for every conversation, the ticket modal has
+    // a `Chat tab`, and two controls must not share a name.
+    let named = format!("Agent chat tab: {}", tab.title);
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Button, true, on, named.clone())
+    });
+    if response.double_clicked() {
+        acts.push(Act::StartRenaming(tab.index));
+    } else if response.clicked() && !on {
+        acts.push(Act::Show(tab.index));
+    }
+    if response.middle_clicked() {
+        acts.push(Act::Close(tab.index));
+    }
+    if response.secondary_clicked() {
+        if let Some(at) = response.interact_pointer_pos().or_else(|| response.hover_pos()) {
+            acts.push(Act::Menu(tab.index, at));
+        }
+    }
+    if response.dragged() {
+        if let Some(at) = response.interact_pointer_pos() {
+            let to = landing(middles, at.x, tab.index);
+            if let Some(mark) =
+                placed.iter().find(|(one, _)| one.index == to).map(|(_, rect)| *rect)
+            {
+                let x = match to > tab.index {
+                    true => mark.right() + GAP / 2.0,
+                    false => mark.left() - GAP / 2.0,
+                };
+                painter.rect_filled(
+                    Rect::from_min_size(
+                        Pos2::new(x - 1.0, mark.top() + 3.0),
+                        Vec2::new(2.0, mark.height() - 6.0),
+                    ),
+                    CornerRadius::same(1),
+                    color::accent(),
+                );
+            }
+        }
+    }
+    if response.drag_stopped() {
+        if let Some(at) = response.interact_pointer_pos() {
+            let to = landing(middles, at.x, tab.index);
+            if to != tab.index {
+                acts.push(Act::Move(tab.index, to));
+            }
+        }
+    }
+    // The cross is added after the tab, so it takes the press over the tab under it.
+    let cross = Rect::from_center_size(
+        Pos2::new(rect.right() - PADDING - 5.0, rect.center().y),
+        Vec2::splat(16.0),
+    );
+    let close = ui.interact(cross, ui.id().with(("agent-chat-tab-close", id)), Sense::click());
+    if close.hovered() {
+        painter.rect_filled(cross, CornerRadius::same(3), color::control());
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let cross_ink = match close.hovered() {
+        true => color::text_strong(),
+        false => color::text_dim(),
+    };
+    crate::theme::icon::cross(&painter, cross.center(), cross_ink);
+    let named = format!("Close agent chat tab: {}", tab.title);
+    close.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, named.clone()));
+    if close.clicked() {
+        acts.push(Act::Close(tab.index));
+    }
+    acts
+}
+
+/// `name` as it fits in `room` points: whole, or cut at the last character that leaves room for an ellipsis.
+fn cut_to(painter: &egui::Painter, name: &str, font: &egui::FontId, room: f32) -> String {
+    let width = |text: &str| {
+        painter.crisp_layout_no_wrap(text.to_owned(), font.clone(), color::text_control()).size().x
+    };
+    if width(name) <= room {
+        return name.to_owned();
+    }
+    let cut = |characters: usize| {
+        let end = name.char_indices().nth(characters).map_or(name.len(), |(at, _)| at);
+        format!("{}\u{2026}", name[..end].trim_end())
+    };
+    let (mut fits, mut too_long) = (0usize, name.chars().count());
+    while fits < too_long {
+        let middle = (fits + too_long).div_ceil(2);
+        match width(&cut(middle)) <= room {
+            true => fits = middle,
+            false => too_long = middle - 1,
+        }
+    }
+    cut(fits)
+}
+
+/// The box a tab's name is typed into while it is renamed, over the tab's name.
+fn renaming(chat: &mut AgentChat, ui: &mut egui::Ui) -> Vec<Act> {
     let Some((index, mut name)) = chat.strip.renaming.clone() else {
         return Vec::new();
     };
-    let _ = (views, strip);
-    let scale = look.scale();
     let rect = chat.strip.places.iter().find(|(one, _)| *one == index).map(|(_, rect)| *rect);
     let Some(rect) = rect else {
         return vec![Act::StopRenaming];
     };
     let words = Rect::from_min_max(
-        Pos2::new(rect.left() + (12.0 + 13.0 + 7.0) * scale, rect.top() + 3.0 * scale),
-        Pos2::new(rect.right() - 10.0 * scale, rect.bottom() - 3.0 * scale),
+        Pos2::new(rect.left() + PADDING + 16.0, rect.top() + 6.0),
+        Pos2::new(rect.right() - PADDING - 14.0, rect.bottom() - 6.0),
     );
     let id = ui.id().with(("agent-chat-tab-rename", index));
-    let font = egui::FontId::proportional(12.0 * scale);
-    let response = ui.put(
+    let font = egui::FontId::proportional(WORDS);
+    let response = ui.text_box_at(
         words,
         egui::TextEdit::singleline(&mut name)
             .id(id)

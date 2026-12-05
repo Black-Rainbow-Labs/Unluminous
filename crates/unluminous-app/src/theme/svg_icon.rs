@@ -377,6 +377,83 @@ lucide!(
         "M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984z"
     ]
 );
+lucide!(
+    /// Lucide `chevron-down`, beside [`CHEVRON_UP`] on the notebook toolbar (`task-3245`).
+    CHEVRON_DOWN,
+    ["m6 9 6 6 6-6"]
+);
+lucide!(
+    /// Lucide `plus`: a notebook's `Code Cell Below` (`task-3245`).
+    PLUS,
+    ["M5 12h14", "M12 5v14"]
+);
+lucide!(
+    /// Lucide `play`: run a notebook cell (`task-3245`).
+    PLAY,
+    ["M6 3l14 9-14 9z"]
+);
+lucide!(
+    /// Lucide `fast-forward`: run every cell of a notebook (`task-3245`).
+    FAST_FORWARD,
+    ["M13 19l9-7-9-7z", "M2 19l9-7-9-7z"]
+);
+lucide!(
+    /// Lucide `square`: interrupt a notebook's kernel (`task-3245`).
+    SQUARE,
+    ["M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"]
+);
+lucide!(
+    /// Lucide `rotate-ccw`: restart a notebook's kernel (`task-3245`).
+    ROTATE_CCW,
+    ["M3 12a9 9 0 1 0 9-9a9.75 9.75 0 0 0-6.74 2.74L3 8", "M3 3v5h5"]
+);
+lucide!(
+    /// Lucide `eraser`: clear a notebook's outputs (`task-3245`).
+    ERASER,
+    ["m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21", "M22 21H7", "m5 11 9 9"]
+);
+lucide!(
+    /// Lucide `variable`: a notebook's variables panel (`task-3245`).
+    VARIABLE,
+    ["M8 21s-4-3-4-9 4-9 4-9", "M16 3s4 3 4 9-4 9-4 9", "M15 9l-6 6", "M9 9l6 6"]
+);
+lucide!(
+    /// Lucide `bug`: debug a notebook cell (`task-3245`).
+    BUG,
+    [
+        "m8 2 1.88 1.88",
+        "M14.12 3.88 16 2",
+        "M9 7.13v-1a3.003 3.003 0 1 1 6 0v1",
+        "M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v3c0 3.3-2.7 6-6 6",
+        "M12 20v-9",
+        "M6.53 9C4.6 8.8 3 7.1 3 5",
+        "M6 13H2",
+        "M3 21c0-2.1 1.7-3.9 3.8-4",
+        "M20.97 5c0 2.1-1.6 3.8-3.5 4",
+        "M22 13h-4",
+        "M17.2 17c2.1 0.1 3.8 1.9 3.8 4"
+    ]
+);
+lucide!(
+    /// Lucide `trash-2`: delete a notebook cell (`task-3245`).
+    TRASH,
+    ["M3 6h18", "M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6", "M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2", "M10 11v6", "M14 11v6"]
+);
+lucide!(
+    /// Lucide `ellipsis`: a notebook cell's menu (`task-3245`).
+    ELLIPSIS,
+    ["M12 12h0.01", "M19 12h0.01", "M5 12h0.01"]
+);
+lucide!(
+    /// Lucide `check`: render a Markdown cell (`task-3245`).
+    CHECK,
+    ["M20 6 9 17l-5-5"]
+);
+lucide!(
+    /// Lucide `pencil`: edit a rendered Markdown cell (`task-3245`).
+    PENCIL,
+    ["M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-0.5 0.83l-1.321 4.352a0.5 0.5 0 0 0 0.623 0.622l4.353-1.32a2 2 0 0 0 0.83-0.497z", "m15 5 4 4"]
+);
 /// A solid icon: its view box and the path data of its outline, every subpath filled.
 #[derive(Debug)]
 pub struct FilledMark {

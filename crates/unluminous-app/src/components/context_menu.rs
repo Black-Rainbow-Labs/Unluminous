@@ -16,7 +16,7 @@ use crate::components::controls;
 /// How wide a context menu is. Narrower than the bar's menus, which have to fit
 /// `Open Folder in New Window` next to `Cmd+Option+O`; the longest pair here is
 /// `Compare with Branch or Tag...` with no shortcut at all.
-const WIDTH: f32 = 300.0;
+pub const WIDTH: f32 = 300.0;
 
 /// What happened in the menu this frame.
 #[derive(Debug, Default, PartialEq)]

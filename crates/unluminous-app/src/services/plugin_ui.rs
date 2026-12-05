@@ -719,6 +719,21 @@ pub trait UiProvider: std::fmt::Debug {
     /// they arrive — so a second ground painted here would be painted over the decoration.
     fn pane(&mut self, ui: &mut egui::Ui, look: &Look<'_>) -> Vec<Request>;
 
+    /// Whether this provider draws into its pane's header (`task-3245`). When it does, the window leaves the pane's
+    /// name out of the header and calls [`Self::header`] with the room the name would have had. False by default.
+    fn draws_in_its_header(&self) -> bool {
+        false
+    }
+
+    /// Draw into the pane's header: `room` is the strip between the header's left edge and its close cross.
+    ///
+    /// Called after the window has added the header's drag handle, so what is drawn here takes the pointer over the
+    /// handle, and the part nothing here wants still carries the pane. Agent-Chat draws its tabs here.
+    fn header(&mut self, ui: &mut egui::Ui, look: &Look<'_>, room: egui::Rect) -> Vec<Request> {
+        let _ = (ui, look, room);
+        Vec::new()
+    }
+
     /// Draw the tab in the editing area. Called once a frame while that tab is showing.
     ///
     /// The default is the pane, because a plugin whose tab and pane show the same thing is the common

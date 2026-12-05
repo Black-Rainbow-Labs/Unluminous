@@ -101,6 +101,9 @@ struct Place {
     bottom: f32,
     /// The top of its first line of text.
     first_text: f32,
+    /// The middle of the letters of its first line, which the gutter's line number is centred on and the run
+    /// button beside it is centred on too (`task-3245`).
+    first_letters: f32,
 }
 
 /// Where cell `span` is, or `None` when the layout does not hold it yet.
@@ -132,6 +135,7 @@ fn place_of(
         text_bottom,
         bottom: last_line.bottom() - tail,
         first_text,
+        first_letters: first.centred_band_top() + first.text_height() / 2.0,
     })
 }
 
@@ -1011,36 +1015,55 @@ fn paint_the_cell_buttons(
     let corner = Pos2::new(frame.area.right() - 14.0, frame.origin.y + drawing.place.top - 14.0);
     let rendered = drawing.shape == Shape::Rendered;
     let salt = format!("cell {}", cell + 1);
-    let Some(button) =
-        notebook_view::cell_buttons(ui, corner, drawing.kind, rendered, debuggable, &salt)
-    else {
+    let (button, card) =
+        notebook_view::cell_buttons(ui, corner, drawing.kind, rendered, debuggable, &salt);
+    let Some(button) = button else {
         return;
     };
     match button {
+        // **Under the card, its right edge on the card's** (`task-3245`): the menu used to open at a fixed
+        // distance left of the corner, over the buttons it came from.
         CellButton::More => {
-            pass.asked.menu_at = Some((cell, Pos2::new(corner.x - 160.0, corner.y + 26.0)))
+            let left = card.right() - crate::components::context_menu::WIDTH;
+            pass.asked.menu_at = Some((cell, Pos2::new(left, card.bottom() + 4.0)))
         }
         other => pass.asked.wanted = button_action(other).map(|what| (cell, what)),
     }
 }
 
 /// The run button in the gutter beside a code cell that is under the pointer or chosen.
+///
+/// `task-3245`: *"In notebooks, the play button looks bad ... We want it more appropriately lined up, and to be
+/// green."* It is the run widget's play triangle in the run widget's green, in the column a notebook's gutter keeps
+/// for it at its left edge (`gutter::run_column`), and centred on the letters of the cell's first line
+/// (`Place::first_letters`, the band the line number is centred on). The pointer on it washes a disc under it and
+/// shows the pointing hand.
 fn paint_the_run_button(ui: &mut egui::Ui, drawing: &CellDrawing, frame: &Frame, pass: &mut Pass) {
     let cell = drawing.cell;
     if drawing.kind != CellKind::Code
         || !(pass.hovered == Some(cell) || pass.chosen.contains(&cell))
+        || frame.gutter.width() <= 12.0
     {
         return;
     }
-    let at = Pos2::new(
-        frame.gutter.left() + 10.0,
-        frame.origin.y + drawing.place.first_text + frame.metrics.size * 0.6,
-    );
-    let place = Rect::from_center_size(at, Vec2::splat(18.0));
+    let (middle, column) =
+        crate::components::gutter::run_column(frame.gutter.left(), frame.metrics.size);
+    let size = column.clamp(14.0, 22.0);
+    let at = Pos2::new(middle, frame.origin.y + drawing.place.first_letters);
+    let place = Rect::from_center_size(at, Vec2::splat(size));
     let name = format!("Run cell {}", cell + 1);
-    if frame.gutter.width() > 12.0
-        && crate::components::controls::icon_button(ui, place, &name, crate::theme::icon::run)
-    {
+    let response = ui
+        .interact(place, ui.id().with(("notebook-gutter-run", cell)), egui::Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let response = crate::components::controls::WithHint::with_hint(response, &name);
+    let green = crate::components::chrome_kit::chat().faster;
+    if response.hovered() {
+        ui.painter().circle_filled(at, size / 2.0, green.gamma_multiply(0.18));
+    }
+    let tint = if response.hovered() { green } else { green.gamma_multiply(0.85) };
+    crate::theme::icon::run_scaled(ui.painter(), at, tint, size / 18.0);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &name));
+    if response.clicked() {
         pass.asked.wanted = Some((cell, NotebookAction::RunCell));
     }
 }

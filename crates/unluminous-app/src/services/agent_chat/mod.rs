@@ -3226,20 +3226,23 @@ impl UiProvider for AgentChat {
         false
     }
 
+    /// The side pane's chat draws its tabs in the pane's header, where its name would be (`task-3245`).
+    fn draws_in_its_header(&self) -> bool {
+        self.tab_strip
+    }
+
+    /// The tabs (`task-3233`), drawn into the header before the pane under it, so the tab drawn below is the one the
+    /// strip now shows.
+    fn header(&mut self, ui: &mut egui::Ui, look: &Look<'_>, room: egui::Rect) -> Vec<Request> {
+        match self.tab_strip {
+            true => crate::components::agent_chat::tabs::show(self, ui, look, room),
+            false => Vec::new(),
+        }
+    }
+
     fn pane(&mut self, ui: &mut egui::Ui, look: &Look<'_>) -> Vec<Request> {
         let mut requests = Vec::new();
-        let area = ui.available_rect_before_wrap();
-        // The strip of tabs along the top, and the showing tab under it (`task-3233`). The strip's presses are
-        // applied before the tab is drawn, so the tab drawn is the one the strip now shows.
-        let body = match self.tab_strip {
-            true => {
-                let (below, asked) =
-                    crate::components::agent_chat::tabs::show(self, ui, look, area);
-                requests.extend(asked);
-                below
-            }
-            false => area,
-        };
+        let body = ui.available_rect_before_wrap();
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body));
         child.set_clip_rect(body.intersect(ui.clip_rect()));
         let drawn = match self.ticket.is_some() {

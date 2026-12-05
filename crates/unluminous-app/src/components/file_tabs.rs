@@ -277,7 +277,13 @@ pub fn show(
 /// @param active - whether it is the tab that is showing
 /// @param focused - whether its pane has the keyboard, which makes the accent line full strength
 /// @param pointed - whether the pointer is on it or it is being carried
-fn glass_tab(painter: &egui::Painter, rect: Rect, active: bool, focused: bool, pointed: bool) {
+pub(crate) fn glass_tab(
+    painter: &egui::Painter,
+    rect: Rect,
+    active: bool,
+    focused: bool,
+    pointed: bool,
+) {
     let chip = Rect::from_min_max(
         Pos2::new(rect.left(), rect.top() + 3.0),
         Pos2::new(rect.right(), rect.bottom() - 4.0),

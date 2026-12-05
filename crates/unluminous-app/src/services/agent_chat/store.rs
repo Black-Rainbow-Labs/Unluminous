@@ -120,7 +120,11 @@ impl Store {
         let path = self.path_of(id)?;
         let text = std::fs::read_to_string(path).ok()?;
         let value = serde_json::from_str::<serde_json::Value>(&text).ok()?;
-        Some(from_json(id, &value))
+        // A conversation on disk has no turn running, so a call it was written with unanswered is finished here
+        // rather than drawn as running for ever (`task-3245`).
+        let mut chat = from_json(id, &value);
+        chat.finish_the_calls_left_running();
+        Some(chat)
     }
 
     /// Write one conversation out, making the folder if it is not there.
@@ -360,6 +364,28 @@ mod tests {
         assert_eq!(read.messages[1].thinking, "looking");
         assert_eq!(read.messages[1].tools[0].answer.as_deref(), Some("clean"));
         assert_eq!(read.messages[1].tools[0].took, Some(12));
+    }
+
+    /// `task-3245`: *"Sometimes the agent chat running spinner is running when I first start the app, or right
+    /// after an install, even though nothing is running."* A conversation written in the middle of a turn has a
+    /// call with no answer, and a call with no answer is drawn as running.
+    #[test]
+    fn a_call_written_while_it_ran_does_not_come_back_running() {
+        let store = Store::at(Some(a_folder("left-running")));
+        let mut chat = Conversation::new(store.new_id(), "claude");
+        chat.push(Message::said(1, Role::User, "List the files."));
+        let mut answer = Message::said(2, Role::Assistant, "");
+        answer.tools.push(ToolCall::new("t1", "Bash", r#"{"command":"ls"}"#));
+        answer.tools.push(ToolCall::new("t2", "Read", r#"{"file_path":"a.rs"}"#));
+        answer.tools[0].answer = Some("a.rs".to_owned());
+        chat.push(answer);
+        assert!(chat.messages[1].tools[1].is_running(), "written while the second call ran");
+        store.write(&chat).expect("written");
+        let read = store.read(&chat.id).expect("read back");
+        assert!(read.messages[1].tools.iter().all(|call| !call.is_running()), "{read:?}");
+        assert_eq!(read.messages[1].tools[0].answer.as_deref(), Some("a.rs"), "an answer is kept");
+        assert!(!read.messages[1].tools[0].failed);
+        assert!(read.messages[1].tools[1].failed, "the unanswered call says it did not finish");
     }
 
     #[test]

@@ -2801,6 +2801,25 @@ its own custom layout (same behavior as if they were open in different windows).
   Tab`, `Next Project Tab` and `Previous Project Tab` (`Ctrl`/`Cmd`+`Alt`+`PageDown`/`PageUp`) are the agent's half.
   `tests/project_tabs.rs` is the tests.
 
+## What `task-3245` changed, and the rules it left
+
+- **Agent Chat's tabs are in the pane's header**, in the place of the pane's name and beside its cross, drawn the way
+  the file tabs are: the showing tab is the pill with the accent line, a tab under the pointer is washed, and a plus
+  follows the last tab. A provider draws into its header by answering `UiProvider::draws_in_its_header` and drawing
+  in `UiProvider::header`, which the window calls after it has added the header's drag handle, so the part no tab
+  wants still carries the pane. `agent_tasks::pane_header` takes `named` for that.
+- **A conversation read from disk has no turn running**, so `Store::read` finishes every tool call it was written
+  with unanswered (`Conversation::finish_the_calls_left_running`). A conversation written in the middle of a turn,
+  which closing the window or installing an update does, came back with its spinner running.
+- **A notebook's toolbar is the window's furniture**: round chips (`notebook_view::toolbar_chip`) with Lucide marks
+  from `theme::svg_icon`, the run marks in the run widget's green (`chat.faster`), and the cell type, the outline and
+  the kernel as `word::kit::select_chip`s at zoom one. The outline's list is as wide as its rows.
+  `notebook_chrome::toolbar_room` decides what gives way in a narrow editing area: the kernel picker down to 150
+  points first, then the two select chips, then the outline, then the cell type.
+- **A notebook's gutter keeps a run column at its left edge** (`gutter::run_column`, any gutter with `renumber`), and a
+  cell's run button is drawn there, green, on the letters of the cell's first line. A cell's buttons are a raised card
+  with a mark a button, and its `More Cell Actions` menu opens under the card, its right edge on the card's.
+
 ## What `task-3233` changed, and the rules it left
 
 `/notebook?noteId=8dcda784-ba48-4ea6-aff6-3828913ff6be` is the design.

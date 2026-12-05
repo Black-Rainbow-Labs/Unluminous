@@ -64,6 +64,9 @@ pub struct HeaderOutcome {
 
 /// A contributed pane's header: its name, how many things are in it, and a cross that closes it.
 ///
+/// `named` false leaves the name out, for a pane that draws its own contents into the header in the name's place
+/// (`UiProvider::header`, `task-3245`). The cross is still named after the pane.
+///
 /// **The whole strip is the drag handle**, which is what `components::dock::handle` makes it and what every
 /// other panel in Unluminous already has: the four drop bands, the strong rectangle showing where it would land
 /// and the `Move to` menu on a right click all come with that one call. A pane with no header was a pane
@@ -72,6 +75,7 @@ pub fn pane_header(
     ui: &mut egui::Ui,
     area: Rect,
     label: &str,
+    named: bool,
     count: Option<&str>,
     panel: crate::app::dock::Panel,
     opacity: f32,
@@ -102,7 +106,10 @@ pub fn pane_header(
         &egui::FontId::proportional(12.5),
         inside.center().y,
     );
-    pen += text(&painter, Pos2::new(pen, top), label, 12.5, crate::theme::color::text_control());
+    if named {
+        pen +=
+            text(&painter, Pos2::new(pen, top), label, 12.5, crate::theme::color::text_control());
+    }
     if let Some(count) = count {
         text(
             &painter,

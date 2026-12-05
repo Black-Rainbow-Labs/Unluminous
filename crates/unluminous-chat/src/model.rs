@@ -332,6 +332,25 @@ impl Conversation {
         }
     }
 
+    /// Give every tool call that never answered an answer saying the turn ended before it did (`task-3245`).
+    ///
+    /// **A call with no answer is drawn as running.** A conversation written while a turn was on, which is what
+    /// closing the window or installing an update in the middle of an answer does, came back with its last calls
+    /// unanswered, and the pane drew their spinner from the moment the window opened though nothing was running.
+    /// A conversation read from disk has no turn running, so nothing will ever answer those calls. Answers how
+    /// many calls were finished.
+    pub fn finish_the_calls_left_running(&mut self) -> usize {
+        let mut finished = 0;
+        for message in &mut self.messages {
+            for call in message.tools.iter_mut().filter(|call| call.is_running()) {
+                call.answer = Some("Stopped before it answered.".to_owned());
+                call.failed = true;
+                finished += 1;
+            }
+        }
+        finished
+    }
+
     /// The next unused message id.
     pub fn next_id(&mut self) -> u64 {
         let id = self.next_id;

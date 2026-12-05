@@ -54,6 +54,33 @@ fn a_notebook_is_drawn_with_its_markdown_rendered_and_every_kind_of_output() {
     harness.snapshot(shot("notebook_bottom"));
 }
 
+/// `task-3245`: *"the play button looks bad ... We want it more appropriately lined up, and to be green"*, and *"the
+/// contents of dropdowns are cut off"*. The chosen code cell shows its run button in the gutter, inside the gutter
+/// and on the line of the cell's first letters, and the outline's list is as wide as its rows.
+#[test]
+fn the_run_button_sits_in_the_gutter_and_the_outline_list_holds_its_rows() {
+    let (_, mut harness) = a_notebook_window("unluminous-notebook-chrome");
+    did(&mut harness, "notebook select 2");
+    steady(&mut harness);
+    let run = harness.get_by_label("Run cell 2").rect();
+    let card = harness.get_by_label("Run Cell cell 2").rect();
+    assert!(run.width() >= 16.0 && run.width() <= 22.0, "{run:?}");
+    assert!(
+        run.max.x < card.min.x,
+        "the run button is in the gutter, left of the cell: {run:?} {card:?}"
+    );
+    // The line number `1` of the cell is drawn on the same band: the button's middle is within the cell's first
+    // line, which starts a cell's padding below the top of its card.
+    let first_line = harness.get_by_label("Move Cell Up cell 2").rect();
+    assert!(run.center().y > first_line.top(), "{run:?} {first_line:?}");
+    harness.snapshot(shot("notebook_run_button"));
+    harness.get_by_label("Notebook outline").click();
+    steady(&mut harness);
+    let row = harness.get_by_label_contains("import sys").rect();
+    assert!(row.width() >= 300.0, "the outline's rows are cut to the chip's width: {row:?}");
+    harness.snapshot(shot("notebook_outline"));
+}
+
 #[test]
 fn a_traceback_opens_under_its_error_and_the_view_reports_the_cell_state() {
     let (_, mut harness) = a_notebook_window("unluminous-notebook-traceback");

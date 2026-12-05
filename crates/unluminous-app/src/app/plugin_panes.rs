@@ -520,17 +520,43 @@ impl UnluminousApp {
             );
             // No count beside the name (`task-2397`): it sat off the line of the name and said nothing the
             // pane under it does not.
+            // **A provider may draw into its header** (`task-3245`): Agent-Chat's tabs sit there, in the name's
+            // place and beside the cross, the way the file tabs are the editing area's header.
+            let draws_in_its_header = problem.is_none()
+                && self.plugin_ui.provider(&plugin).is_some_and(|one| one.draws_in_its_header());
             let outcome = {
                 let mut header_ui = ui.new_child(egui::UiBuilder::new().max_rect(header));
                 crate::components::agent_tasks::pane_header(
                     &mut header_ui,
                     header,
                     &label,
+                    !draws_in_its_header,
                     None,
                     panel,
                     self.settings.window_opacity(),
                 )
             };
+            if draws_in_its_header {
+                // Between the header's left edge and its cross, which `pane_header` puts 14 points in from the
+                // right with 18 points round it.
+                let inside = crate::theme::glass::header_inside(header);
+                let room = Rect::from_min_max(
+                    egui::Pos2::new(inside.min.x + 4.0, inside.min.y),
+                    egui::Pos2::new(inside.max.x - 28.0, inside.max.y - 1.0),
+                );
+                let mut room_ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(room)
+                        .id_salt(("plugin-pane-header", slot_number)),
+                );
+                room_ui.set_clip_rect(room.intersect(ui.clip_rect()));
+                let look = crate::services::plugin_ui::Look::of(&self.settings, &self.renderer)
+                    .holding_the_keyboard(matches!(self.focus, Focus::Plugin));
+                if let Some(provider) = self.plugin_ui.provider(&plugin) {
+                    let wanted = provider.header(&mut room_ui, &look, room);
+                    asked.extend(wanted.into_iter().map(|request| (plugin.clone(), request)));
+                }
+            }
             grabs.push((panel, outcome.grab));
             if outcome.closed {
                 closing = self.plugin_ui.pane_key(slot);

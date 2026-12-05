@@ -330,6 +330,7 @@ impl UnluminousApp {
                 &mut header_ui,
                 header,
                 "Realm",
+                true,
                 None,
                 dock::Panel::Realm,
                 self.settings.window_opacity(),

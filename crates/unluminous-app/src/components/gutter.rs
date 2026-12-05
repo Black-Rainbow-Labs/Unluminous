@@ -59,6 +59,10 @@ use crate::theme::{color, icon};
 pub const GAP: f32 = 12.0;
 /// Space either side of the number column.
 const NUMBER_MARGIN: f32 = 8.0;
+/// The column a notebook's gutter keeps at its left edge for a cell's run button (`task-3245`). A cell's first line
+/// is numbered `1`, so the right aligned number leaves the button no room beside it, and the button drawn over the
+/// margin sat against the number. A gutter with no renumbering, which is every ordinary file, keeps no such column.
+const RUN_COLUMN: f32 = 20.0;
 /// How wide the blame column is when it is showing, at the default font size. Enough for
 /// `12/31/2026  Firstname`, measured against the longest date and a nine letter name, and no wider:
 /// the column takes room the text would rather have.
@@ -406,6 +410,13 @@ fn digits_width(ui: &egui::Ui, gutter: &Gutter, lines: usize, font_size: f32) ->
     digit * digits(lines) as f32
 }
 
+/// The middle of a notebook gutter's run column, which starts at `left`, for a gutter set at `font_size`
+/// (`task-3245`): where a cell's run button is drawn, and how wide the column is.
+pub fn run_column(left: f32, font_size: f32) -> (f32, f32) {
+    let width = RUN_COLUMN * mark_scale(font_size);
+    (left + width / 2.0, width)
+}
+
 /// How wide the gutter is, which the window needs before it can lay the editing area out.
 pub fn width(ui: &egui::Ui, gutter: &Gutter, lines: usize) -> f32 {
     width_at(ui, gutter, lines, gutter.font_size)
@@ -421,6 +432,9 @@ fn width_at(ui: &egui::Ui, gutter: &Gutter, lines: usize, font_size: f32) -> f32
     }
     let marks = mark_scale(gutter.font_size);
     let mut width = CHANGE_BAR + 2.0 + GAP * marks;
+    if gutter.renumber.is_some() {
+        width += RUN_COLUMN * marks;
+    }
     if gutter.numbers {
         let font = egui::FontId::monospace(number_size(gutter.font_size));
         let digit = ui.ctx().fonts_mut(|fonts| fonts.glyph_width(&font, '0'));
@@ -468,6 +482,9 @@ pub fn show(
 
     let marks = mark_scale(gutter.font_size);
     let mut pen = area.left();
+    if gutter.renumber.is_some() {
+        pen += RUN_COLUMN * marks;
+    }
     let blame = blame_width(gutter.font_size);
     let blame_rect = gutter.blame.map(|_| {
         let rect = Rect::from_min_size(Pos2::new(pen, area.top()), Vec2::new(blame, area.height()));

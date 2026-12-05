@@ -742,8 +742,92 @@ pub enum CellButton {
     Add(CellKind),
 }
 
+/// A mark on one of a notebook's buttons: one of the design's own line marks, or a Lucide mark kept as SVG path
+/// data in `theme::svg_icon` (`task-3245`).
+#[derive(Clone, Copy)]
+pub enum Mark {
+    Rux(rux::Icon),
+    Svg(&'static crate::theme::svg_icon::SvgMark),
+}
+
+/// What a button's mark says by its colour: nothing, that it starts something (the run widget's green), or that
+/// it throws something away (red while the pointer is on it).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Tint {
+    Plain,
+    Go,
+    Danger,
+}
+
+/// Paint `mark` centred on `centre`, `size` points across.
+fn paint_mark(rux: &mut rux::Rux<'_>, mark: Mark, centre: Pos2, size: f32, tint: Color32) {
+    match mark {
+        Mark::Rux(icon) => rux.mark(rux::Mark::new(icon, size), centre, tint),
+        Mark::Svg(svg) => crate::theme::svg_icon::paint(rux.painter(), centre, size, svg, tint),
+    }
+}
+
+/// The ink a mark is drawn in: green for [`Tint::Go`], red under the pointer for [`Tint::Danger`], the sky under
+/// the pointer otherwise, and the quiet ink at rest.
+fn mark_ink(rux: &rux::Rux<'_>, tint: Tint, hovered: bool, enabled: bool) -> Color32 {
+    let chat = rux.theme().chat;
+    let ink = rux.theme().ink;
+    if !enabled {
+        return ink.i400.gamma_multiply(0.5);
+    }
+    match (tint, hovered) {
+        (Tint::Go, _) => chat.faster,
+        (Tint::Danger, true) => chat.slower,
+        (_, true) => chat.sky,
+        (_, false) => ink.i500,
+    }
+}
+
+/// A round chip on the notebook's toolbar: a disc raised out of the bar with a mark in it, carved in while `on`
+/// (the variables panel showing). The title bar's and the run widget's chip, so the toolbar reads as the window's
+/// furniture. Answers whether it was pressed.
+/// @param ui - the toolbar's `Ui`
+/// @param rect - the chip, a square
+/// @param name - what a test and a screen reader find it by, and what the pointer is told
+/// @param mark - the mark in it
+/// @param tint - what its colour says
+/// @param on - whether what it toggles is showing
+pub fn toolbar_chip(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    name: &str,
+    mark: Mark,
+    tint: Tint,
+    on: bool,
+) -> bool {
+    let response = ui
+        .interact(rect, ui.id().with(("notebook-chip", name)), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .with_hint(name);
+    let hovered = response.hovered();
+    let held = response.is_pointer_button_down_on();
+    crate::components::chrome_kit::layer(ui, ("notebook-chip", name), rect, 10.0, |rux| {
+        match on || held {
+            true => {
+                let chat = rux.theme().chat;
+                rux.chrome.surface(rect, rect.width() / 2.0, chat.well, chat.carved_sm());
+            }
+            false => rux::components::chip_disc(rux, rect),
+        }
+        let tint = match on {
+            true => rux.theme().ink.i900,
+            false => mark_ink(rux, tint, hovered, true),
+        };
+        paint_mark(rux, mark, rect.center(), rect.width() * 0.5, tint);
+    });
+    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, on, name));
+    response.clicked()
+}
+
 /// The buttons over a cell's top right corner, shown on the cell under the pointer and on the chosen
-/// one: the reference editor's own place for them.
+/// one: the reference editor's own place for them. A raised card holding a mark a button, with the run mark in the
+/// run widget's green, so the row reads as the window's own furniture (`task-3245`). Answers the button pressed and
+/// where the card was drawn, which is where the `More Cell Actions` menu opens under.
 pub fn cell_buttons(
     ui: &mut egui::Ui,
     top_right: Pos2,
@@ -751,77 +835,179 @@ pub fn cell_buttons(
     rendered: bool,
     debuggable: bool,
     salt: &str,
-) -> Option<CellButton> {
-    let size = 22.0;
-    let mut buttons: Vec<(CellButton, &str, Draw)> = Vec::new();
+) -> (Option<CellButton>, Rect) {
+    let size = 26.0;
+    let pad = 3.0;
+    let mut buttons: Vec<(CellButton, &str, Mark, Tint)> = Vec::new();
     match kind {
         CellKind::Code => {
-            buttons.push((CellButton::Run, "Run Cell", icon::run));
+            buttons.push((CellButton::Run, "Run Cell", Mark::Rux(rux::Icon::Start), Tint::Go));
             // Absent rather than refused in a notebook whose kernel debugpy cannot debug, such as a
             // Rust one. `task-2229`.
             if debuggable {
-                buttons.push((CellButton::Debug, "Debug Cell", icon::bug));
+                buttons.push((
+                    CellButton::Debug,
+                    "Debug Cell",
+                    Mark::Svg(&crate::theme::svg_icon::BUG),
+                    Tint::Plain,
+                ));
             }
         }
         CellKind::Markdown => match rendered {
-            true => buttons.push((CellButton::ToggleMarkdown, "Edit Markdown Cell", icon::font)),
-            false => buttons.push((CellButton::ToggleMarkdown, "Render Markdown Cell", icon::tick)),
+            true => buttons.push((
+                CellButton::ToggleMarkdown,
+                "Edit Markdown Cell",
+                Mark::Svg(&crate::theme::svg_icon::PENCIL),
+                Tint::Plain,
+            )),
+            false => buttons.push((
+                CellButton::ToggleMarkdown,
+                "Render Markdown Cell",
+                Mark::Svg(&crate::theme::svg_icon::CHECK),
+                Tint::Go,
+            )),
         },
         CellKind::Raw => {}
     }
-    buttons.push((CellButton::MoveUp, "Move Cell Up", icon::chevron_up));
-    buttons.push((CellButton::MoveDown, "Move Cell Down", icon::chevron_down));
-    buttons.push((CellButton::Delete, "Delete Cell", icon::bin));
-    buttons.push((CellButton::More, "More Cell Actions", icon::more));
-    let width = size * buttons.len() as f32 + 4.0;
-    let strip = Rect::from_min_size(
+    buttons.push((
+        CellButton::MoveUp,
+        "Move Cell Up",
+        Mark::Svg(&crate::theme::svg_icon::CHEVRON_UP),
+        Tint::Plain,
+    ));
+    buttons.push((
+        CellButton::MoveDown,
+        "Move Cell Down",
+        Mark::Svg(&crate::theme::svg_icon::CHEVRON_DOWN),
+        Tint::Plain,
+    ));
+    buttons.push((
+        CellButton::Delete,
+        "Delete Cell",
+        Mark::Svg(&crate::theme::svg_icon::TRASH),
+        Tint::Danger,
+    ));
+    buttons.push((
+        CellButton::More,
+        "More Cell Actions",
+        Mark::Svg(&crate::theme::svg_icon::ELLIPSIS),
+        Tint::Plain,
+    ));
+    let width = size * buttons.len() as f32 + pad * 2.0;
+    let card = Rect::from_min_size(
         Pos2::new(top_right.x - width, top_right.y),
-        Vec2::new(width, size + 4.0),
+        Vec2::new(width, size + pad * 2.0),
     );
-    ui.painter().rect_filled(strip, CornerRadius::same(5), color::menu());
-    ui.painter().rect_stroke(
-        strip,
-        CornerRadius::same(5),
-        Stroke::new(1.0, color::control_border()),
-        egui::StrokeKind::Inside,
-    );
-    let mut chosen = None;
-    for (at, (button, name, draw)) in buttons.into_iter().enumerate() {
-        let place = Rect::from_min_size(
-            Pos2::new(strip.left() + 2.0 + at as f32 * size, strip.top() + 2.0),
-            Vec2::splat(size),
+    // The card's own press, so a press between two buttons does not reach the cell's text under it.
+    let _ = ui.interact(card, ui.id().with(("notebook-cell-card", salt)), Sense::click());
+    let places: Vec<Rect> = (0..buttons.len())
+        .map(|at| {
+            Rect::from_min_size(
+                Pos2::new(card.left() + pad + at as f32 * size, card.top() + pad),
+                Vec2::splat(size),
+            )
+        })
+        .collect();
+    let responses: Vec<egui::Response> = buttons
+        .iter()
+        .zip(&places)
+        .map(|((_, name, _, _), place)| {
+            let named = format!("{name} {salt}");
+            let response = ui
+                .interact(*place, ui.id().with(("notebook-cell-button", &named)), Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .with_hint(*name);
+            response
+                .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &named));
+            response
+        })
+        .collect();
+    crate::components::chrome_kit::layer(ui, ("notebook-cell-buttons", salt), card, 12.0, |rux| {
+        let chat = rux.theme().chat;
+        rux.chrome.surface(
+            card,
+            card.height() / 2.0,
+            rux::Fill::gradient(chat.card, card),
+            chat.raised_sm(),
         );
-        let name = format!("{name} {salt}");
-        if crate::components::controls::icon_button(ui, place, &name, draw) {
-            chosen = Some(button);
+        for (((_, _, mark, tint), place), response) in buttons.iter().zip(&places).zip(&responses) {
+            let hovered = response.hovered();
+            if hovered {
+                let well = place.shrink(2.0);
+                rux.chrome.surface(well, well.height() / 2.0, chat.well, chat.carved_sm());
+            }
+            let ink = mark_ink(rux, *tint, hovered, true);
+            paint_mark(rux, *mark, place.center(), 14.0, ink);
         }
-    }
-    chosen
+    });
+    let chosen = buttons
+        .iter()
+        .zip(&responses)
+        .find(|(_, response)| response.clicked())
+        .map(|((button, ..), _)| *button);
+    (chosen, card)
 }
 
-/// The `+ Code` and `+ Markdown` buttons, centred on `centre`.
+/// The `+ Code` and `+ Markdown` buttons, centred on `centre`: the window's raised pills with a plus mark, the
+/// pointing hand under the pointer (`task-3245`).
 pub fn add_buttons(ui: &mut egui::Ui, centre: Pos2, salt: &str) -> Option<CellButton> {
     let font = FontId::proportional(12.0);
-    let labels = [("+ Code", CellKind::Code), ("+ Markdown", CellKind::Markdown)];
-    let widths: Vec<f32> =
-        labels.iter().map(|(label, _)| label.len() as f32 * 7.0 + 18.0).collect();
-    let total: f32 = widths.iter().sum::<f32>() + 6.0;
+    let labels =
+        [("+ Code", "Code", CellKind::Code), ("+ Markdown", "Markdown", CellKind::Markdown)];
+    let height = 28.0;
+    let gap = 10.0;
+    let widths: Vec<f32> = labels
+        .iter()
+        .map(|(_, words, _)| {
+            let width = ui.fonts_mut(|fonts| {
+                fonts
+                    .layout_no_wrap((*words).to_owned(), font.clone(), color::text_control())
+                    .size()
+                    .x
+            });
+            12.0 + 12.0 + 6.0 + width + 14.0
+        })
+        .collect();
+    let total: f32 = widths.iter().sum::<f32>() + gap;
     let mut x = centre.x - total / 2.0;
     let mut chosen = None;
-    for ((label, kind), width) in labels.into_iter().zip(widths) {
+    for ((label, words, kind), width) in labels.into_iter().zip(widths) {
         let place =
-            Rect::from_center_size(Pos2::new(x + width / 2.0, centre.y), Vec2::new(width, 22.0));
+            Rect::from_min_size(Pos2::new(x, centre.y - height / 2.0), Vec2::new(width, height));
         let response = ui
             .interact(place, ui.id().with(("add-cell", salt, label)), Sense::click())
-            .with_hint(label);
-        let ground = if response.hovered() { color::control_hover() } else { color::control() };
-        ui.painter().rect_filled(place, CornerRadius::same(11), ground);
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .with_hint(format!("Add a {words} cell"));
+        let hovered = response.hovered();
+        let held = response.is_pointer_button_down_on();
+        crate::components::chrome_kit::layer(ui, ("add-cell", salt, label), place, 10.0, |rux| {
+            let chat = rux.theme().chat;
+            match held {
+                true => rux.chrome.surface(place, height / 2.0, chat.well, chat.carved_sm()),
+                false => rux.chrome.surface(
+                    place,
+                    height / 2.0,
+                    rux::Fill::gradient(chat.chip, place),
+                    chat.raised_chip(),
+                ),
+            }
+            let ink = mark_ink(rux, Tint::Plain, hovered, true);
+            paint_mark(
+                rux,
+                Mark::Svg(&crate::theme::svg_icon::PLUS),
+                Pos2::new(place.left() + 12.0 + 6.0, place.center().y),
+                12.0,
+                ink,
+            );
+        });
+        let ink = if hovered { color::text_strong() } else { color::text_control() };
+        let top = crate::theme::crisp::top_centring_capitals(ui.painter(), &font, place.center().y);
         ui.painter().text(
-            place.center(),
-            egui::Align2::CENTER_CENTER,
-            label,
+            Pos2::new(place.left() + 12.0 + 12.0 + 6.0, top),
+            egui::Align2::LEFT_TOP,
+            words,
             font.clone(),
-            color::text_control(),
+            ink,
         );
         response.widget_info(|| {
             egui::WidgetInfo::labeled(
@@ -833,7 +1019,7 @@ pub fn add_buttons(ui: &mut egui::Ui, centre: Pos2, salt: &str) -> Option<CellBu
         if response.clicked() {
             chosen = Some(CellButton::Add(kind));
         }
-        x += width + 6.0;
+        x += width + gap;
     }
     chosen
 }
