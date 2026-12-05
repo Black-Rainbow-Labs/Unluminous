@@ -6,6 +6,10 @@ Written by `tools/changelog.mjs` from the git history, and rewritten by `tools/r
 `tools/release.sh` on every release, so it cannot fall behind. One line per ticket; the version
 bumps the release script makes are left out, because they are the boundaries rather than the work.
 
+## 1.36.4 — 2026-12-05
+
+- A narrow notebook toolbar leaves buttons off in order and keeps the kernel picker; the cell's buttons stay inside the cell (`task-3245`)
+
 ## 1.36.3 — 2026-12-05
 
 - Agent Chat tabs in the pane header, no spinner after a restart, notebook chrome in the window's style (`task-3245`)
