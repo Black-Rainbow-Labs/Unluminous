@@ -6,7 +6,13 @@ Written by `tools/changelog.mjs` from the git history, and rewritten by `tools/r
 `tools/release.sh` on every release, so it cannot fall behind. One line per ticket; the version
 bumps the release script makes are left out, because they are the boundaries rather than the work.
 
-## 1.36.2 — 2026-12-05
+## 1.36.3 — 2026-12-05
+
+- Agent Chat tabs in the pane header, no spinner after a restart, notebook chrome in the window's style (`task-3245`)
+- Pictures of the chat pane with its tabs in the header, and the docking test presses the header's empty part (`task-3245`)
+- Rustfmt (`task-3245`)
+
+## 1.36.2 — 2026-12-04
 
 - The update tests cannot hang or leave their addresses behind (`task-3238`)
 
