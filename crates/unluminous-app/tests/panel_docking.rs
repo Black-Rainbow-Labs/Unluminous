@@ -1704,7 +1704,13 @@ fn the_chat(harness: &Harness<'static, UnluminousApp>) -> Panel {
 /// A point on a panel's header, left of the buttons at its right end.
 fn header_of(harness: &Harness<'static, UnluminousApp>, panel: Panel) -> egui::Pos2 {
     let area = harness.state().panel_area(panel);
-    egui::pos2(area.left() + 40.0_f32.min(area.width() / 3.0), area.top() + 12.0)
+    match panel {
+        // A contributed pane's header can hold the provider's own controls in the name's place, as Agent-Chat's
+        // tabs are (`task-3245`), and a press on a tab drags the tab. The part of the header left of the close
+        // cross that nothing wants is what carries the pane, as the empty part of the file tab strip does.
+        Panel::Plugin(_) => egui::pos2(area.right() - 40.0_f32.min(area.width() / 3.0), area.top() + 12.0),
+        _ => egui::pos2(area.left() + 40.0_f32.min(area.width() / 3.0), area.top() + 12.0),
+    }
 }
 
 /// Press on `from` and move to `to` in steps, leaving the button down, so the panel is in the air.
