@@ -1708,7 +1708,9 @@ fn header_of(harness: &Harness<'static, UnluminousApp>, panel: Panel) -> egui::P
         // A contributed pane's header can hold the provider's own controls in the name's place, as Agent-Chat's
         // tabs are (`task-3245`), and a press on a tab drags the tab. The part of the header left of the close
         // cross that nothing wants is what carries the pane, as the empty part of the file tab strip does.
-        Panel::Plugin(_) => egui::pos2(area.right() - 40.0_f32.min(area.width() / 3.0), area.top() + 12.0),
+        Panel::Plugin(_) => {
+            egui::pos2(area.right() - 40.0_f32.min(area.width() / 3.0), area.top() + 12.0)
+        }
         _ => egui::pos2(area.left() + 40.0_f32.min(area.width() / 3.0), area.top() + 12.0),
     }
 }
