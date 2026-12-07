@@ -213,7 +213,7 @@ fn summarise(path: &Path) -> Option<Summary> {
 /// Pictures are base64 inside it, which is what makes a conversation reopened after the file it came
 /// from has moved still show what was really sent — `model::Part::Picture`'s own reason for holding
 /// bytes rather than a path, carried through to disk.
-fn to_json(chat: &Conversation) -> serde_json::Value {
+pub fn to_json(chat: &Conversation) -> serde_json::Value {
     serde_json::json!({
         "version": 1,
         "name": chat.name,
@@ -262,7 +262,7 @@ fn to_json(chat: &Conversation) -> serde_json::Value {
 /// Every field has a default, so a file written by an older version — or one somebody edited by hand
 /// — opens as much of itself as still makes sense rather than refusing. A conversation is a
 /// transcript, and half of one is worth more than none.
-fn from_json(id: &str, value: &serde_json::Value) -> Conversation {
+pub fn from_json(id: &str, value: &serde_json::Value) -> Conversation {
     let mut chat = Conversation::new(id, value["provider"].as_str().unwrap_or_default());
     chat.name = value["name"].as_str().unwrap_or_default().to_owned();
     chat.changed = value["changed"].as_u64().unwrap_or(0);

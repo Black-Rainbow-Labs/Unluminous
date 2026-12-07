@@ -5249,6 +5249,29 @@ fn to_side_pane_shows_the_tickets_chat_in_the_agent_chat_pane_and_closes_the_mod
     assert_eq!(chat["tabs"]["tabs"][1]["ticket"], "task-1", "{chat}");
     harness.snapshot(shot("agent_chat_side_pane_ticket").as_str());
 
+    // `task-3297`: *"if I have agent tasks chat moved to new tab in agent chat, then press settings, nothing shows."*
+    // The gear and the clock left of the tabs open the pane's own dialog and card over the ticket's tab.
+    harness.get_by_label("Chat settings").click();
+    steady(&mut harness);
+    assert!(
+        harness.query_by_label("Close settings").is_some(),
+        "the Chat settings show over the ticket"
+    );
+    harness.get_by_label("Close settings").click();
+    steady(&mut harness);
+    assert!(harness.query_by_label("Close settings").is_none());
+    harness.get_by_label("Conversations").click();
+    steady(&mut harness);
+    let card = harness.get_by_label("Find a conversation").rect();
+    let pane = harness.state().plugin_pane_area_for("agent-chat/chat").expect("the pane");
+    assert!(
+        card.left() >= pane.left() && card.right() <= pane.right(),
+        "the history card is inside the pane: {card:?} in {pane:?}"
+    );
+    harness.key_press(egui::Key::Escape);
+    steady(&mut harness);
+    assert!(harness.query_by_label("Find a conversation").is_none(), "Escape puts the card away");
+
     // Closing the ticket's tab is going back.
     did(&mut harness, "plugins run agent-chat ticket off");
     steady(&mut harness);

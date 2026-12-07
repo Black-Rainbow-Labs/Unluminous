@@ -2818,7 +2818,13 @@ its own custom layout (same behavior as if they were open in different windows).
 - **Agent Chat's settings and history are round chips left of its tabs**, and the pane draws no header of its own
   while it has tabs. The history is a floating card (`components::agent_chat::history`) under the clock, grouped by
   day, with a search well. The tabs scroll sideways like the file tabs (`tabs::scrolled`).
-- **A ticket sent to the side pane is a tab**, with no `Back to My Chat` strip; closing the tab goes back.
+- **A ticket sent to the side pane is a tab**, with no `Back to My Chat` strip; closing the tab goes back. An ACP
+  ticket goes there too: its tab asks the board for the board's own conversation with `plugins run agent-tasks
+  acp-conversation <key> [revision]` five times a second (`TicketChat::from_the_board`), and the answer leaves the
+  conversation out while the revision is the same.
+- **The gear and the clock left of the tabs are the pane's**, so over a ticket's tab, whose chat is a mirror with
+  neither, the pane draws its own Chat settings and history card (`the_panes_own_overlays`). The history card is the
+  pane's width less a margin, up to 720 points, and runs down to the pane's foot (`history::placed`).
 - **The words on a tool card and a `Read N files` card can be picked** like a component's (`message::paint_the_pick`).
 - **A browser tab opens a `file://` address** (`BrowserLocation::parse`), and a refused address is said as a notice.
 

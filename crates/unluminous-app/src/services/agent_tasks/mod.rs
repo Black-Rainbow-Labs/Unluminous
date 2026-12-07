@@ -2952,17 +2952,22 @@ impl AgentTasks {
     pub fn to_the_side_pane(&mut self, key: &str) -> Result<Answer, String> {
         let task = self.by_key(key)?;
         let agent = self.agent_of(&task);
-        // The side pane follows a transcript and types into a terminal, and an ACP ticket has neither: its
-        // conversation is the board's own chat, in the ticket's Chat tab (`task-3297`).
-        if agent == Assignee::Acp {
-            return Err(format!(
-                "{key} is worked by an ACP agent, whose conversation stays in the ticket's Chat tab"
-            ));
-        }
-        if !ticket_chat::chat_is_readable(agent) {
+        // **An ACP ticket's conversation is the board's own chat** (`task-3297`), so the side pane's tab asks the board
+        // for it with `acp-conversation` rather than reading a transcript, and what is typed there goes to the same
+        // `send` and `escape` the ticket's Chat tab uses.
+        let acp = agent == Assignee::Acp;
+        if acp {
+            self.make_sure_an_acp_ticket_has_a_chat(&task)?;
+        } else if !ticket_chat::chat_is_readable(agent) {
             return Err(ticket_chat::why_the_chat_is_empty(agent));
         }
-        let session = task.session_id.clone().ok_or_else(|| {
+        let session = match acp {
+            true => Some(
+                task.session_id.clone().unwrap_or_else(|| acp_agents::conversation_for(task.id)),
+            ),
+            false => task.session_id.clone(),
+        }
+        .ok_or_else(|| {
             format!("{} has no conversation yet: `start` launches its agent", task.key)
         })?;
         let folder = self.working_folder(&task)?;
@@ -2974,6 +2979,7 @@ impl AgentTasks {
             "folder": folder.display().to_string(),
             "speaker": speaker,
             "agent": agent.name(),
+            "acp": acp,
         });
         let run = |command: &str, words: Option<String>| {
             let mut arguments = serde_json::Map::new();

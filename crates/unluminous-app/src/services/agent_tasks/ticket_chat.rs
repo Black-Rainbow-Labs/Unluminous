@@ -175,6 +175,9 @@ fn read_the_whole_transcript(
     Loaded { path, offset, partial, transcript, chat }
 }
 
+/// How often a tab showing an ACP ticket asks the board for its conversation, while no ask is out.
+const BOARD_EVERY: std::time::Duration = std::time::Duration::from_millis(200);
+
 /// The open ticket's conversation, read from its agent's transcript.
 pub struct TicketChat {
     pub task_id: i64,
@@ -201,6 +204,14 @@ pub struct TicketChat {
     read_once: bool,
     /// What the empty conversation says once the first read is in.
     empty: String,
+    /// Set for an ACP ticket, whose conversation is the board's own chat and is asked of the board rather than read
+    /// from a file (`task-3297`). See [`Self::ask_the_board`].
+    pub from_the_board: bool,
+    /// The revision of the board's conversation this chat last took, and when the board was last asked.
+    revision: String,
+    asked: Option<std::time::Instant>,
+    /// Whether an ask is out and not yet answered.
+    asking: bool,
 }
 
 impl std::fmt::Debug for TicketChat {
@@ -267,7 +278,64 @@ impl TicketChat {
             loading: None,
             read_once: false,
             empty,
+            from_the_board: false,
+            revision: String::new(),
+            asked: None,
+            asking: false,
         }
+    }
+
+    /// Whether it is time to ask the board for an ACP ticket's conversation again, and with which revision. Answers
+    /// the revision to send, and notes that an ask is out.
+    pub fn ask_the_board(&mut self, now: std::time::Instant) -> Option<String> {
+        let due = self.asked.is_none_or(|asked| now.duration_since(asked) >= BOARD_EVERY);
+        if !self.from_the_board || self.asking || !due {
+            return None;
+        }
+        self.asked = Some(now);
+        self.asking = true;
+        Some(self.revision.clone())
+    }
+
+    /// Take what the board answered `acp-conversation` with. Answers whether anything changed.
+    pub fn take_from_the_board(&mut self, answer: Result<&serde_json::Value, &str>) -> bool {
+        self.asking = false;
+        let value = match answer {
+            Ok(value) => value,
+            Err(problem) => {
+                self.chat.problem = Some(problem.to_owned());
+                return true;
+            }
+        };
+        if value["same"].as_bool() == Some(true) {
+            return false;
+        }
+        let first = !self.read_once;
+        self.read_once = true;
+        self.revision = value["revision"].as_str().unwrap_or_default().to_owned();
+        let id = value["id"].as_str().unwrap_or(&self.session).to_owned();
+        let conversation =
+            crate::services::agent_chat::store::from_json(&id, &value["conversation"]);
+        let before = self.chat.session().chat.messages.len();
+        let heard: Vec<String> = conversation.messages[before.min(conversation.messages.len())..]
+            .iter()
+            .filter(|message| message.role == unluminous_chat::model::Role::User)
+            .map(|message| message.text())
+            .collect();
+        let session = self.chat.mirrored();
+        session.chat = conversation;
+        session.follow(value["busy"].as_bool().unwrap_or(false));
+        // A line typed into the tab stops waiting once the board's chat has it.
+        for said in heard {
+            if self.chat.the_mirror_heard(&said) && !self.sent.is_empty() {
+                self.sent.remove(0);
+            }
+        }
+        self.chat.say_while_empty(&self.empty);
+        if first {
+            self.chat.ui.jump_to_bottom = true;
+        }
+        true
     }
 
     /// Whether the first read of the transcript is still going.
@@ -369,6 +437,10 @@ impl TicketChat {
     /// The first call starts the whole file reading on a thread, and this answers true until it is in, so the
     /// window keeps drawing and shows the conversation on the frame it arrives.
     pub fn follow(&mut self, running: bool, now: std::time::Instant) -> bool {
+        // An ACP ticket's conversation arrives from the board, through `take_from_the_board`.
+        if self.from_the_board {
+            return false;
+        }
         if !self.read_once {
             self.read_the_first_time();
             if !self.read_once {

@@ -92,6 +92,29 @@ impl AgentTasks {
         Ok(())
     }
 
+    /// An ACP ticket's conversation as data, for the Agent-Chat tab that shows it: the conversation, whether a turn
+    /// is running, and a revision that moves whenever either changes. Given the revision the asker already has, the
+    /// conversation is left out when nothing changed, because the side pane asks five times a second (`task-3297`).
+    pub fn acp_conversation(&mut self, task: &Task, known: &str) -> Result<Answer, String> {
+        if self.agent_of(task) != Assignee::Acp {
+            return Err(format!("{} is not worked by an ACP agent", task.key));
+        }
+        self.make_sure_an_acp_ticket_has_a_chat(task)?;
+        let one = self.acp_for(task.id).ok_or_else(|| format!("{} has no chat", task.key))?;
+        let busy = one.chat.is_answering();
+        let revision = revision_of(&one.chat, busy);
+        if revision == known {
+            return Ok(Answer::nothing().with(json!({ "revision": revision, "same": true })));
+        }
+        let conversation = crate::services::agent_chat::store::to_json(one.chat.chat());
+        Ok(Answer::nothing().with(json!({
+            "revision": revision,
+            "busy": busy,
+            "id": one.chat.chat().id,
+            "conversation": conversation,
+        })))
+    }
+
     /// The `acp` endpoint a ticket names, or the board's own when it names none, refused when it is not an `acp` one.
     fn acp_endpoint_of(&self, task: &Task) -> Result<String, String> {
         let named = task.endpoint.clone().or_else(|| self.default_assignee().1);
@@ -349,6 +372,21 @@ impl AgentTasks {
 }
 
 /// How many messages a chat has and how long its last one is, which moves whenever the agent says anything.
+/// A short value that changes whenever what a ticket's ACP chat shows changes: a message, a word of the last one, a
+/// tool call or its answer, the thinking, or whether a turn runs.
+fn revision_of(chat: &AgentChat, busy: bool) -> String {
+    let messages = &chat.chat().messages;
+    let last = messages.last().map_or((0, 0, 0), |message| {
+        let answered = message.tools.iter().filter(|tool| tool.answer.is_some()).count();
+        (
+            message.text().len() + message.thinking.len(),
+            message.tools.len(),
+            answered + usize::from(message.failure.is_some()),
+        )
+    });
+    format!("{}:{}:{}:{}:{}", messages.len(), last.0, last.1, last.2, u8::from(busy))
+}
+
 fn seen_in(chat: &AgentChat) -> (usize, usize) {
     let messages = &chat.chat().messages;
     let last =
@@ -476,11 +514,74 @@ mod tests {
         assert_eq!(messages.last().expect("a message")["role"], "assistant", "{words}");
         let answers = messages.iter().filter(|one| one["role"] == "assistant").count();
         assert_eq!(answers, 2, "the stopped turn has no answer and the third one has: {words}");
-        // The terminal verbs say there is no terminal, and the side pane is refused.
+        // The terminal verbs say there is no terminal.
         assert!(board.command_now("terminal", &["task-1".to_owned()]).is_err());
-        assert!(board.to_the_side_pane("task-1").is_err());
         board.command_now("stop", &["task-1".to_owned()]).expect("stopped");
         assert!(board.acp_for(1).is_none());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// `task-3297`: *"there is no send to chat button for Umbra tasks in agent tasks, so that the chat is in Agent Chat
+    /// tab."* `To Side Pane` takes an ACP ticket, and the side pane's tab follows the board's own conversation through
+    /// `acp-conversation`, which answers only a revision while nothing has changed.
+    #[test]
+    fn an_acp_tickets_conversation_follows_it_into_the_side_pane() {
+        if !node_runs() {
+            eprintln!("node is not on this machine, so the stand-in ACP agent cannot run");
+            return;
+        }
+        let (mut board, root) = a_board("side-pane", 50);
+        board.command_now("new-task", &["Fix".to_owned(), "it".to_owned()]).expect("made");
+        board.command_now("start", &["task-1".to_owned()]).expect("started");
+        until(&mut board, |board| !board.agent_is_running(1));
+        board.to_the_side_pane("task-1").expect("an ACP ticket goes to the side pane");
+        let words = UiProvider::asking(&mut board)
+            .into_iter()
+            .find_map(|request| match request {
+                Request::RunCommand { arguments, .. } if arguments["command"] == "ticket" => {
+                    arguments["arguments"].as_str().map(str::to_owned)
+                }
+                _ => None,
+            })
+            .expect("the ticket is sent to Agent-Chat");
+        assert!(words.contains("\"acp\":true"), "{words}");
+        let mut pane = AgentChat::new();
+        UiProvider::command(&mut pane, "ticket", &[words]).expect("shown");
+        let heard = |pane: &AgentChat| {
+            pane.ticket.as_ref().is_some_and(|ticket| {
+                ticket
+                    .chat
+                    .chat
+                    .chat()
+                    .messages
+                    .iter()
+                    .any(|one| one.text().contains("turn 1 heard"))
+            })
+        };
+        let mut sames = 0;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !heard(&pane) || sames == 0 {
+            assert!(std::time::Instant::now() < deadline, "the pane never had the conversation");
+            UiProvider::catch_up(&mut pane);
+            for request in UiProvider::asking(&mut pane) {
+                let Request::RunCommand { id, arguments, .. } = request else { continue };
+                if arguments["command"] != "acp-conversation" {
+                    continue;
+                }
+                let said: Vec<String> = arguments["arguments"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .split(' ')
+                    .map(str::to_owned)
+                    .collect();
+                let answer = board.command_now("acp-conversation", &said).map(|one| one.value);
+                if answer.as_ref().is_ok_and(|value| value["same"] == true) {
+                    sames += 1;
+                }
+                UiProvider::answered(&mut pane, &id, answer);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
         let _ = std::fs::remove_dir_all(root);
     }
 }

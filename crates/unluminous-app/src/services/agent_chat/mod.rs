@@ -889,6 +889,9 @@ pub struct SidePaneTicket {
 /// The id a request sent on behalf of a ticket in the side pane carries, so its answer is not taken for a tool's.
 const FOR_A_TICKET: &str = "side-pane-ticket-";
 
+/// The id the side pane asks the board for an ACP ticket's conversation with (`task-3297`).
+const FROM_THE_BOARD: &str = "side-pane-acp-";
+
 /// The id the Settings page's `Other folder...` asks the window's folder picker with. `task-2270`.
 pub const PICK_FOLDER: &str = "pick-folder:";
 
@@ -1403,6 +1406,7 @@ impl AgentChat {
             self.folder.as_deref(),
         );
         let mut chat = chat;
+        chat.from_the_board = said["acp"].as_bool() == Some(true);
         // Dictated into through the pane, which hands its words on (`AgentChat::hear`).
         chat.chat.voice_into = None;
         self.ticket = Some(Box::new(SidePaneTicket {
@@ -1424,6 +1428,22 @@ impl AgentChat {
         let Some(ticket) = self.ticket.as_mut() else { return false };
         let now = std::time::Instant::now();
         let mut changed = ticket.chat.follow(true, now);
+        // An ACP ticket's conversation is asked of the board (`task-3297`).
+        if let Some(revision) = ticket.chat.ask_the_board(now) {
+            self.ticket_requests += 1;
+            let mut arguments = serde_json::Map::new();
+            arguments.insert("id".to_owned(), serde_json::json!("agent-tasks"));
+            arguments.insert("command".to_owned(), serde_json::json!("acp-conversation"));
+            arguments.insert(
+                "arguments".to_owned(),
+                serde_json::json!(format!("{} {revision}", ticket.key).trim_end()),
+            );
+            self.asking.push(Request::RunCommand {
+                id: format!("{FROM_THE_BOARD}{}", self.ticket_requests),
+                command: "plugins.run".to_owned(),
+                arguments,
+            });
+        }
         for ask in ticket.chat.chat.take_what_the_mirror_asked() {
             changed = true;
             let (command, words) = match ask {
@@ -3199,6 +3219,17 @@ impl AgentChat {
         }
         // What the board said about words typed for a ticket in this pane. A refusal is shown where the person
         // typed, as the modal's own Chat tab shows one.
+        if id.starts_with(FROM_THE_BOARD) {
+            if let Some(ticket) = self.ticket.as_mut() {
+                let answer = answer.as_ref().map_err(String::as_str);
+                if ticket.chat.take_from_the_board(answer) {
+                    if let Some(wake) = &self.wake {
+                        wake();
+                    }
+                }
+            }
+            return;
+        }
         if id.starts_with(FOR_A_TICKET) {
             if let (Err(problem), Some(ticket)) = (answer, self.ticket.as_mut()) {
                 ticket.chat.chat.problem = Some(problem);

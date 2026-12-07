@@ -404,6 +404,12 @@ fn ticket_display(
         })(),
         // What the ticket modal's Chat tab shows, read back as data (`task-2261`): the agent's own transcript,
         // the newest `count` messages, twenty when no count is given.
+        // An ACP ticket's conversation as the board's chat holds it, for the side pane's tab that shows it
+        // (`task-3297`). With the revision the pane last had, nothing but the revision comes back when it is the same.
+        "acp-conversation" => (|| {
+            let task = tasks.by_key(argument(0))?;
+            tasks.acp_conversation(&task, argument(1))
+        })(),
         "chat" => (|| {
             let task = tasks.by_key(argument(0))?;
             let count = argument(1).parse::<usize>().unwrap_or(20).max(1);

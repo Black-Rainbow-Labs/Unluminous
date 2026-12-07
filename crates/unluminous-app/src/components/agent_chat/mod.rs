@@ -179,8 +179,9 @@ pub fn ticket_pane(chat: &mut AgentChat, ui: &mut egui::Ui, look: &Look<'_>) -> 
                 .id_salt(("agent-chat-side-pane-ticket", ticket.chat.task_id)),
         );
         child.set_clip_rect(below.intersect(ui.clip_rect()));
-        let requests = pane(&mut ticket.chat.chat, &mut child, look);
+        let mut requests = pane(&mut ticket.chat.chat, &mut child, look);
         chat.ticket = Some(ticket);
+        requests.extend(the_panes_own_overlays(chat, ui, look, area));
         return requests;
     }
     let strip = Rect::from_min_size(
@@ -235,6 +236,36 @@ pub fn ticket_pane(chat: &mut AgentChat, ui: &mut egui::Ui, look: &Look<'_>) -> 
         (false, _) => chat.ticket = Some(ticket),
     }
     requests
+}
+
+/// The Chat settings dialog and the history card of the pane itself, drawn over a ticket's tab.
+///
+/// The gear and the clock left of the tabs belong to the pane, and a ticket's tab draws the ticket's chat, which is a
+/// mirror with neither. So with a ticket's tab showing, the gear and the clock opened nothing (`task-3297`: *"if I
+/// have agent tasks chat moved to new tab in agent chat, then press settings, nothing shows"*). They are drawn here
+/// from the pane's own state, over the ticket's conversation.
+fn the_panes_own_overlays(
+    chat: &mut AgentChat,
+    ui: &mut egui::Ui,
+    look: &Look<'_>,
+    area: Rect,
+) -> Vec<Request> {
+    if !chat.ui.history_open && !chat.ui.settings_open {
+        return Vec::new();
+    }
+    let mut acts = Vec::new();
+    {
+        let mut parts = chat.parts();
+        if parts.state.history_open {
+            let bounds = in_the_window(ui, area);
+            acts.extend(history_dropdown(&mut parts, ui, bounds));
+        }
+        if parts.state.settings_open {
+            acts.extend(settings(&mut parts, ui, look, area));
+        }
+        kit::end_frame(parts.state);
+    }
+    apply(chat, acts)
 }
 
 /// Whether the primary button went down this frame somewhere that is not this pane.
@@ -362,7 +393,8 @@ fn surface(mut parts: Parts<'_>, ui: &mut egui::Ui, look: &Look<'_>, area: Rect)
     // **The history is a card that drops from its clock button** over the window (`task-3297`), so the
     // conversation stays where it was under it.
     if parts.state.history_open && parts.mirror.is_none() {
-        acts.extend(history_dropdown(&mut parts, ui));
+        let bounds = in_the_window(ui, area);
+        acts.extend(history_dropdown(&mut parts, ui, bounds));
     }
     if let Some((card, stacked)) = card {
         let asking = parts.session.asking.clone();
@@ -1508,7 +1540,7 @@ fn rows_of<'a>(
 }
 
 /// The conversation history card, hung from whichever clock button opened it (`task-3297`). See [`history`].
-fn history_dropdown(parts: &mut Parts<'_>, ui: &mut egui::Ui) -> Vec<Act> {
+fn history_dropdown(parts: &mut Parts<'_>, ui: &mut egui::Ui, bounds: Rect) -> Vec<Act> {
     let Some(anchor) = parts.state.history_anchor else {
         return Vec::new();
     };
@@ -1527,6 +1559,7 @@ fn history_dropdown(parts: &mut Parts<'_>, ui: &mut egui::Ui) -> Vec<Act> {
     let outcome = history::show(
         ui.ctx(),
         anchor,
+        bounds,
         &mut parts.state.history,
         &rows,
         &lines,
@@ -1601,8 +1634,14 @@ fn apply(chat: &mut AgentChat, acts: Vec<Act>) -> Vec<Request> {
             // A conversation already open in another tab is shown there rather than opened twice (`task-3233`).
             Act::Open(id) => {
                 chat.ui.history_open = false;
+                // A conversation chosen while a ticket's tab shows opens in a tab of its own, so the ticket's tab
+                // keeps the ticket.
                 let opened = match chat.tab_with_the_conversation(&id) {
                     Some(index) => chat.show_tab(index),
+                    None if chat.ticket.is_some() && chat.tab_strip => {
+                        chat.new_tab();
+                        chat.open_conversation(&id)
+                    }
                     None => chat.open_conversation(&id),
                 };
                 if let Err(problem) = opened {

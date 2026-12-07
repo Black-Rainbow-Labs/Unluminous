@@ -1019,7 +1019,9 @@ fn main_column(
         let tab = board.agent_tab_for(task);
         // `To Side Pane`, before the tabs while the Chat tab shows a conversation (`task-2269`): the same agent and the
         // same conversation in the Agent-Chat side pane, with the modal closed so the files can be seen beside it.
-        if tab == AgentTab::Chat && board.ticket_chat.is_some() {
+        if tab == AgentTab::Chat
+            && (board.ticket_chat.is_some() || board.acp_for(task.id).is_some())
+        {
             let pill = rux::components::PillButton::new(TO_SIDE_PANE).mark(Icon::ArrowRight);
             let width = pill.measure(rux).x;
             let at = Rect::from_center_size(

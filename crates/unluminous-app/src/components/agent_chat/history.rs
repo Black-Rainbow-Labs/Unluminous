@@ -27,8 +27,12 @@ use crate::components::{modal, settings_kit as kit};
 use crate::services::agent_chat::store::Summary;
 use crate::services::agent_chat::HistoryDropdown;
 
-/// How wide the card is, at most.
-pub const WIDTH: f32 = 420.0;
+/// How wide the card is, at most. It is the pane's width less [`MARGIN`] on each side up to this
+/// (`task-3297`: *"the conversation history dropdown should be longer and wider, never exceeding the container of agent
+/// chat pane"*).
+pub const WIDTH: f32 = 720.0;
+/// How far the card keeps from each edge of the pane.
+const MARGIN: f32 = 8.0;
 const PAD: f32 = 16.0;
 const HEADING: f32 = 24.0;
 const SEARCH: f32 = 38.0;
@@ -37,8 +41,6 @@ const RADIUS: f32 = 24.0;
 const ROW: f32 = 54.0;
 /// A day heading inside the list.
 const DAY: f32 = 28.0;
-/// The most the list grows to before it scrolls.
-const LIST_MOST: f32 = 420.0;
 /// The trash chip on the row under the pointer.
 const TRASH: f32 = 28.0;
 
@@ -143,7 +145,7 @@ pub fn rows(
     (rows, lines)
 }
 
-/// How tall the list is for these lines, before it is cut to [`LIST_MOST`].
+/// How tall the list is for these lines, before it is cut to the room under the clock in the pane.
 fn list_height(lines: &[Line]) -> f32 {
     let drawn: f32 = lines
         .iter()
@@ -152,7 +154,7 @@ fn list_height(lines: &[Line]) -> f32 {
             Line::Row(_) => ROW,
         })
         .sum();
-    (drawn.max(ROW) + 12.0).min(LIST_MOST)
+    drawn.max(ROW) + 12.0
 }
 
 /// The first second of today in the machine's own time zone, from the time now.
@@ -160,6 +162,22 @@ pub fn start_of_today(now: u64) -> u64 {
     let time = crate::services::clock::time_of_day();
     let since = u64::from(time.hour) * 3_600 + u64::from(time.minute) * 60 + u64::from(time.second);
     now.saturating_sub(since)
+}
+
+/// Where the card goes: under the clock, inside `bounds` (the pane, in the window's points), as wide as the pane
+/// less a margin up to [`WIDTH`], and as tall as its rows down to the pane's foot, scrolling past that.
+/// @param anchor - the clock button the card hangs from
+/// @param bounds - the pane the card must stay inside
+/// @param list - how tall the list of conversations wants to be
+pub fn placed(anchor: Rect, bounds: Rect, list: f32) -> Rect {
+    let width = WIDTH.min(bounds.width() - MARGIN * 2.0).max(1.0);
+    let top = (anchor.bottom() + 8.0).max(bounds.top() + MARGIN);
+    let wanted = PAD + HEADING + GAP + SEARCH + GAP + list + PAD;
+    let shortest = PAD + HEADING + GAP + SEARCH + GAP + ROW + 12.0 + PAD;
+    let room = bounds.bottom() - MARGIN - top;
+    let height = wanted.min(room).max(shortest.min(room.max(1.0)));
+    let left = anchor.left().min(bounds.right() - MARGIN - width).max(bounds.left() + MARGIN);
+    Rect::from_min_size(Pos2::new(left, top), Vec2::new(width, height))
 }
 
 /// Draw the card under `anchor` and report what was asked for.
@@ -172,6 +190,7 @@ pub fn start_of_today(now: u64) -> u64 {
 pub fn show(
     ctx: &egui::Context,
     anchor: Rect,
+    bounds: Rect,
     state: &mut HistoryDropdown,
     rows: &[Row],
     lines: &[Line],
@@ -194,14 +213,7 @@ pub fn show(
     }
     state.highlighted = state.highlighted.min(rows.len().saturating_sub(1));
 
-    let screen = ctx.content_rect();
-    let width = WIDTH.min(screen.width() - 24.0).max(260.0);
-    let top = anchor.bottom() + 8.0;
-    let wanted = PAD + HEADING + GAP + SEARCH + GAP + list_height(lines) + PAD;
-    let shortest = PAD + HEADING + GAP + SEARCH + GAP + ROW + 12.0 + PAD;
-    let height = wanted.min(screen.bottom() - top - 12.0).max(shortest);
-    let left = anchor.left().min(screen.right() - width - 12.0).max(screen.left() + 12.0);
-    let card = Rect::from_min_size(Pos2::new(left, top), Vec2::new(width, height));
+    let card = placed(anchor, bounds.intersect(ctx.content_rect()), list_height(lines));
     egui::Area::new(egui::Id::new("unluminous-agent-chat-history"))
         .order(egui::Order::Foreground)
         .fixed_pos(card.min)
@@ -557,5 +569,25 @@ mod tests {
 
     fn rows_for(history: &[Summary], filter: &str, today: u64) -> (Vec<Row>, Vec<Line>) {
         rows(history, filter, "", &[], today, today)
+    }
+
+    /// `task-3297`: *"the conversation history dropdown should be longer and wider, never exceeding the container of
+    /// agent chat pane."* The card takes the pane's width less its margins up to [`WIDTH`], runs down to the pane's
+    /// foot when it has the rows, and never leaves the pane, however narrow or short it is.
+    #[test]
+    fn the_card_fills_the_pane_and_never_leaves_it() {
+        let clock = Rect::from_min_size(Pos2::new(1020.0, 40.0), Vec2::splat(30.0));
+        let pane = Rect::from_min_max(Pos2::new(1000.0, 40.0), Pos2::new(1500.0, 900.0));
+        let card = placed(clock, pane, 5_000.0);
+        assert_eq!(card.width(), 500.0 - MARGIN * 2.0);
+        assert_eq!(card.bottom(), pane.bottom() - MARGIN, "as long as the pane lets it be");
+        assert!(pane.contains_rect(card), "{card:?}");
+        let wide = Rect::from_min_max(Pos2::new(0.0, 40.0), Pos2::new(1600.0, 900.0));
+        assert_eq!(placed(clock, wide, 100.0).width(), WIDTH);
+        for (width, height) in [(200.0, 120.0), (90.0, 400.0), (400.0, 60.0)] {
+            let small = Rect::from_min_size(Pos2::new(1000.0, 40.0), Vec2::new(width, height));
+            let card = placed(clock, small, 5_000.0);
+            assert!(small.contains_rect(card), "{width} by {height}: {card:?}");
+        }
     }
 }
