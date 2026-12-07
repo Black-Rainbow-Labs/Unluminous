@@ -6,6 +6,13 @@ Written by `tools/changelog.mjs` from the git history, and rewritten by `tools/r
 `tools/release.sh` on every release, so it cannot fall behind. One line per ticket; the version
 bumps the release script makes are left out, because they are the boundaries rather than the work.
 
+## 1.36.5 — 2026-12-07
+
+- Chat tabs scroll, settings and history left of the tabs, history card, pickable tool cards, file addresses in browser tabs (`task-3297`)
+- An ACP endpoint such as Umbra can be a ticket's agent, worked as turns of a chat the board owns; the history hangs from the clock left of the chat tabs (`task-3297`)
+- Clippy (`task-3297`)
+- The glass chat and the docking pictures show the new chat header (`task-3297`)
+
 ## 1.36.4 — 2026-12-05
 
 - A narrow notebook toolbar leaves buttons off in order and keeps the kernel picker; the cell's buttons stay inside the cell (`task-3245`)
