@@ -6,6 +6,10 @@ Written by `tools/changelog.mjs` from the git history, and rewritten by `tools/r
 `tools/release.sh` on every release, so it cannot fall behind. One line per ticket; the version
 bumps the release script makes are left out, because they are the boundaries rather than the work.
 
+## 1.36.6 — 2026-12-07
+
+- To Side Pane for an Umbra ticket follows the board's conversation in a tab; the chat's settings and history open over a ticket's tab, and the history card fills the pane (`task-3297`)
+
 ## 1.36.5 — 2026-12-07
 
 - Chat tabs scroll, settings and history left of the tabs, history card, pickable tool cards, file addresses in browser tabs (`task-3297`)
