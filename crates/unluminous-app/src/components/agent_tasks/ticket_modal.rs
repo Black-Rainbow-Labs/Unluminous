@@ -562,7 +562,7 @@ fn budget(board: &AgentTasks, _rux: &rux::Rux<'_>, area: Rect, task: &Task, new:
         true => (list(rows.min(5.0)), list(rows.min(1.0))),
         false => (0.0, 0.0),
     };
-    let chatting = board.agent_tab_for(task) == AgentTab::Chat && board.ticket_chat.is_some();
+    let chatting = board.agent_tab_for(task) == AgentTab::Chat && board.has_a_chat_for(task.id);
     let live = board.terminal_for(task.id).is_some() || chatting;
     let terminal_open = !board.terminal_shut;
     let (share, smallest, largest) = match chatting {
@@ -975,8 +975,7 @@ fn main_column(
     if !new {
         let tab = board.agent_tab_for(task);
         let live = board.terminal_for(task.id).is_some();
-        let attached =
-            board.terminal_for(task.id).is_some_and(|terminal| terminal.session.is_running());
+        let attached = board.agent_is_running(task.id);
         let title = match attached {
             true => format!("Agent \u{b7} live \u{b7} {}", task.key),
             false => "Agent".to_owned(),
@@ -1009,7 +1008,11 @@ fn main_column(
             theme.ink.i500,
         );
         // The two tabs, at the right hand end of the heading row, which is where a section's controls go.
-        let (chosen, tabs_left) = agent_tabs(rux, Pos2::new(area.max.x, disc.center().y), tab);
+        // An ACP ticket has no terminal, so it has only its Chat and no tabs to choose between (`task-3297`).
+        let (chosen, tabs_left) = match board.agent_of(task) == Assignee::Acp {
+            true => (None, area.max.x),
+            false => agent_tabs(rux, Pos2::new(area.max.x, disc.center().y), tab),
+        };
         if let Some(chosen) = chosen {
             board.agent_tab = Some(chosen);
         }
@@ -1033,7 +1036,7 @@ fn main_column(
             }
         }
         pen += TODO_HEAD + LABEL_GAP;
-        let chatting = tab == AgentTab::Chat && board.ticket_chat.is_some();
+        let chatting = tab == AgentTab::Chat && board.has_a_chat_for(task.id);
         let shown = live || chatting;
         if open && budget.terminal > 24.0 {
             let at = Rect::from_min_size(
@@ -1244,10 +1247,21 @@ fn agent_chat(
     look: &Look<'_>,
     at: Rect,
 ) -> Vec<Request> {
+    let inside = at.shrink2(Vec2::new(2.0, 4.0));
+    // **An ACP ticket's chat is the board's own** (`task-3297`): a real conversation with its agent, so what is
+    // typed into it is a turn and Stop stops the turn.
+    if let Some(task_id) = board.detail().task.as_ref().map(|task| task.id) {
+        if let Some(one) = board.acp_for_mut(task_id) {
+            let mut child = rux.ui.new_child(
+                egui::UiBuilder::new().max_rect(inside).id_salt(("agent-tasks-acp-chat", task_id)),
+            );
+            child.set_clip_rect(inside.intersect(rux.ui.clip_rect()));
+            return crate::components::agent_chat::pane(&mut one.chat, &mut child, look);
+        }
+    }
     let Some(mut chat) = board.ticket_chat.take() else {
         return Vec::new();
     };
-    let inside = at.shrink2(Vec2::new(2.0, 4.0));
     let mut child = rux.ui.new_child(
         egui::UiBuilder::new().max_rect(inside).id_salt(("agent-tasks-ticket-chat", chat.task_id)),
     );
@@ -1715,8 +1729,7 @@ fn field_column(
     // At the top, where somebody opening a ticket to start an agent looks first. A ticket with an agent already
     // running offers `Stop`. A new one has its `Start Work` at the foot of the card instead.
     if !new {
-        let attached =
-            board.terminal_for(task.id).is_some_and(|terminal| terminal.session.is_running());
+        let attached = board.agent_is_running(task.id);
         let (label, command, icon) = match () {
             _ if attached => ("Stop", "stop", Icon::Pause),
             _ if task.session_id.is_none() => ("Start Work", "start", Icon::Play),

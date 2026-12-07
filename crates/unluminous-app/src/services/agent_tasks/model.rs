@@ -123,12 +123,22 @@ pub enum Assignee {
     Codex,
     OpenCode,
     Pi,
+    /// An agent spoken to through the Agent Client Protocol (`task-3297`), such as Umbra. Which agent is
+    /// [`Task::endpoint`]. It runs with no terminal: the board holds a chat for the ticket and each line typed to the
+    /// agent is a turn of that chat.
+    Acp,
     Human,
 }
 
 impl Assignee {
-    pub const ALL: [Assignee; 5] =
-        [Assignee::Claude, Assignee::Codex, Assignee::OpenCode, Assignee::Pi, Assignee::Human];
+    pub const ALL: [Assignee; 6] = [
+        Assignee::Claude,
+        Assignee::Codex,
+        Assignee::OpenCode,
+        Assignee::Pi,
+        Assignee::Acp,
+        Assignee::Human,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -136,18 +146,20 @@ impl Assignee {
             Assignee::Codex => "codex",
             Assignee::OpenCode => "opencode",
             Assignee::Pi => "pi",
+            Assignee::Acp => "acp",
             Assignee::Human => "human",
         }
     }
 
-    /// The kind of agent an AI endpoint runs, or `None` for an endpoint that sends to an address, which
-    /// cannot be launched in a terminal.
+    /// The kind of agent an AI endpoint runs, or `None` for an endpoint that sends to an address, which runs no
+    /// agent on this machine. An `acp` endpoint runs its program here and is spoken to without a terminal.
     pub fn of_wire(wire: unluminous_chat::Wire) -> Option<Assignee> {
         match wire {
             unluminous_chat::Wire::ClaudeCli => Some(Assignee::Claude),
             unluminous_chat::Wire::CodexCli => Some(Assignee::Codex),
             unluminous_chat::Wire::OpenCodeCli => Some(Assignee::OpenCode),
             unluminous_chat::Wire::PiCli => Some(Assignee::Pi),
+            unluminous_chat::Wire::Acp => Some(Assignee::Acp),
             _ => None,
         }
     }
@@ -159,6 +171,7 @@ impl Assignee {
             Assignee::Codex => Author::Codex,
             Assignee::OpenCode => Author::OpenCode,
             Assignee::Pi => Author::Pi,
+            Assignee::Acp => Author::Acp,
             Assignee::Human => Author::Human,
         }
     }
@@ -174,6 +187,11 @@ impl Assignee {
     pub fn is_an_agent(self) -> bool {
         !matches!(self, Assignee::Human)
     }
+
+    /// True for an agent that runs in a terminal the board starts, which is every agent but an ACP one.
+    pub fn runs_in_a_terminal(self) -> bool {
+        self.is_an_agent() && self != Assignee::Acp
+    }
 }
 
 /// Who wrote a comment.
@@ -185,17 +203,20 @@ pub enum Author {
     Codex,
     OpenCode,
     Pi,
+    /// An agent spoken to through the Agent Client Protocol (`task-3297`).
+    Acp,
     /// The board itself: the watchdog's first strike, and a reclaim.
     System,
 }
 
 impl Author {
-    pub const ALL: [Author; 6] = [
+    pub const ALL: [Author; 7] = [
         Author::Human,
         Author::Claude,
         Author::Codex,
         Author::OpenCode,
         Author::Pi,
+        Author::Acp,
         Author::System,
     ];
 
@@ -206,6 +227,7 @@ impl Author {
             Author::Codex => "codex",
             Author::OpenCode => "opencode",
             Author::Pi => "pi",
+            Author::Acp => "acp",
             Author::System => "system",
         }
     }

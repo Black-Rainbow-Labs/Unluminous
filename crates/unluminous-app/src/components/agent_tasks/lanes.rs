@@ -80,8 +80,8 @@ fn shown_title(board: &AgentTasks, task: &Task) -> String {
 /// What the window knows about a ticket that its row does not: whether its agent is running here, and
 /// whether Start would do anything.
 fn live_for(board: &AgentTasks, task: &Task) -> Live {
-    let attached =
-        board.terminal_for(task.id).is_some_and(|terminal| terminal.session.is_running());
+    // A terminal that is running, or an ACP agent's turn (`task-3297`).
+    let attached = board.agent_is_running(task.id);
     Live {
         attached,
         // task-3135: a ticket in Agent Done is finished, so its card offers play even while the agent's terminal

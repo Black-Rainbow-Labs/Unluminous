@@ -663,8 +663,9 @@ fn task_commands(
             // running, which is the case of an agent moving its own ticket: a person's drag goes through
             // `move_card` and is not second guessed.
             let anyway = arguments.iter().any(|word| word == "anyway" || word == "--force");
-            let running =
-                tasks.terminal_for(task.id).is_some_and(|terminal| terminal.session.is_running());
+            // A turn of an ACP agent's chat counts as running, because that agent moves its ticket from inside a
+            // turn (`task-3297`).
+            let running = tasks.agent_is_running(task.id);
             if status == Status::AgentDone {
                 let todos = tasks.store()?.todos(task.id)?;
                 if let Some(refusal) = open_todos_refusal(&task.key, &todos, running, anyway) {
@@ -934,6 +935,12 @@ fn agent_commands(
         "terminal" => (|| {
             let task = tasks.by_key(argument(0))?;
             let tail = argument(1).parse::<usize>().ok();
+            if tasks.agent_of(&task) == super::model::Assignee::Acp {
+                return Err(format!(
+                    "{} is worked by an ACP agent, which has no terminal: `chat {}` reads its conversation",
+                    task.key, task.key
+                ));
+            }
             let Some(terminal) = tasks.terminal_for(task.id) else {
                 return Ok(Answer::said(format!("{} has no terminal", task.key))
                     .with(json!({"task": task.key, "terminal": false})));
@@ -986,6 +993,10 @@ fn agent_commands(
         "to-side-pane" => tasks.to_the_side_pane(argument(0)),
         "interrupt" => (|| {
             let task = tasks.by_key(argument(0))?;
+            if tasks.acp_for(task.id).is_some() {
+                tasks.stop_an_acp_turn(task.id)?;
+                return Ok(Answer::said(format!("interrupted {}", task.key)));
+            }
             let viewing =
                 tasks.terminal_for(task.id).is_some_and(|terminal| terminal.session.is_running());
             if tasks.service_board().is_some() && !viewing {
@@ -999,6 +1010,13 @@ fn agent_commands(
         })(),
         "stop" => (|| {
             let task = tasks.by_key(argument(0))?;
+            if tasks.acp_for(task.id).is_some() {
+                tasks.retire_an_acp_agent(task.id);
+                return Ok(Answer::said(format!(
+                    "{}'s agent was stopped. Its conversation is kept, and play carries it on",
+                    task.key
+                )));
+            }
             let had = tasks.terminals.iter().any(|terminal| terminal.task_id == task.id);
             tasks.terminals.retain(|terminal| terminal.task_id != task.id);
             match had {

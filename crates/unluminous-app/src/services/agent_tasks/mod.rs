@@ -19,6 +19,7 @@
 //! way `symbols::Hover` keeps it. [`AgentTasks::refresh`] is the one place a read happens, so there is
 //! no second path that could start reading per frame by accident.
 
+mod acp_agents;
 mod board_store;
 mod configuration;
 mod service;
@@ -619,6 +620,9 @@ pub struct AgentTasks {
     pub terminal_focused: bool,
     /// A terminal for each ticket that has one, keyed by ticket id.
     terminals: Vec<TicketTerminal>,
+    /// The chat of each ticket whose agent speaks the Agent Client Protocol and has one in this window
+    /// (`task-3297`). See [`acp_agents`].
+    acp_agents: Vec<acp_agents::AcpAgent>,
     /// How a terminal asks the window to draw again, handed over when the provider is opened.
     ///
     /// `None` in a test, where nothing is drawing and a waker that does nothing is the right waker.
@@ -1175,7 +1179,7 @@ impl AgentTasks {
         let found = match agent {
             // Pi carries a session on with the flag that made it, so the id on the ticket is the one it answers
             // to (`task-2302`).
-            Assignee::Claude | Assignee::Pi => return Some(recorded),
+            Assignee::Claude | Assignee::Pi | Assignee::Acp => return Some(recorded),
             Assignee::Human => return None,
             Assignee::Codex => {
                 let home = native_session::codex_home()?;
@@ -1236,6 +1240,12 @@ impl AgentTasks {
             // agent without somebody opening the detail and changing the assignee by hand.
             false => self.default_assignee(),
         };
+        // **An ACP agent is a chat the board holds**, with no terminal and no command line (`task-3297`).
+        if agent == Assignee::Acp {
+            let mut task = task.clone();
+            task.endpoint = endpoint.clone();
+            return self.start_an_acp_ticket(&task);
+        }
         let folder = self.working_folder(&task)?;
         // A ticket that already has a session is already being worked, and starting it again would be a
         // second agent on one ticket. Which of the two things a person meant is not a guess: `Resume
@@ -1319,6 +1329,10 @@ impl AgentTasks {
     /// What the buttons the Chat tab draws over a waiting menu do, and the `choice` command (`task-2263`).
     pub fn answer_a_choice(&mut self, key: &str, option: &str) -> Result<Answer, String> {
         let task = self.by_key(key)?;
+        // An ACP agent asks through the protocol rather than a menu on a screen (`task-3297`).
+        if self.acp_for(task.id).is_some() {
+            return self.answer_an_acp_question(&task, option);
+        }
         let terminal = self
             .terminals
             .iter_mut()
@@ -1380,6 +1394,9 @@ impl AgentTasks {
             true => task.assignee,
             false => return Err(format!("{key} is assigned to a person, so there is no session")),
         };
+        if agent == Assignee::Acp {
+            return self.resume_an_acp_ticket(&task);
+        }
         if task.session_id.is_none() {
             return Err(format!("{key} has never had a session, so there is nothing to resume"));
         }
@@ -1450,6 +1467,9 @@ impl AgentTasks {
         let task = self.by_key(key)?;
         if self.service_board().is_some() {
             return self.send_on_the_service(&task, line);
+        }
+        if self.agent_of(&task) == Assignee::Acp {
+            return self.send_to_an_acp_ticket(&task, line);
         }
         // **Running**, not merely present. Typing at a session that has exited wrote into a closed pipe and
         // reported `sent`, which is the one thing a send must never do.
@@ -2136,6 +2156,8 @@ impl AgentTasks {
         if let Some(endpoint) = self.endpoints.iter().find(|endpoint| endpoint.name == name) {
             return match Assignee::of_wire(endpoint.wire) {
                 Some(kind) => Ok((kind, Some(endpoint.name.clone()))),
+                // Only an endpoint that sends to an address is refused: an `acp` one runs its program on this
+                // machine and is a ticket's agent since `task-3297`.
                 None => Err(format!(
                     "`{name}` sends to an address, and a ticket can only be given to an endpoint that runs an \
                      agent on this machine: {}",
@@ -2149,6 +2171,20 @@ impl AgentTasks {
                 "there is no `{name}` assignee: {}",
                 self.assignee_choices().join(", ")
             )),
+        }
+    }
+
+    /// The names the supervisor can run on: every endpoint that runs an agent in a terminal (`task-3297`).
+    pub fn supervisor_choices(&self) -> Vec<String> {
+        match self.endpoints.is_empty() {
+            true => Assignee::ALL
+                .iter()
+                .filter(|kind| kind.runs_in_a_terminal())
+                .map(|kind| kind.name().to_owned())
+                .collect(),
+            false => crate::services::ai_endpoints::terminal_agents(&self.endpoints)
+                .map(|endpoint| endpoint.name.clone())
+                .collect(),
         }
     }
 
@@ -2810,6 +2846,13 @@ impl AgentTasks {
         }
     }
 
+    /// Whether the ticket modal's Chat tab has a conversation to draw for `task_id`: its agent's transcript, or an
+    /// ACP agent's own chat (`task-3297`).
+    pub fn has_a_chat_for(&self, task_id: i64) -> bool {
+        self.ticket_chat.as_ref().is_some_and(|chat| chat.task_id == task_id)
+            || self.acp_for(task_id).is_some()
+    }
+
     /// The tab of the ticket modal's Agent section that shows for `task`.
     pub fn agent_tab_for(&self, task: &Task) -> ticket_chat::AgentTab {
         self.agent_tab.unwrap_or_else(|| ticket_chat::AgentTab::default_for(self.agent_of(task)))
@@ -2853,6 +2896,16 @@ impl AgentTasks {
             self.ticket_chat = None;
             return false;
         };
+        // An ACP ticket's chat is the board's own, made when the ticket is opened so its conversation shows; its
+        // answers are taken by `catch_up_the_acp_agents` whether or not it is open (`task-3297`).
+        if self.agent_of(&task) == Assignee::Acp {
+            self.ticket_chat = None;
+            if task.session_id.is_some() && self.acp_for(task.id).is_none() {
+                let _ = self.make_sure_an_acp_ticket_has_a_chat(&task);
+                return true;
+            }
+            return false;
+        }
         let current = self.ticket_chat.as_ref().is_some_and(|chat| {
             chat.task_id == task.id && Some(chat.session.as_str()) == task.session_id.as_deref()
         });
@@ -2899,6 +2952,13 @@ impl AgentTasks {
     pub fn to_the_side_pane(&mut self, key: &str) -> Result<Answer, String> {
         let task = self.by_key(key)?;
         let agent = self.agent_of(&task);
+        // The side pane follows a transcript and types into a terminal, and an ACP ticket has neither: its
+        // conversation is the board's own chat, in the ticket's Chat tab (`task-3297`).
+        if agent == Assignee::Acp {
+            return Err(format!(
+                "{key} is worked by an ACP agent, whose conversation stays in the ticket's Chat tab"
+            ));
+        }
         if !ticket_chat::chat_is_readable(agent) {
             return Err(ticket_chat::why_the_chat_is_empty(agent));
         }
@@ -2941,6 +3001,11 @@ impl AgentTasks {
     /// modal's Chat tab sends.
     pub fn escape(&mut self, key: &str) -> Result<Answer, String> {
         let task = self.by_key(key)?;
+        // An ACP agent's turn is stopped by the chat's own Stop (`task-3297`).
+        if self.acp_for(task.id).is_some() {
+            self.stop_an_acp_turn(task.id)?;
+            return Ok(Answer::said(format!("stopped {}'s turn", task.key)));
+        }
         let viewing =
             self.terminal_for(task.id).is_some_and(|terminal| terminal.session.is_running());
         if self.service_board().is_some() && !viewing {
@@ -2955,8 +3020,11 @@ impl AgentTasks {
 
     /// The last `count` messages of a ticket's conversation, read from its agent's transcript: the open ticket's
     /// chat when it is that one, and a fresh reading otherwise.
-    pub fn chat_of(&self, task: &Task, count: usize) -> Result<serde_json::Value, String> {
+    pub fn chat_of(&mut self, task: &Task, count: usize) -> Result<serde_json::Value, String> {
         let agent = self.agent_of(task);
+        if agent == Assignee::Acp {
+            return self.acp_chat_of(task, count);
+        }
         if !ticket_chat::chat_is_readable(agent) {
             return Err(ticket_chat::why_the_chat_is_empty(agent));
         }
@@ -3067,6 +3135,9 @@ impl AgentTasks {
 
     /// What the watchdog sees of one ticket's terminal.
     pub fn terminal_state(&self, task_id: i64, now: &str) -> watchdog::Terminal {
+        if let Some(state) = self.acp_state(task_id, now) {
+            return state;
+        }
         match self.terminal_for(task_id) {
             None => watchdog::Terminal::Gone,
             Some(terminal) if terminal.paused => watchdog::Terminal::Paused,
@@ -3126,12 +3197,18 @@ impl AgentTasks {
                     self.store()?.add_comment(card.id, Author::System, &said, now)?;
                     self.store()?.reclaim(card.id, now)?;
                     self.terminals.retain(|terminal| terminal.task_id != card.id);
+                    self.retire_an_acp_agent(card.id);
                 }
                 watchdog::Decision::Nudge { instruction, .. } => {
                     let line = instruction.clone();
                     self.store()?.nudge(card.id, now)?;
                     if let Some(terminal) = self.terminal_for_mut(card.id) {
                         terminal.type_line(&line);
+                    } else if self.acp_for(card.id).is_some() {
+                        // An ACP agent is nudged with a turn, which waits behind one still running.
+                        if let Some(one) = self.acp_for_mut(card.id) {
+                            let _ = one.chat.say(&line);
+                        }
                     }
                 }
             }
@@ -3683,13 +3760,19 @@ impl UiProvider for AgentTasks {
         // alive and quiet needs no frame: its own waker asks for one when it prints. Answering yes for a live
         // terminal kept the window drawing for ever while an agent sat at its prompt.
         self.watch_the_supervisor_skill();
-        self.pump()
+        let acp = self.catch_up_the_acp_agents();
+        self.pump() | acp
     }
 
     fn close(&mut self) {
         // The sessions go with the provider, and each one's agent keeps its conversation, so closing the
         // board loses no work: `Resume session` brings any of them back on the id in the database.
         self.terminals.clear();
+        for one in &mut self.acp_agents {
+            one.chat.stop();
+            one.chat.keep_the_conversation();
+        }
+        self.acp_agents.clear();
         self.ticket_chat = None;
         self.store = None;
         self.board = Board::default();

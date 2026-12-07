@@ -900,6 +900,10 @@ const REOPEN_SEARCH: usize = 50;
 pub struct AgentChat {
     /// Set when this pane shows a conversation another program is having. See [`Mirror`].
     pub mirror: Option<Mirror>,
+    /// Set when this chat is the agent of an Agent-Tasks ticket that runs through the Agent Client Protocol
+    /// (`task-3297`): its endpoint and its folder are the ticket's and nothing in it changes them, and it draws
+    /// no header, no history and no settings. See [`AgentChat::for_a_ticket`].
+    pub pinned: bool,
     /// Where this chat's microphone sends its words, as `voice dictate --into` names it: `None` for the side pane
     /// and a chat node, `ticket-chat` for the ticket modal's Chat tab (`task-3233`).
     pub voice_into: Option<&'static str>,
@@ -1136,6 +1140,7 @@ impl AgentChat {
     pub fn new() -> Self {
         Self {
             mirror: None,
+            pinned: false,
             voice_into: None,
             open: false,
             folder: None,
@@ -1236,7 +1241,7 @@ impl AgentChat {
     pub fn parts(&mut self) -> Parts<'_> {
         // Before the borrows below, because it needs `&mut self` to refresh its own cache.
         let _ = self.readiness();
-        let in_tabs = self.tab_strip && self.mirror.is_none();
+        let in_tabs = (self.tab_strip || self.pinned) && self.mirror.is_none();
         let open_in_tabs: Vec<String> = match in_tabs {
             true => self
                 .tab_views()
@@ -1279,6 +1284,68 @@ impl AgentChat {
         chat.session.chat.provider = speaker.to_owned();
         chat.session.chat.name = title.to_owned();
         chat
+    }
+
+    /// The chat an Agent-Tasks ticket's ACP agent is (`task-3297`): a real conversation with `endpoint`, started in
+    /// `folder`, kept under `conversation` in `store_folder`, which is the board's own folder so it is never in the
+    /// side pane's history.
+    ///
+    /// **The board owns it, not the side pane** (Fable's advice on task-3299): the side pane's folder and chosen
+    /// endpoint are one setting for every conversation in the window, so a ticket started there would change the
+    /// person's own chat. Here both are pinned, and every line typed to the ticket's agent is a turn of this chat.
+    /// @param endpoints - the window's AI endpoints
+    /// @param endpoint - the ticket's endpoint, an `acp` one
+    /// @param folder - the folder the ticket's agent works in
+    /// @param store_folder - where the conversation is written, or `None` in a test
+    /// @param conversation - the conversation's id, which is the ticket's session
+    /// @param wake - what wakes the window when the agent answers
+    pub fn for_a_ticket(
+        endpoints: Vec<Provider>,
+        endpoint: &str,
+        folder: &Path,
+        store_folder: Option<&Path>,
+        conversation: &str,
+        wake: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
+    ) -> Self {
+        let mut chat = Self::new();
+        chat.pinned = true;
+        chat.open = true;
+        chat.configuration.providers = endpoints;
+        chat.configuration.chosen = endpoint.to_owned();
+        chat.configuration.folder = Some(folder.to_path_buf());
+        chat.configuration.permission = unluminous_chat::Permission::Full;
+        chat.project = Some(folder.to_path_buf());
+        chat.store = Store::at(store_folder.map(Path::to_path_buf));
+        let kept = chat.store.read(conversation).unwrap_or_else(|| {
+            let mut made = Conversation::new(conversation, endpoint);
+            made.folder = folder.display().to_string();
+            made
+        });
+        chat.session = Session::new(kept);
+        chat.session.chat.provider = endpoint.to_owned();
+        chat.client.set_waker(wake.clone());
+        chat.wake = wake;
+        chat.ui.jump_to_bottom = true;
+        chat
+    }
+
+    /// Type `line` to the agent as the next turn, queued behind a turn still running. A ticket's ACP chat
+    /// (`task-3297`). Answers whether it was queued.
+    pub fn say(&mut self, line: &str) -> Result<bool, String> {
+        self.draft = line.to_owned();
+        let before = self.queued.len();
+        self.send()?;
+        Ok(self.queued.len() > before)
+    }
+
+    /// Whether a turn is running: the agent is answering or a question waits its turn.
+    pub fn is_answering(&self) -> bool {
+        self.session.is_busy() || !self.queued.is_empty()
+    }
+
+    /// Write the conversation now, which a ticket's chat does before it is dropped.
+    pub fn keep_the_conversation(&mut self) {
+        self.write_the_conversation();
     }
 
     /// Change what a mirrored pane says while its conversation is empty. Nothing for an ordinary pane.
@@ -2486,6 +2553,13 @@ impl AgentChat {
     /// what it is and has its own instructions from the project. What it cannot know is that it is
     /// answering in a pane rather than in a terminal, and which file the person is looking at.
     fn what_the_agent_should_know(&self) -> String {
+        // **A ticket's agent is told it is working a ticket** (`task-3297`), not that it is answering in a pane:
+        // the board's handoff that follows says which ticket and how to drive the board, and nobody is reading a
+        // component in its Chat tab while it works.
+        if self.pinned {
+            return "You are working a ticket on Unluminous's Agent-Tasks board, on your own: nobody is answering                     questions while you work, so carry the ticket through to the end in this turn, using your own                     tools. The message below says which ticket and how to read and update it."
+                .to_owned();
+        }
         let mut lines = vec![
             "You are answering in a chat pane inside Unluminous, a code editor, beside the person's work. Be brief and concrete; they can see their own screen, and your answer is read as markdown rather than in a terminal.".to_owned(),
         ];

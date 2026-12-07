@@ -66,6 +66,9 @@ pub enum Act {
     Settings,
     /// The clock: open or close the history card, hung from this rectangle in the window's points.
     History(Rect),
+    /// Where the clock is this frame, so the history opened by a command (`plugins run agent-chat history`)
+    /// hangs from it as well as the history opened by a press.
+    ClockAt(Rect),
     Menu(usize, Pos2),
     CloseMenu,
     /// Send the tab to the realm with this name.
@@ -198,6 +201,8 @@ fn tool_buttons(chat: &AgentChat, ui: &mut egui::Ui, tools: Rect) -> Vec<Act> {
     }
     if clock_pressed {
         acts.push(Act::History(super::in_the_window(ui, clock)));
+    } else {
+        acts.push(Act::ClockAt(super::in_the_window(ui, clock)));
     }
     acts
 }
@@ -681,6 +686,7 @@ fn apply(chat: &mut AgentChat, acts: Vec<Act>) -> Vec<Request> {
                 chat.ui.history_anchor = Some(anchor);
                 chat.ui.history_open = open;
             }
+            Act::ClockAt(anchor) => chat.ui.history_anchor = Some(anchor),
             Act::Menu(index, at) => chat.strip.menu = Some((index, at)),
             Act::CloseMenu => chat.strip.menu = None,
             Act::SendToRealm(index, realm) => {

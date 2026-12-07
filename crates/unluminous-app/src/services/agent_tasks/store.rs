@@ -61,12 +61,13 @@ use super::model::{
 /// written at version 1. Version 3 (`task-2247`) added `task.endpoint` and lets `assignee` and a comment's
 /// `author` be `opencode`. Version 4 (`task-2302`) lets them be `pi`. [`Store::let_every_agent_in`] rebuilds the
 /// two tables of a board written before either. Version 5 (`task-2932`) lets a ticket's `status` be `wait` or
-/// `github`, and the same rebuild makes a `task` table written before it.
-pub const SCHEMA_VERSION: i64 = 5;
+/// `github`, and the same rebuild makes a `task` table written before it. Version 6 (`task-3297`) lets `assignee` and
+/// `author` be `acp`, an agent spoken to through the Agent Client Protocol.
+pub const SCHEMA_VERSION: i64 = 6;
 
 /// The agents the two check constraints have to let in, quoted the way `SCHEMA` writes them. A table whose
 /// check leaves one of these out was made by an older Unluminous and is rebuilt.
-const AGENT_VALUES: &[&str] = &["'opencode'", "'pi'"];
+const AGENT_VALUES: &[&str] = &["'opencode'", "'pi'", "'acp'"];
 
 /// The statuses `task_status_check` has to let in since version 5, quoted the way `SCHEMA` writes them.
 const STATUS_VALUES: &[&str] = &["'wait'", "'github'"];
@@ -1876,7 +1877,7 @@ CREATE TABLE IF NOT EXISTS task (
   endpoint               TEXT,
   CONSTRAINT task_priority_check CHECK (priority IN ('low','medium','high')),
   CONSTRAINT task_status_check   CHECK (status IN ('new','in_progress','agent_done','qa_failed','wait','github')),
-  CONSTRAINT task_assignee_check CHECK (assignee IN ('claude','codex','opencode','pi','human'))
+  CONSTRAINT task_assignee_check CHECK (assignee IN ('claude','codex','opencode','pi','acp','human'))
 );
 CREATE INDEX IF NOT EXISTS task_status_idx ON task(status);
 CREATE INDEX IF NOT EXISTS task_sprint_idx ON task(sprint_id);
@@ -1895,7 +1896,7 @@ CREATE TABLE IF NOT EXISTS task_comment (
   author     TEXT NOT NULL DEFAULT 'claude',
   body       TEXT NOT NULL,
   created_at TEXT NOT NULL,
-  CONSTRAINT task_comment_author_check CHECK (author IN ('human','claude','codex','opencode','pi','system'))
+  CONSTRAINT task_comment_author_check CHECK (author IN ('human','claude','codex','opencode','pi','acp','system'))
 );
 CREATE INDEX IF NOT EXISTS task_comment_task_idx ON task_comment(task_id);
 CREATE TABLE IF NOT EXISTS task_schedule (
@@ -2092,9 +2093,12 @@ mod tests {
             // The schema as it was written before this change: no `endpoint`, and no `opencode` in either check.
             let old = SCHEMA
                 .replace("  endpoint               TEXT,\n", "")
-                .replace("'claude','codex','opencode','pi','human'", "'claude','codex','human'")
                 .replace(
-                    "'human','claude','codex','opencode','pi','system'",
+                    "'claude','codex','opencode','pi','acp','human'",
+                    "'claude','codex','human'",
+                )
+                .replace(
+                    "'human','claude','codex','opencode','pi','acp','system'",
                     "'human','claude','codex','system'",
                 );
             let db = Db::open(&path).expect("a file");
@@ -2125,9 +2129,12 @@ mod tests {
                 .query_map("SELECT id, title FROM task", [], |row| Ok((row.get(0)?, row.get(1)?)))
                 .expect("rows");
             let old = SCHEMA
-                .replace("'claude','codex','opencode','pi','human'", "'claude','codex','human'")
                 .replace(
-                    "'human','claude','codex','opencode','pi','system'",
+                    "'claude','codex','opencode','pi','acp','human'",
+                    "'claude','codex','human'",
+                )
+                .replace(
+                    "'human','claude','codex','opencode','pi','acp','system'",
                     "'human','claude','codex','system'",
                 );
             let old_task = old[old.find("CREATE TABLE IF NOT EXISTS task (").expect("task")..]
@@ -2319,7 +2326,10 @@ mod tests {
             );
         }
         let store = Store::open(&path).expect("the same board");
-        assert!(folder.join("board-before-schema-5").join(FILE).is_file(), "a copy is kept first");
+        assert!(
+            folder.join(format!("board-before-schema-{SCHEMA_VERSION}")).join(FILE).is_file(),
+            "a copy is kept first"
+        );
         store.move_task(kept.id, Status::Wait, 0, NOW).expect("wait is a lane now");
         let read = store.task(kept.id).expect("a read").expect("the ticket");
         assert_eq!(read.title, "Parked");
@@ -2334,7 +2344,75 @@ mod tests {
             .connection
             .query_row("SELECT value FROM meta WHERE name = 'schema_version'", [], |row| row.get(0))
             .expect("the version");
-        assert_eq!(version, 5);
+        assert_eq!(version, SCHEMA_VERSION);
+        drop(store);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// `task-3297`: a board at schema 5 refuses `acp` as a ticket's assignee and a comment's author. Opening it
+    /// rebuilds both tables with a copy kept first, every row and id kept, and the version written as 6, after which
+    /// a ticket can be given to an ACP agent and the agent can comment.
+    #[test]
+    fn a_board_at_schema_5_lets_acp_in_and_keeps_every_row_and_id() {
+        let folder =
+            std::env::temp_dir().join(format!("unluminous-board-acp-{}", std::process::id()));
+        let path = folder.join(FILE);
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).expect("a folder");
+        let kept = {
+            let store = Store::open(&path).expect("a board");
+            let kept = store
+                .create_task(NewTask { title: "For Umbra".to_owned(), ..NewTask::default() }, NOW)
+                .expect("a ticket");
+            store.add_comment(kept.id, Author::Human, "a comment", NOW).expect("a comment");
+            kept
+        };
+        // Put back the two tables schema 5 wrote, whose checks leave `acp` out.
+        {
+            let db = Db::open(&path).expect("the file");
+            let old = SCHEMA.replace(",'acp'", "");
+            let table = |name: &str| {
+                let start = format!("CREATE TABLE IF NOT EXISTS {name} (");
+                old[old.find(&start).expect("the table")..]
+                    .split("\n);")
+                    .next()
+                    .expect("the table")
+                    .replace(&start, &format!("CREATE TABLE {name}_old ("))
+                    + "\n)"
+            };
+            for name in ["task", "task_comment"] {
+                db.execute_batch(&format!(
+                    "{};
+                     INSERT INTO {name}_old SELECT * FROM {name};
+                     DROP TABLE {name};
+                     ALTER TABLE {name}_old RENAME TO {name};
+                     DELETE FROM sqlite_sequence WHERE name = '{name}_old';",
+                    table(name)
+                ))
+                .expect("a table from schema 5");
+            }
+            db.execute_batch("UPDATE meta SET value = 5 WHERE name = 'schema_version';")
+                .expect("the version");
+            let refused =
+                db.execute("UPDATE task SET assignee = 'acp' WHERE id = ?1", params![kept.id]);
+            assert!(
+                refused.is_err(),
+                "schema 5's check has to refuse acp for this to be the fault"
+            );
+        }
+        let store = Store::open(&path).expect("the same board");
+        assert!(folder.join("board-before-schema-6").join(FILE).is_file(), "a copy is kept first");
+        let edit = TaskEdit { assignee: Some(Assignee::Acp), ..TaskEdit::default() };
+        store.edit_task(kept.id, &edit, NOW).expect("acp is an assignee now");
+        store.add_comment(kept.id, Author::Acp, "done", NOW).expect("acp is an author now");
+        let read = store.task(kept.id).expect("a read").expect("the ticket");
+        assert_eq!(read.title, "For Umbra");
+        assert_eq!(read.assignee, Assignee::Acp);
+        assert_eq!(store.comments(kept.id).expect("comments").len(), 2, "the comment was kept");
+        let made = store
+            .create_task(NewTask { title: "Next".to_owned(), ..NewTask::default() }, NOW)
+            .expect("a ticket");
+        assert_eq!(made.id, kept.id + 1, "the next id follows the kept one");
         drop(store);
         let _ = std::fs::remove_dir_all(&folder);
     }

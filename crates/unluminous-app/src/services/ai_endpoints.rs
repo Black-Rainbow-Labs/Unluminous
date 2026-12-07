@@ -249,10 +249,17 @@ fn provider_at(values: &Values, index: usize) -> Result<Option<Provider>, String
 
 /// The endpoints that run an agent on this machine, which are the ones a ticket can be given to.
 ///
-/// **Not an `acp` row** (`task-2308`): a ticket's agent runs in a terminal with its own interface, and an ACP
-/// agent has none.
+/// **An `acp` row is one since `task-3297`.** It runs its program here like any other agent, and the board speaks to
+/// it through the Agent Client Protocol in a chat it holds for the ticket instead of a terminal. Leaving it out is
+/// what gave every ticket on a board whose endpoint is Umbra to the first terminal agent instead.
 pub fn agents(providers: &[Provider]) -> impl Iterator<Item = &Provider> {
-    providers.iter().filter(|provider| provider.is_a_program() && provider.wire != Wire::Acp)
+    providers.iter().filter(|provider| provider.is_a_program())
+}
+
+/// The endpoints that run an agent in a terminal, which the board's supervisor has to be: it is a terminal agent
+/// the board types into. Every agent but an `acp` one (`task-3297`).
+pub fn terminal_agents(providers: &[Provider]) -> impl Iterator<Item = &Provider> {
+    agents(providers).filter(|provider| provider.wire != Wire::Acp)
 }
 
 /// What one key of an endpoint is called in `settings list`, `get` and `set`: `ai.provider.<n>.<field>`.
@@ -1124,6 +1131,10 @@ mod tests {
         acp.wire = Wire::Acp;
         providers.push(acp);
         let names: Vec<String> = agents(&providers).map(|provider| provider.name.clone()).collect();
-        assert_eq!(names, ["claude", "codex", "opencode", "pi"]);
+        // `task-3297`: an `acp` row is a ticket's agent, and never the supervisor's.
+        assert_eq!(names, ["claude", "codex", "opencode", "pi", "claude-acp"]);
+        let terminal: Vec<String> =
+            terminal_agents(&providers).map(|provider| provider.name.clone()).collect();
+        assert_eq!(terminal, ["claude", "codex", "opencode", "pi"]);
     }
 }

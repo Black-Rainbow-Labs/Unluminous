@@ -2527,12 +2527,12 @@ fn a_change_of_theme_recolours_the_words_already_on_the_screen() {
     let mut harness =
         a_chat(&[(unluminous_chat::Role::User, "Why is the release build slower this week?")]);
     steady(&mut harness);
-    let header = harness.get_by_label("New Conversation").rect();
+    // Since `task-3297` the pane has no header of its own: the gear is left of its tabs, above the pane.
+    let header = harness.get_by_label("Chat settings").rect();
     let field = harness.get_by_label("Message").rect();
-    // Since `task-2261` the gear is in the header, so the conversation runs down to the prompt box.
     let band = egui::Rect::from_min_max(
-        egui::pos2(field.left(), header.bottom() + 4.0),
-        egui::pos2(header.right(), field.top() - 12.0),
+        egui::pos2(field.left(), header.bottom() + 12.0),
+        egui::pos2(field.right(), field.top() - 12.0),
     );
     let darkest = |harness: &mut Harness<'static, UnluminousApp>| -> (u32, u32) {
         let scale = harness.ctx.pixels_per_point();
@@ -5242,13 +5242,15 @@ fn to_side_pane_shows_the_tickets_chat_in_the_agent_chat_pane_and_closes_the_mod
     assert_eq!(chat["ticket"]["key"], "task-1", "{chat}");
     assert_eq!(chat["ticket"]["reading"], false, "{chat}");
     assert_eq!(chat["ticket"]["messages"], 3, "the same conversation the modal showed: {chat}");
-    assert!(harness.query_by_label("Back to My Chat").is_some());
+    // `task-3297`: the ticket opens in a tab of its own, so there is no strip with a way back above it.
+    assert!(harness.query_by_label("Back to My Chat").is_none());
     // **The ticket is a tab of its own** (`task-3233`), beside the pane's own conversation.
     assert_eq!(chat["tabs"]["tabs"].as_array().map(Vec::len), Some(2), "{chat}");
     assert_eq!(chat["tabs"]["tabs"][1]["ticket"], "task-1", "{chat}");
     harness.snapshot(shot("agent_chat_side_pane_ticket").as_str());
 
-    harness.get_by_label("Back to My Chat").click();
+    // Closing the ticket's tab is going back.
+    did(&mut harness, "plugins run agent-chat ticket off");
     steady(&mut harness);
     let chat = did(&mut harness, "plugins view agent-chat");
     assert!(chat["ticket"].is_null(), "the pane is back on its own conversation: {chat}");

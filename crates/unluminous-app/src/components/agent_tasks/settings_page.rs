@@ -220,7 +220,7 @@ fn supervisor_card(
 ) {
     kit::card(ui, column, "The supervisor", None, |card| {
         let mut names = vec![THE_BOARDS_ENDPOINT.to_owned()];
-        names.extend(board.assignee_choices().into_iter().filter(|name| name != "human"));
+        names.extend(board.supervisor_choices());
         let current = configuration.supervisor_endpoint.clone().unwrap_or_default();
         let chosen = match current.is_empty() {
             true => Some(0),

@@ -660,8 +660,7 @@ fn endpoint_field(
     left: f32,
     width: f32,
 ) -> Vec<Request> {
-    let mut names = board.assignee_choices();
-    names.retain(|name| name != "human");
+    let mut names = board.supervisor_choices();
     let current = board.configuration().supervisor_endpoint.clone().unwrap_or_default();
     if !current.is_empty() && !names.contains(&current) {
         names.insert(0, current.clone());

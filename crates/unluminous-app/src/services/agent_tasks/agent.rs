@@ -192,6 +192,11 @@ pub fn launch(plan: &Plan) -> Result<Launch, String> {
         Assignee::Codex => codex(plan),
         Assignee::OpenCode => opencode(plan),
         Assignee::Pi => pi(plan),
+        // An ACP agent is a chat the board holds, so a caller that reaches here forgot that branch (`task-3297`).
+        Assignee::Acp => {
+            Err("an ACP agent runs with no terminal, so it has no command line to launch"
+                .to_owned())
+        }
         Assignee::Human => {
             Err("this ticket is assigned to a person, and a person is not launched in a terminal"
                 .to_owned())
@@ -401,7 +406,8 @@ pub fn can_resume(agent: Assignee, session: Option<&str>) -> bool {
     };
     let pending = session.starts_with(super::native_session::PENDING);
     match agent {
-        Assignee::Claude | Assignee::Pi => true,
+        // An ACP ticket's session is the id of the conversation the board keeps for it (`task-3297`).
+        Assignee::Claude | Assignee::Pi | Assignee::Acp => true,
         Assignee::Codex => pending || !is_an_older_marker(session),
         Assignee::OpenCode => pending || session.starts_with("ses_"),
         Assignee::Human => false,

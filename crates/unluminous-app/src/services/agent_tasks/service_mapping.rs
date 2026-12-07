@@ -19,14 +19,15 @@ pub fn status_of(word: &str) -> Status {
     }
 }
 
-/// The service's assignee as the desktop's. `local_ai` and `umbra` run on opencode. Any other word is a
-/// person, such as `jason`.
+/// The service's assignee as the desktop's. `local_ai` runs on opencode, and `umbra` is the service's one ACP
+/// agent (`task-3297`). Any other word is a person, such as `jason`.
 /// @param word - the service's `assignee`
 pub fn assignee_of(word: &str) -> Assignee {
     match word {
         "claude" => Assignee::Claude,
         "codex" => Assignee::Codex,
-        "local_ai" | "umbra" | "opencode" => Assignee::OpenCode,
+        "local_ai" | "opencode" => Assignee::OpenCode,
+        "umbra" | "acp" => Assignee::Acp,
         "pi" => Assignee::Pi,
         _ => Assignee::Human,
     }
@@ -40,6 +41,8 @@ pub fn assignee_word(assignee: Assignee) -> &'static str {
         Assignee::Codex => "codex",
         Assignee::OpenCode => "local_ai",
         Assignee::Pi => "pi",
+        // The service has one ACP agent, Umbra, so every ACP ticket is Umbra's there.
+        Assignee::Acp => "umbra",
         Assignee::Human => "human",
     }
 }
@@ -48,7 +51,8 @@ pub fn assignee_word(assignee: Assignee) -> &'static str {
 /// @param word - the service's `author`
 pub fn author_of(word: &str) -> Author {
     match word {
-        "local_ai" | "umbra" => Author::OpenCode,
+        "local_ai" => Author::OpenCode,
+        "umbra" => Author::Acp,
         other => Author::parse(other).unwrap_or(Author::Human),
     }
 }
@@ -58,6 +62,7 @@ pub fn author_of(word: &str) -> Author {
 pub fn author_word(author: Author) -> &'static str {
     match author {
         Author::OpenCode => "local_ai",
+        Author::Acp => "umbra",
         other => other.name(),
     }
 }
@@ -243,7 +248,8 @@ mod tests {
         assert_eq!(assignee_of("claude"), Assignee::Claude);
         assert_eq!(assignee_of("codex"), Assignee::Codex);
         assert_eq!(assignee_of("local_ai"), Assignee::OpenCode);
-        assert_eq!(assignee_of("umbra"), Assignee::OpenCode);
+        // `task-3297`: Umbra is the service's ACP agent.
+        assert_eq!(assignee_of("umbra"), Assignee::Acp);
         assert_eq!(assignee_of("pi"), Assignee::Pi);
         assert_eq!(assignee_of("jason"), Assignee::Human, "a person's name is a person");
         for assignee in Assignee::ALL {

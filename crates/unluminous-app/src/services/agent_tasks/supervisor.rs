@@ -288,12 +288,21 @@ impl AgentTasks {
     pub fn supervisor_agent(&self) -> (Assignee, Option<String>) {
         if let Some(named) = self.configuration.supervisor_endpoint.as_deref() {
             if let Ok(found) = self.assignee_named(named) {
-                if found.0.is_an_agent() {
+                if found.0.runs_in_a_terminal() {
                     return found;
                 }
             }
         }
-        self.default_assignee()
+        // **The supervisor runs in a terminal**, so a board whose tickets go to an ACP agent such as Umbra starts its
+        // supervisor on the first terminal agent instead (`task-3297`).
+        let board = self.default_assignee();
+        if board.0.runs_in_a_terminal() || !board.0.is_an_agent() {
+            return board;
+        }
+        match self.supervisor_choices().first() {
+            Some(name) => self.assignee_named(name).unwrap_or(board),
+            None => board,
+        }
     }
 
     /// The models the supervisor's `Model` field offers: its agent's, and whatever the setting already names.
@@ -312,6 +321,12 @@ impl AgentTasks {
                 let (kind, endpoint) = self.assignee_named(name)?;
                 if !kind.is_an_agent() {
                     return Err("the supervisor is an agent, so it cannot be a person".to_owned());
+                }
+                if !kind.runs_in_a_terminal() {
+                    return Err(format!(
+                        "the supervisor runs in a terminal, and `{name}` is an ACP agent, which has none: {}",
+                        self.supervisor_choices().join(", ")
+                    ));
                 }
                 Some(endpoint.unwrap_or_else(|| kind.name().to_owned()))
             }

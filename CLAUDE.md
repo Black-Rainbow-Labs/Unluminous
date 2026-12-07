@@ -941,7 +941,7 @@ speak it (42 on 2026-10-19, Claude's adapter among them). Six rules:
   (`acp::remember_npm_lacks`) so later turns skip the failing attempt.
 - **A binary agent is downloaded into `<settings folder>/acp-agents/<id>/<version>/`**, its SHA-256 checked
   before anything is unpacked, and unpacked with `%SystemRoot%\System32\tar.exe` on Windows.
-- **An `acp` endpoint is never a ticket's agent** (`ai_endpoints::agents`): a ticket runs in a terminal.
+- **An `acp` endpoint is a ticket's agent since `task-3297`, with no terminal.** See the section on `task-3297` below.
 
 `cargo test -p unluminous-chat --test acp_live -- --ignored --nocapture` runs two real turns against Claude's
 adapter. `UNLUMINOUS_ACP_TRACE=1` writes every message both ways to standard error. Agent Chat now reads its
@@ -2800,6 +2800,27 @@ its own custom layout (same behavior as if they were open in different windows).
 - `project tabs`, `tab-open`, `tab-show` and `tab-close`, and the File menu's `New Project Tab...`, `Close Project
   Tab`, `Next Project Tab` and `Previous Project Tab` (`Ctrl`/`Cmd`+`Alt`+`PageDown`/`PageUp`) are the agent's half.
   `tests/project_tabs.rs` is the tests.
+
+## What `task-3297` changed, and the rules it left
+
+- **A ticket can be given to an `acp` endpoint** (Umbra on the Mac), as `Assignee::Acp`. Board schema 6 rebuilds
+  `task` and `task_comment` to let `acp` into their checks, after copying the files into `board-before-schema-6/`.
+  The service's word for it is `umbra`.
+- **An ACP ticket has no terminal.** The board owns one `AgentChat` per ACP ticket (`agent_tasks::acp_agents`,
+  `AgentChat::for_a_ticket`), pinned to the ticket's endpoint and folder, its conversation `ticket-<id>` in the
+  plugin's own chat store. Start sends the handoff as the first turn, `send` is a turn, Stop and `escape` stop the
+  turn, and the board's `catch_up` takes every answer whether or not the ticket is open. A question the agent asks
+  is a notice and a `choice` answers it.
+- **Ask `AgentTasks::agent_is_running`, never the terminal alone**, whether a ticket's agent is working: the card's
+  pause, the modal's Stop, the todo rule on `move-task` and the watchdog all read it.
+- **The supervisor runs in a terminal**, so its choices are `ai_endpoints::terminal_agents` (`supervisor_choices`),
+  and a board whose endpoint is an ACP row starts the supervisor on the first terminal agent.
+- **Agent Chat's settings and history are round chips left of its tabs**, and the pane draws no header of its own
+  while it has tabs. The history is a floating card (`components::agent_chat::history`) under the clock, grouped by
+  day, with a search well. The tabs scroll sideways like the file tabs (`tabs::scrolled`).
+- **A ticket sent to the side pane is a tab**, with no `Back to My Chat` strip; closing the tab goes back.
+- **The words on a tool card and a `Read N files` card can be picked** like a component's (`message::paint_the_pick`).
+- **A browser tab opens a `file://` address** (`BrowserLocation::parse`), and a refused address is said as a notice.
 
 ## What `task-3245` changed, and the rules it left
 

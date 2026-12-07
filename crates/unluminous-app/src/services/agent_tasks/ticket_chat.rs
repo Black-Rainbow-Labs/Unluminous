@@ -109,6 +109,10 @@ impl AgentTab {
     /// The tab a ticket opens on when nobody has chosen one: the chat for an agent whose transcript Unluminous
     /// can read, which is Claude, and the terminal for every other.
     pub fn default_for(agent: Assignee) -> Self {
+        // An ACP agent's conversation is the board's own chat, and it has no terminal (`task-3297`).
+        if agent == Assignee::Acp {
+            return Self::Chat;
+        }
         match chat_is_readable(agent) {
             true => Self::Chat,
             false => Self::Terminal,
