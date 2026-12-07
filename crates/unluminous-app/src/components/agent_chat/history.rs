@@ -137,7 +137,7 @@ pub fn rows(
                 super::welcome::ago(one.changed, now)
             ),
             showing: one.id == showing,
-            open: open.iter().any(|id| *id == one.id),
+            open: open.contains(&one.id),
         });
     }
     (rows, lines)
