@@ -503,8 +503,14 @@ pub struct PaneState {
     /// conversation and starting a new one each ask for it once — the one-shot shape
     /// `UnluminousApp::follow_the_open_file` already uses.
     pub jump_to_bottom: bool,
-    /// Whether the history list is open over the conversation.
+    /// Whether the conversation history dropdown is open (`task-3297`).
     pub history_open: bool,
+    /// The button the history dropdown hangs from, in the window's points, written by whichever button opened it:
+    /// the clock left of the side pane's tabs, or the clock in a chat node's header (`task-3297`).
+    pub history_anchor: Option<egui::Rect>,
+    /// What the history dropdown holds while it is open: its search, the row the keys are on, whether the search
+    /// has been given the keyboard (`task-3297`).
+    pub history: HistoryDropdown,
     /// The model selector in the header, made the first time it is drawn. `task-2096`.
     pub model_select: Option<ModelSelect>,
     /// The Chat settings' `Folder` row, whether its list is open. `task-2270`.
@@ -790,6 +796,12 @@ pub struct Parts<'a> {
     pub mirror: Option<&'a Mirror>,
     /// The folders opened in this window before, which the Chat settings' `Folder` row offers. `task-2270`.
     pub recent_projects: &'a [PathBuf],
+    /// Whether the pane's tabs are drawn in its header, which is the side pane's chat. Then the pane has no header
+    /// of its own: the tab names the conversation, the plus after the tabs starts a new one, and the settings and
+    /// history buttons are left of the first tab (`task-3297`).
+    pub in_tabs: bool,
+    /// The conversations open in a tab other than the one showing, which the history dropdown marks `Open`.
+    pub open_in_tabs: Vec<String>,
 }
 
 impl PaneState {
@@ -988,9 +1000,26 @@ pub struct AgentChat {
     pub strip: TabStrip,
 }
 
+/// What the conversation history dropdown holds while it is open (`task-3297`).
+#[derive(Debug, Default, Clone)]
+pub struct HistoryDropdown {
+    /// What has been typed into its search well.
+    pub filter: String,
+    /// The row the arrow keys are on, counted among the rows the search leaves.
+    pub highlighted: usize,
+    /// Whether the search well has been given the keyboard since the dropdown opened.
+    pub focused: bool,
+}
+
 /// What the tab strip remembers between frames (`task-3233`).
 #[derive(Default)]
 pub struct TabStrip {
+    /// How far the tabs are scrolled to the left, in points (`task-3297`). The tabs scroll when they do not fit,
+    /// the way the file tabs do, rather than being cut down and left off.
+    pub scroll: f32,
+    /// The tab showing and how many tabs there were when `scroll` was last worked out, so a change of either
+    /// brings the tab showing into view once and a scrolled strip is not pulled back on the next frame.
+    pub scroll_seen: Option<(usize, usize)>,
     /// The tab being renamed and the name typed so far.
     pub renaming: Option<(usize, String)>,
     /// Whether the rename box has been given the keyboard yet.
@@ -1207,6 +1236,16 @@ impl AgentChat {
     pub fn parts(&mut self) -> Parts<'_> {
         // Before the borrows below, because it needs `&mut self` to refresh its own cache.
         let _ = self.readiness();
+        let in_tabs = self.tab_strip && self.mirror.is_none();
+        let open_in_tabs: Vec<String> = match in_tabs {
+            true => self
+                .tab_views()
+                .into_iter()
+                .filter(|view| !view.showing && view.ticket.is_none())
+                .map(|view| view.conversation)
+                .collect(),
+            false => Vec::new(),
+        };
         Parts {
             session: &self.session,
             configuration: &self.configuration,
@@ -1221,6 +1260,8 @@ impl AgentChat {
             showing: self.showing.as_deref(),
             mirror: self.mirror.as_ref(),
             recent_projects: &self.recent_projects,
+            in_tabs,
+            open_in_tabs,
         }
     }
 

@@ -13,9 +13,15 @@
 //! realms open in the window. The part of the header no tab wants is still the pane's drag handle, because the
 //! window adds the handle before it asks the provider to draw.
 //!
-//! **What gives way when the header is narrow**: each name is cut shorter, down to a few letters, and a tab that
-//! still does not fit is left off the strip. The tab showing is always drawn, and `plugins run agent-chat tabs`
-//! lists every one.
+//! **Tabs that do not fit scroll** (`task-3297`: *"In agent chat tabs, I should be able to scroll left/right to see
+//! additional tabs like we can with file preview."*). A name is cut at [`LONGEST_NAME`], and a strip wider than the
+//! header is moved along by the wheel or a sideways swipe over it, the way `file_tabs::scroll_the_strip` moves the
+//! file tabs. The tab showing is brought into view the least distance when it changes. The plus follows the last
+//! tab, and stays at the strip's right end while the tabs run past it.
+//!
+//! **Left of the first tab are the chat's settings and its history** (`task-3297`), as two round buttons: the gear
+//! opens the Chat settings dialog over the conversation, and the clock drops the conversation history card from
+//! under itself (`components::agent_chat::history`). The pane has no header of its own under the strip.
 
 use egui::{CornerRadius, Pos2, Rect, Sense, Stroke, Vec2};
 
@@ -33,11 +39,13 @@ const GAP: f32 = 2.0;
 const UNDERLINE: f32 = 2.0;
 /// The widest a tab's name is drawn before it is cut short.
 const LONGEST_NAME: f32 = 150.0;
-/// The shortest a name is cut to before a tab is left off instead.
-const SHORTEST_NAME: f32 = 40.0;
 /// The `New chat tab` button, and the gap before it.
 const NEW_TAB: f32 = 22.0;
 const NEW_TAB_GAP: f32 = 4.0;
+/// The settings and history buttons left of the first tab: their size, the gap between them, and the room after.
+const TOOL: f32 = 26.0;
+const TOOL_GAP: f32 = 4.0;
+const AFTER_TOOLS: f32 = 8.0;
 /// The tab menu's width.
 const MENU_WIDTH: f32 = 200.0;
 /// The size the words are set in, which is the file tabs'.
@@ -54,6 +62,10 @@ pub enum Act {
     StartRenaming(usize),
     Rename(usize, String),
     StopRenaming,
+    /// The gear: open or close the Chat settings dialog.
+    Settings,
+    /// The clock: open or close the history card, hung from this rectangle in the window's points.
+    History(Rect),
     Menu(usize, Pos2),
     CloseMenu,
     /// Send the tab to the realm with this name.
@@ -81,7 +93,13 @@ pub fn show(chat: &mut AgentChat, ui: &mut egui::Ui, look: &Look<'_>, room: Rect
         return Vec::new();
     }
     let views = chat.tab_views();
-    let mut acts = the_strip(chat, &views, ui, room);
+    let tools = Rect::from_min_size(
+        room.min,
+        Vec2::new(TOOL * 2.0 + TOOL_GAP + AFTER_TOOLS, room.height()),
+    );
+    let mut acts = tool_buttons(chat, ui, tools);
+    let strip = Rect::from_min_max(Pos2::new(tools.right(), room.top()), room.max);
+    acts.extend(the_strip(chat, &views, ui, strip));
     acts.extend(renaming(chat, ui));
     acts.extend(menu(chat, &views, ui));
     apply(chat, acts)
@@ -93,51 +111,95 @@ fn tab_width(words: f32) -> f32 {
     PADDING + 8.0 + 8.0 + words + 8.0 + 14.0 + PADDING
 }
 
-/// Which tabs are drawn and how wide each is, so that they and the plus fit in `room`.
-fn lay_out(painter: &egui::Painter, views: &[TabView], room: f32) -> Vec<Tab> {
+/// Every tab and how wide it is, each name cut at [`LONGEST_NAME`].
+fn lay_out(painter: &egui::Painter, views: &[TabView]) -> Vec<Tab> {
     let font = egui::FontId::proportional(WORDS);
-    let measured: Vec<f32> = views
+    views
         .iter()
         .map(|view| {
-            painter
+            let words = painter
                 .crisp_layout_no_wrap(view.name.clone(), font.clone(), color::text_control())
                 .size()
-                .x
-        })
-        .collect();
-    let space = room - NEW_TAB - NEW_TAB_GAP * 2.0;
-    let measure = |longest: f32| -> Vec<Tab> {
-        views
-            .iter()
-            .zip(&measured)
-            .map(|(view, words)| Tab {
+                .x;
+            Tab {
                 index: view.index,
                 title: view.name.clone(),
                 ticket: view.ticket.is_some(),
                 busy: view.busy,
-                width: tab_width(words.min(longest)),
-            })
-            .collect()
-    };
-    let total = |tabs: &[Tab]| -> f32 {
-        tabs.iter().map(|tab| tab.width).sum::<f32>() + GAP * tabs.len().saturating_sub(1) as f32
-    };
-    let mut longest = LONGEST_NAME;
-    let mut tabs = measure(longest);
-    while total(&tabs) > space && longest > SHORTEST_NAME {
-        longest -= 10.0;
-        tabs = measure(longest);
-    }
-    let showing = views.iter().position(|view| view.showing).unwrap_or(0);
-    while total(&tabs) > space && tabs.len() > 1 {
-        match tabs.iter().rposition(|tab| tab.index != showing) {
-            Some(at) => {
-                tabs.remove(at);
+                width: tab_width(words.min(LONGEST_NAME)),
             }
-            None => break,
+        })
+        .collect()
+}
+
+/// How far the strip is scrolled, once `seen` (the tab showing and how many tabs there are) is taken into account.
+///
+/// A change of either brings the tab showing into view the least distance; otherwise the offset is kept, so a
+/// strip somebody scrolled is not pulled back. Always within what the tabs can be scrolled.
+/// @param widths - every tab's width, left to right
+/// @param showing - the place of the tab showing among them
+/// @param available - how wide the part of the strip the tabs are drawn in is
+/// @param offset - how far it was scrolled
+/// @param seen_again - whether the tab showing and the count are what they were when `offset` was worked out
+pub fn scrolled(
+    widths: &[f32],
+    showing: usize,
+    available: f32,
+    offset: f32,
+    seen_again: bool,
+) -> f32 {
+    let total: f32 = widths.iter().map(|width| width + GAP).sum::<f32>() - GAP;
+    let most = (total - available).max(0.0);
+    let offset = match (seen_again, widths.get(showing)) {
+        (false, Some(width)) => {
+            let left: f32 = widths.iter().take(showing).map(|width| width + GAP).sum();
+            let right = left + width;
+            if left < offset {
+                left
+            } else if right > offset + available {
+                (right - available).min(left)
+            } else {
+                offset
+            }
         }
+        _ => offset,
+    };
+    offset.clamp(0.0, most)
+}
+
+/// The gear and the clock left of the first tab, drawn as the pane's round buttons in the window furniture's own
+/// `rux` state, because the header does not follow the pane's zoom.
+fn tool_buttons(chat: &AgentChat, ui: &mut egui::Ui, tools: Rect) -> Vec<Act> {
+    let mut acts = Vec::new();
+    let middle = tools.center().y;
+    let gear = Rect::from_center_size(
+        Pos2::new(tools.left() + TOOL / 2.0 + 2.0, middle),
+        Vec2::splat(TOOL),
+    );
+    let clock = gear.translate(Vec2::new(TOOL + TOOL_GAP, 0.0));
+    let settings_open = chat.ui.settings_open;
+    let history_open = chat.ui.history_open;
+    let (gear_pressed, clock_pressed) =
+        crate::components::chrome_kit::layer(ui, "agent-chat-tab-tools", tools, 10.0, |rux| {
+            let gear_pressed =
+                rux::components::RoundButton::mark(rux::Icon::Settings, 13.0, "Chat settings")
+                    .on(settings_open)
+                    .show(rux, gear)
+                    .clicked();
+            let clock_pressed =
+                rux::components::RoundButton::mark(rux::Icon::Clock, 16.0, "Conversations")
+                    .on(history_open)
+                    .show(rux, clock)
+                    .clicked();
+            (gear_pressed, clock_pressed)
+        });
+    if gear_pressed {
+        acts.push(Act::Settings);
     }
-    tabs
+    if clock_pressed {
+        acts.push(Act::History(super::in_the_window(ui, clock)));
+    }
+    acts
 }
 
 /// Where a tab carried along the strip lands: after every tab whose middle the pointer has passed, which is the
@@ -155,12 +217,41 @@ pub fn landing(middles: &[(usize, f32)], pointer: f32, from: usize) -> usize {
     }
 }
 
-/// The tabs and the `New chat tab` plus after them.
+/// The tabs, scrolled when they do not fit, and the `New chat tab` plus after them.
 fn the_strip(chat: &mut AgentChat, views: &[TabView], ui: &mut egui::Ui, room: Rect) -> Vec<Act> {
     let mut acts = Vec::new();
     let renaming = chat.strip.renaming.as_ref().map(|(index, _)| *index);
-    let tabs = lay_out(ui.painter(), views, room.width());
-    let mut x = room.left();
+    let tabs = lay_out(ui.painter(), views);
+    let showing = views.iter().position(|view| view.showing).unwrap_or(0);
+    let available = (room.width() - NEW_TAB - NEW_TAB_GAP * 2.0).max(0.0);
+    let view = Rect::from_min_size(room.min, Vec2::new(available, room.height()));
+    let widths: Vec<f32> = tabs.iter().map(|tab| tab.width).collect();
+    let seen = (showing, views.len());
+    let mut offset = scrolled(
+        &widths,
+        showing,
+        available,
+        chat.strip.scroll,
+        chat.strip.scroll_seen == Some(seen),
+    );
+    // The wheel or a sideways swipe over the strip moves it, and is taken so nothing under the header scrolls too.
+    let total: f32 = widths.iter().map(|width| width + GAP).sum::<f32>() - GAP;
+    let over = controls::pointer_in(ui).is_some_and(|at| room.contains(at))
+        && ui.ctx().pointer_hover_pos().is_some();
+    if over && total > available {
+        let delta = ui.input(|input| input.smooth_scroll_delta);
+        let along = match delta.x.abs() > delta.y.abs() {
+            true => delta.x,
+            false => delta.y,
+        };
+        if along != 0.0 {
+            offset = (offset - along).clamp(0.0, (total - available).max(0.0));
+            ui.ctx().input_mut(|input| input.smooth_scroll_delta = Vec2::ZERO);
+        }
+    }
+    chat.strip.scroll = offset;
+    chat.strip.scroll_seen = Some(seen);
+    let mut x = room.left() - offset;
     let placed: Vec<(Tab, Rect)> = tabs
         .into_iter()
         .map(|tab| {
@@ -172,11 +263,19 @@ fn the_strip(chat: &mut AgentChat, views: &[TabView], ui: &mut egui::Ui, room: R
         .collect();
     let middles: Vec<(usize, f32)> =
         placed.iter().map(|(tab, rect)| (tab.index, rect.center().x)).collect();
+    // The tabs are drawn in a `Ui` cut to the part of the strip they scroll in, so a tab half scrolled away is half
+    // drawn and takes no press outside it.
+    let clip = view.intersect(ui.clip_rect());
+    let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(view));
+    inside.set_clip_rect(clip);
     for (tab, rect) in &placed {
+        if !rect.intersects(clip) {
+            continue;
+        }
         let on = views.get(tab.index).is_some_and(|view| view.showing);
         let id = views.get(tab.index).map(|view| view.id).unwrap_or_default();
         acts.extend(one_tab(
-            ui,
+            &mut inside,
             tab,
             *rect,
             on,
@@ -186,7 +285,9 @@ fn the_strip(chat: &mut AgentChat, views: &[TabView], ui: &mut egui::Ui, room: R
             &middles,
         ));
     }
+    edge_fades(ui, view, offset, (total - available - offset).max(0.0));
     let after = placed.last().map(|(_, rect)| rect.right()).unwrap_or(room.left());
+    let after = after.min(view.right());
     let new = Rect::from_center_size(
         Pos2::new(after + NEW_TAB_GAP + NEW_TAB / 2.0, room.center().y),
         Vec2::splat(NEW_TAB),
@@ -194,8 +295,53 @@ fn the_strip(chat: &mut AgentChat, views: &[TabView], ui: &mut egui::Ui, room: R
     if new_tab_button(ui, new) {
         acts.push(Act::New);
     }
-    chat.strip.places = placed.iter().map(|(tab, rect)| (tab.index, *rect)).collect();
+    chat.strip.places = placed
+        .iter()
+        .filter(|(_, rect)| rect.intersects(clip))
+        .map(|(tab, rect)| (tab.index, *rect))
+        .collect();
     acts
+}
+
+/// A short fade at each end of the strip where tabs run on past it, so it is plain that it scrolls.
+/// @param left - how far the tabs run past the left end
+/// @param right - how far they run past the right end
+fn edge_fades(ui: &egui::Ui, view: Rect, left: f32, right: f32) {
+    const FADE: f32 = 18.0;
+    let ground = crate::theme::color::editor();
+    let paint = |rect: Rect, from_left: bool| {
+        let mut mesh = egui::Mesh::default();
+        let solid = ground;
+        let clear = egui::Color32::from_rgba_unmultiplied(ground.r(), ground.g(), ground.b(), 0);
+        let (a, b) = match from_left {
+            true => (solid, clear),
+            false => (clear, solid),
+        };
+        let base = mesh.vertices.len() as u32;
+        for (at, colour) in [
+            (rect.left_top(), a),
+            (rect.right_top(), b),
+            (rect.right_bottom(), b),
+            (rect.left_bottom(), a),
+        ] {
+            mesh.colored_vertex(at, colour);
+        }
+        mesh.add_triangle(base, base + 1, base + 2);
+        mesh.add_triangle(base, base + 2, base + 3);
+        ui.painter().with_clip_rect(view).add(egui::Shape::mesh(mesh));
+    };
+    if left > 0.5 {
+        paint(Rect::from_min_size(view.min, Vec2::new(FADE, view.height())), true);
+    }
+    if right > 0.5 {
+        paint(
+            Rect::from_min_size(
+                Pos2::new(view.right() - FADE, view.top()),
+                Vec2::new(FADE, view.height()),
+            ),
+            false,
+        );
+    }
 }
 
 /// The `New chat tab` plus: a mark in the quiet ink, washed under the pointer, with the hand cursor.
@@ -522,6 +668,19 @@ fn apply(chat: &mut AgentChat, acts: Vec<Act>) -> Vec<Request> {
                 said(chat.rename_tab(index, &name), &mut requests);
             }
             Act::StopRenaming => chat.strip.renaming = None,
+            Act::Settings => {
+                chat.ui.settings_open = !chat.ui.settings_open;
+                chat.ui.history_open = false;
+            }
+            Act::History(anchor) => {
+                let open = !chat.ui.history_open;
+                if open {
+                    chat.ui.history = Default::default();
+                    chat.ui.settings_open = false;
+                }
+                chat.ui.history_anchor = Some(anchor);
+                chat.ui.history_open = open;
+            }
             Act::Menu(index, at) => chat.strip.menu = Some((index, at)),
             Act::CloseMenu => chat.strip.menu = None,
             Act::SendToRealm(index, realm) => {
@@ -543,6 +702,19 @@ fn apply(chat: &mut AgentChat, acts: Vec<Act>) -> Vec<Request> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Tabs that fit are not scrolled; a change of the tab showing brings it into view the least distance, and a
+    /// strip somebody scrolled keeps its place while the tab showing stays the same.
+    #[test]
+    fn the_strip_scrolls_to_the_tab_showing_and_keeps_where_it_was_scrolled() {
+        let widths = [100.0, 100.0, 100.0, 100.0];
+        assert_eq!(scrolled(&widths, 3, 500.0, 40.0, false), 0.0, "everything fits");
+        let total = 4.0 * 100.0 + 3.0 * GAP;
+        assert_eq!(scrolled(&widths, 3, 250.0, 0.0, false), total - 250.0, "the last tab shown");
+        assert_eq!(scrolled(&widths, 0, 250.0, 120.0, false), 0.0, "the first tab shown");
+        assert_eq!(scrolled(&widths, 0, 250.0, 60.0, true), 60.0, "kept while nothing changed");
+        assert_eq!(scrolled(&widths, 0, 250.0, 9_000.0, true), total - 250.0, "never past the end");
+    }
 
     /// A tab carried along the strip lands after every pill whose middle the pointer passed.
     #[test]

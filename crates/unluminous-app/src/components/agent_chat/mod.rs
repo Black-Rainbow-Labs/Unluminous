@@ -32,6 +32,7 @@
 pub mod approval;
 pub mod blocks;
 pub mod composer;
+pub mod history;
 pub mod kit;
 pub mod message;
 pub mod settings_page;
@@ -39,12 +40,11 @@ pub mod tabs;
 pub mod tool_view;
 pub mod welcome;
 
-use egui::{CornerRadius, Pos2, Rect, Stroke, Vec2};
+use egui::{Pos2, Rect, Vec2};
 
 use crate::components::controls;
 use crate::services::agent_chat::{AgentChat, Parts};
 use crate::services::plugin_ui::{Look, Request};
-use crate::theme::icon;
 
 /// The pane's side padding and the header's top padding: `padding: 18px`.
 pub const SIDE: f32 = 18.0;
@@ -165,6 +165,24 @@ pub fn ticket_pane(chat: &mut AgentChat, ui: &mut egui::Ui, look: &Look<'_>) -> 
     let Some(mut ticket) = chat.ticket.take() else {
         return Vec::new();
     };
+    // **With tabs, the ticket is a tab of its own and there is no strip** (`task-3297`: *"When I move a chat to agent
+    // chat from agent tasks, it no longer needs that back button at the top, since it opens in a tab."*). The tab
+    // names the ticket, and closing the tab is going back.
+    if chat.tab_strip {
+        let below = Rect::from_min_max(
+            Pos2::new(area.left(), (area.top() + 8.0 * scale).min(area.bottom())),
+            area.max,
+        );
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(below)
+                .id_salt(("agent-chat-side-pane-ticket", ticket.chat.task_id)),
+        );
+        child.set_clip_rect(below.intersect(ui.clip_rect()));
+        let requests = pane(&mut ticket.chat.chat, &mut child, look);
+        chat.ticket = Some(ticket);
+        return requests;
+    }
     let strip = Rect::from_min_size(
         area.min + Vec2::new(SIDE * scale, SIDE * scale),
         Vec2::new((area.width() - SIDE * 2.0 * scale).max(0.0), HEADER * scale),
@@ -269,7 +287,10 @@ fn surface(mut parts: Parts<'_>, ui: &mut egui::Ui, look: &Look<'_>, area: Rect)
     }
     // **A mirror with no title has no header** (`task-2261`): inside a ticket the section's own heading already
     // says whose conversation this is, and the room is the conversation's.
-    let headless = parts.mirror.is_some_and(|mirror| mirror.title.is_empty());
+    // **The side pane's chat has no header of its own either** (`task-3297`): its tab names the conversation, the
+    // plus after the tabs starts a new one, and the settings and history buttons are left of the first tab, so a
+    // header here would only say again what the tab strip says.
+    let headless = parts.in_tabs || parts.mirror.is_some_and(|mirror| mirror.title.is_empty());
     let header_rect = match headless {
         true => Rect::from_min_size(
             area.min + Vec2::new(side, 0.0),
@@ -284,6 +305,7 @@ fn surface(mut parts: Parts<'_>, ui: &mut egui::Ui, look: &Look<'_>, area: Rect)
         acts.extend(header(&mut parts, ui, look, header_rect));
     }
     let under_header = match headless {
+        true if parts.in_tabs => 8.0 * scale,
         true => 0.0,
         false => UNDER_HEADER * scale,
     };
@@ -335,14 +357,12 @@ fn surface(mut parts: Parts<'_>, ui: &mut egui::Ui, look: &Look<'_>, area: Rect)
     // wheel with where one used to be. See `PaneState::list_rect`.
     parts.state.list_rect = None;
     if body.height() > 20.0 {
-        // The two lists are drawn **over** the conversation rather than in a popup, because egui keeps
-        // at most one popup open at a time, and a pane that could not open its own history while a menu
-        // was up would be a pane whose history is unreachable at the moment somebody wants it.
-        if parts.state.history_open {
-            acts.extend(history_list(&mut parts, ui, look, body.shrink2(Vec2::new(side, 0.0))));
-        } else {
-            acts.extend(conversation(&mut parts, ui, look, body));
-        }
+        acts.extend(conversation(&mut parts, ui, look, body));
+    }
+    // **The history is a card that drops from its clock button** over the window (`task-3297`), so the
+    // conversation stays where it was under it.
+    if parts.state.history_open && parts.mirror.is_none() {
+        acts.extend(history_dropdown(&mut parts, ui));
     }
     if let Some((card, stacked)) = card {
         let asking = parts.session.asking.clone();
@@ -488,7 +508,10 @@ fn settings(parts: &mut Parts<'_>, ui: &mut egui::Ui, look: &Look<'_>, area: Rec
     // tab strip `task-3233` put above the pane's contents took 35 points, and in a 740 point window the
     // dialog's `Microphone button` row was then drawn across its own bottom edge. The header is under the
     // scrim while the dialog is open, so covering it hides nothing that could be pressed.
-    let under_the_header = area.top() + side + (HEADER + 12.0) * scale;
+    let under_the_header = match parts.in_tabs {
+        true => area.top() + 10.0 * scale,
+        false => area.top() + side + (HEADER + 12.0) * scale,
+    };
     let lowest = area.bottom() - side;
     let top = match under_the_header + height <= lowest {
         true => under_the_header,
@@ -986,6 +1009,7 @@ fn header(parts: &mut Parts<'_>, ui: &mut egui::Ui, look: &Look<'_>, area: Rect)
         acts.push(Act::ShowSettings(!settings_open));
     }
     if history_pressed {
+        parts.state.history_anchor = Some(in_the_window(ui, history));
         acts.push(Act::ShowHistory(!open));
     }
     if new_pressed {
@@ -1008,6 +1032,15 @@ fn header(parts: &mut Parts<'_>, ui: &mut egui::Ui, look: &Look<'_>, area: Rect)
         let _ = painter;
     }
     acts
+}
+
+/// `rect`, drawn in `ui`'s layer, in the window's own points: a chat node's layer carries the canvas's camera, and
+/// the history card is an area placed in the window's points.
+pub fn in_the_window(ui: &egui::Ui, rect: Rect) -> Rect {
+    match ui.ctx().layer_transform_to_global(ui.layer_id()) {
+        Some(to_global) => to_global * rect,
+        None => rect,
+    }
 }
 
 /// The conversation: every message, scrolled, with the empty state when there is nothing.
@@ -1474,162 +1507,44 @@ fn rows_of<'a>(
     rows
 }
 
-/// The conversations kept, drawn over the conversation area.
-fn history_list(parts: &mut Parts<'_>, ui: &mut egui::Ui, look: &Look<'_>, area: Rect) -> Vec<Act> {
-    let session: &unluminous_chat::Session = parts.session;
-    let history = parts.history;
-    let mut acts = Vec::new();
-    let scale = look.scale();
-    parts.state.list_rect = Some(area);
-    let put = parts.state.scroll_to.take();
-    let wheel = parts.state.wheel.take();
-    let painter = ui.painter_at(area);
-    if history.is_empty() {
-        controls::centred_line(
-            &painter,
-            area,
-            area.top() + 20.0 * scale,
-            "No conversations yet.",
-            look.font_size * 0.85,
-            look.palette.text_dim,
-        );
-    }
-    // **Two lines a row**, `task-2219`: the name, and under it the agent, how many messages and how long
-    // ago, which is what tells two conversations with similar names apart. The chosen row is a card, a
-    // hovered row is a wash, and the cross that removes a conversation is drawn only on the row under the
-    // pointer, because a column of crosses is a column of invitations to delete something.
-    let title_size = look.font_size * 0.85;
-    let detail_size = look.font_size * 0.72;
-    let row = (title_size * 1.3 + detail_size * 1.35 + 16.0 * scale).max(look.row_height * scale);
+/// The conversation history card, hung from whichever clock button opened it (`task-3297`). See [`history`].
+fn history_dropdown(parts: &mut Parts<'_>, ui: &mut egui::Ui) -> Vec<Act> {
+    let Some(anchor) = parts.state.history_anchor else {
+        return Vec::new();
+    };
     // The clock a test's window holds still, so `just now` stays `just now` however long the test takes
     // (`task-2364`); the real clock everywhere else.
     let now = crate::services::agent_tasks::clock::seconds_for_drawing();
-    let mut body = ui.new_child(egui::UiBuilder::new().max_rect(area));
-    body.set_clip_rect(area.intersect(ui.clip_rect()));
-    let mut scroller =
-        egui::ScrollArea::vertical().id_salt("agent-chat-history").auto_shrink([false, false]);
-    if let Some(offset) = put {
-        scroller = scroller.vertical_scroll_offset(offset.max(0.0));
+    let today = history::start_of_today(now);
+    let (rows, lines) = history::rows(
+        parts.history,
+        &parts.state.history.filter,
+        &parts.session.chat.id,
+        &parts.open_in_tabs,
+        now,
+        today,
+    );
+    let outcome = history::show(
+        ui.ctx(),
+        anchor,
+        &mut parts.state.history,
+        &rows,
+        &lines,
+        parts.history.len(),
+    );
+    let mut acts = Vec::new();
+    if let Some(id) = outcome.remove {
+        acts.push(Act::Remove(id));
     }
-    let scrolled = scroller.show(&mut body, |ui| {
-        if let Some(wheel) = wheel {
-            ui.scroll_with_delta_animation(
-                Vec2::new(0.0, wheel),
-                egui::style::ScrollAnimation::none(),
-            );
-        }
-        ui.add_space(4.0 * scale);
-        for one in history {
-            let (slot, _) = ui.allocate_exact_size(
-                Vec2::new(area.width(), row + 4.0 * scale),
-                egui::Sense::hover(),
-            );
-            if !slot.intersects(ui.clip_rect()) {
-                continue;
-            }
-            let rect = Rect::from_min_size(slot.min, Vec2::new(slot.width(), row))
-                .shrink2(Vec2::new(4.0 * scale, 0.0));
-            let chosen = one.id == session.chat.id;
-            let response = ui.interact(
-                rect,
-                ui.id().with(("agent-chat-history", &one.id)),
-                egui::Sense::click(),
-            );
-            response.widget_info(|| {
-                egui::WidgetInfo::labeled(
-                    egui::WidgetType::Button,
-                    true,
-                    format!("Conversation: {}", one.name),
-                )
-            });
-            if response.hovered() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            }
-            let painter = ui.painter_at(rect.expand(1.0));
-            let corner = CornerRadius::same((8.0 * scale).round().clamp(0.0, 255.0) as u8);
-            if chosen {
-                painter.rect(
-                    rect,
-                    corner,
-                    look.ground(look.palette.board_card),
-                    Stroke::new(1.0, look.palette.divider),
-                    egui::StrokeKind::Inside,
-                );
-                // A short bar of the accent against the card's left edge says which one is open.
-                let bar = Rect::from_center_size(
-                    Pos2::new(rect.left() + 1.5 * scale, rect.center().y),
-                    Vec2::new(3.0 * scale, rect.height() * 0.46),
-                );
-                painter.rect_filled(bar, CornerRadius::same(2), look.palette.accent);
-            } else if response.hovered() {
-                painter.rect_filled(
-                    rect,
-                    corner,
-                    crate::theme::color::hover_wash().gamma_multiply(0.05),
-                );
-            }
-            let hovered = response.hovered()
-                || ui.rect_contains_pointer(rect) && ui.ctx().pointer_hover_pos().is_some();
-            let cross = Rect::from_center_size(
-                Pos2::new(rect.right() - 14.0 * scale, rect.center().y),
-                Vec2::splat(20.0 * scale),
-            );
-            let text_right = match hovered {
-                true => cross.left() - 4.0 * scale,
-                false => rect.right() - 10.0 * scale,
-            };
-            let left = rect.left() + 12.0 * scale;
-            let clipped = painter
-                .with_clip_rect(Rect::from_min_max(rect.min, Pos2::new(text_right, rect.max.y)));
-            let block = title_size * 1.3 + detail_size * 1.35;
-            let top = rect.center().y - block / 2.0;
-            clipped.text(
-                Pos2::new(left, top),
-                egui::Align2::LEFT_TOP,
-                &one.name,
-                egui::FontId::proportional(title_size),
-                match chosen {
-                    true => look.palette.text_strong,
-                    false => look.palette.text,
-                },
-            );
-            let messages = match one.messages {
-                1 => "1 message".to_owned(),
-                count => format!("{count} messages"),
-            };
-            let detail = format!(
-                "{}  \u{00B7}  {}  \u{00B7}  {}",
-                one.provider,
-                messages,
-                welcome::ago(one.changed, now)
-            );
-            clipped.text(
-                Pos2::new(left, top + title_size * 1.3),
-                egui::Align2::LEFT_TOP,
-                detail,
-                egui::FontId::proportional(detail_size),
-                look.palette.text_faint,
-            );
-            if response.clicked() {
-                acts.push(Act::Open(one.id.clone()));
-            }
-            if hovered
-                && crate::components::controls::icon_button_at(
-                    ui,
-                    cross,
-                    &format!("Remove conversation: {}", one.name),
-                    icon::cross,
-                    scale,
-                )
-            {
-                acts.push(Act::Remove(one.id.clone()));
-            }
-        }
-    });
-    // Read back where the list ended up and how far it can go, which is the pair the wheel over a canvas
-    // node is measured from. See `PaneState::scrolled`.
-    parts.state.scrolled = scrolled.state.offset.y;
-    parts.state.scrollable = (scrolled.content_size.y - area.height()).max(0.0);
+    if let Some(id) = outcome.open {
+        acts.push(Act::Open(id));
+    }
+    if outcome.new {
+        acts.push(Act::New);
+    }
+    if outcome.closed {
+        acts.push(Act::ShowHistory(false));
+    }
     acts
 }
 
@@ -1720,7 +1635,12 @@ fn apply(chat: &mut AgentChat, acts: Vec<Act>) -> Vec<Request> {
             Act::Detach(id) => chat.remove_attachment(id),
             Act::Copy(text) if !text.is_empty() => requests.push(Request::Copy(text)),
             Act::Copy(_) => {}
+            // The card opens with an empty search that has the keyboard, on the newest conversation.
             Act::ShowHistory(open) => {
+                if open && !chat.ui.history_open {
+                    chat.ui.history = Default::default();
+                    chat.ui.settings_open = false;
+                }
                 chat.ui.history_open = open;
             }
             Act::ShowSettings(open) => {

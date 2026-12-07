@@ -603,7 +603,11 @@ impl UnluminousApp {
                     Some(node) => self.send_a_realm_browser_to(node, address.trim()),
                     None => self.open_browser(address.trim()).map(|_| ()),
                 };
+                // **Said as a notice as well as in the status bar** (`task-3297`): an address the field refused
+                // looked as if nothing had happened, because the status bar is not where somebody who has just
+                // pressed Enter in the address field is looking.
                 if let Err(problem) = answer {
+                    self.toasts.say(problem.clone(), crate::components::toast::Kind::Problem);
                     self.message = Some(problem);
                 }
                 return;

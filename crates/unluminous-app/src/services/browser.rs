@@ -53,6 +53,13 @@ impl BrowserLocation {
         if let Ok(url) = Url::parse(value) {
             return match url.scheme() {
                 "http" | "https" => Ok(Self::Remote { url: url.to_string() }),
+                // **A `file:` address is the file it names** (`task-3297`: *"when i try to open a file in unluminous
+                // browser tab, nothing happens. e.g. file:///Users/.../index.html"*). It is opened the way its path
+                // would be, under the `unluminous://` origin, because the engine is given no access to the disk.
+                "file" => match url.to_file_path() {
+                    Ok(path) => Self::local(&path.to_string_lossy(), project),
+                    Err(()) => Err(format!("{value} does not name a file on this machine.")),
+                },
                 scheme => Err(format!(
                     "Unluminous opens HTTP and HTTPS addresses, not {scheme} addresses."
                 )),
@@ -4108,6 +4115,17 @@ mod tests {
         );
         assert!(matches!(parse("index.html").unwrap(), BrowserLocation::Local { .. }));
         assert!(parse("ftp://example.com").unwrap_err().contains("not ftp addresses"));
+        // `task-3297`: a `file:` address opens the file it names, a space written `%20` included.
+        let spaced = project.join("with space.html");
+        std::fs::write(&spaced, "<p>ok</p>").unwrap();
+        let address = url::Url::from_file_path(&spaced).unwrap().to_string();
+        assert!(address.starts_with("file:///") && address.contains("%20"), "{address}");
+        match parse(&address).unwrap() {
+            BrowserLocation::Local { path, .. } => {
+                assert!(path.ends_with("with space.html"), "{path:?}")
+            }
+            other => panic!("{other:?}"),
+        }
         assert!(parse("notes.md").unwrap_err().contains("is not an HTML file"));
         assert!(parse("missing.html").unwrap_err().contains("could not open"));
         assert!(parse("   ").unwrap_err().contains("Say which"));

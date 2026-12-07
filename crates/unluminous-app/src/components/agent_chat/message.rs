@@ -1198,8 +1198,36 @@ pub fn run_show(
         Status::Failed => Some(kit::chat().slower),
         _ => None,
     };
-    let pressed =
+    // **The card's own words can be picked** (`task-3297`: *"I need to be able to select and copy all text that shows
+    // up in agent chat."*): a drag on the card picks its title, its detail and each call's line, the way a drag on a
+    // component's ground picks its lines. Added before the toggle and the lines, which keep their presses; the
+    // words an open call said are selectable on their own.
+    let pick_key = format!("run-{}", run_key(tools));
+    let ground = ui.interact(
+        rect,
+        ui.id().with(("agent-chat-run-ground", &pick_key)),
+        Sense::click_and_drag(),
+    );
+    {
+        let PaneState { picked, selection, selecting, menu, .. } = &mut *state;
+        pick_with_the_ground(
+            &ground,
+            rect,
+            NO_MESSAGE,
+            &pick_key,
+            picked,
+            selection,
+            selecting,
+            menu,
+            ui.ctx(),
+        );
+    }
+    let mut runs: Vec<(Rect, String)> = Vec::new();
+    let full_title = title.clone();
+    let full_detail = detail.clone();
+    let (pressed, drawn) =
         kit::layer(state, look, ui, ("run", run_key(tools)), rect, kit::CARD_REACH, |rux| {
+            let mut drawn: Vec<(Rect, String)> = Vec::new();
             let chat = rux.theme().chat;
             let theme = rux.theme();
             rux.chrome.surface(
@@ -1222,8 +1250,14 @@ pub fn run_show(
             let block = title.size().y + rux.z(1.0) + detail.size().y;
             let top = header.center().y - block / 2.0;
             let title_height = title.size().y;
+            drawn.push((
+                Rect::from_min_size(Pos2::new(left, top), title.size()),
+                full_title.clone(),
+            ));
+            let detail_at = Pos2::new(left, top + title_height + rux.z(1.0));
+            drawn.push((Rect::from_min_size(detail_at, detail.size()), full_detail.clone()));
             rux.painter().galley(Pos2::new(left, top), title, theme.ink.i900);
-            rux.painter().galley(Pos2::new(left, top + title_height + rux.z(1.0)), detail, ink);
+            rux.painter().galley(detail_at, detail, ink);
             let (label, turn) = match open {
                 true => ("Hide tool calls", std::f32::consts::PI),
                 false => ("Show tool calls", 0.0),
@@ -1250,6 +1284,7 @@ pub fn run_show(
                     None if tool.is_running() => "running".to_owned(),
                     None => String::new(),
                 };
+                let time_words = time.clone();
                 let time = rux.text(rux.zs(rux::Style::sans(11.0)), &time, theme.ink.i400);
                 let right = line.right() - rux.z(WELL_PAD_X);
                 let time_width = time.size().x;
@@ -1266,6 +1301,20 @@ pub fn run_show(
                     theme.ink.i500,
                     (right - time_width - rux.z(10.0) - start).max(0.0),
                 );
+                let name_rect = Rect::from_center_size(
+                    Pos2::new(start + name.size().x / 2.0, line.center().y),
+                    name.size(),
+                );
+                drawn.push((name_rect, tool_title(tool)));
+                if !time_words.is_empty() {
+                    drawn.push((
+                        Rect::from_min_size(
+                            Pos2::new(right - time_width, line.center().y - name.size().y / 2.0),
+                            Vec2::new(time_width, name.size().y),
+                        ),
+                        time_words,
+                    ));
+                }
                 rux::text::draw_left_centre(
                     rux.painter(),
                     Pos2::new(start, line.center().y),
@@ -1273,8 +1322,10 @@ pub fn run_show(
                     theme.ink.i500,
                 );
             }
-            pressed
+            (pressed, drawn)
         });
+    runs.extend(drawn);
+    paint_the_pick(state, ui, &pick_key, rect, &runs);
     if pressed {
         acts.push(match tools {
             [only] => Act::ToggleTool(only.id.clone()),
@@ -1341,6 +1392,32 @@ fn read_card(
     );
     let origin = Pos2::new(header.left() + 2.0 * scale, header.bottom() + pad);
     let places = chip_places(&names, rect.width() / scale - CARD_PAD * 2.0 - 4.0);
+    // The card's words can be picked by a drag on it, as a run's can (`task-3297`): the heading, then each file.
+    let pick_key = format!("reads-{}", run_key(tools));
+    let ground = ui.interact(
+        rect,
+        ui.id().with(("agent-chat-reads-ground", &pick_key)),
+        Sense::click_and_drag(),
+    );
+    {
+        let PaneState { picked, selection, selecting, menu, .. } = &mut *state;
+        pick_with_the_ground(
+            &ground,
+            rect,
+            NO_MESSAGE,
+            &pick_key,
+            picked,
+            selection,
+            selecting,
+            menu,
+            ui.ctx(),
+        );
+    }
+    let mut runs: Vec<(Rect, String)> = vec![(header, format!("{title}  \u{b7}  {detail}"))];
+    for (index, place) in places.iter().enumerate() {
+        let chip = Rect::from_min_size(origin + place.min.to_vec2() * scale, place.size() * scale);
+        runs.push((chip, files[index].clone()));
+    }
     let pressed =
         kit::layer(state, look, ui, ("reads", run_key(tools)), rect, kit::CARD_REACH, |rux| {
             rux::components::chat_card(rux, rect, rux.z(22.0));
@@ -1366,6 +1443,7 @@ fn read_card(
             }
             pressed
         });
+    paint_the_pick(state, ui, &pick_key, rect, &runs);
     if let Some(index) = pressed {
         acts.push(Act::OpenFile(files[index].clone(), None));
     }
@@ -2000,6 +2078,25 @@ fn pick_with_the_ground(
             *menu =
                 Some(crate::services::agent_chat::MessageMenu { at, message, key: key.to_owned() });
         }
+    }
+}
+
+/// Work out and paint what a drag picked among `runs`, the words painted in `rect`, when the pick is about `key`.
+fn paint_the_pick(
+    state: &mut PaneState,
+    ui: &egui::Ui,
+    key: &str,
+    rect: Rect,
+    runs: &[(Rect, String)],
+) {
+    let Some(one) = state.picked.as_mut().filter(|one| one.key == key) else {
+        return;
+    };
+    let lines = super::blocks::picked_lines(runs, rect.min + one.from, rect.min + one.to);
+    one.text = super::blocks::picked_text(runs, &lines);
+    let colour = crate::theme::color::text_selection().gamma_multiply(0.55);
+    for index in lines {
+        ui.painter().rect_filled(runs[index].0.expand(2.0), 3.0, colour);
     }
 }
 
