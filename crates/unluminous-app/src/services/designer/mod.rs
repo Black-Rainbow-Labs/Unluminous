@@ -20,6 +20,7 @@
 //! place a command becomes a change, so the request is exactly what an agent typing
 //! `unluminous-cli plugins run agent-chat send ...` would cause.
 
+pub mod board_sync;
 pub mod config;
 pub mod history;
 pub mod library;
@@ -33,6 +34,8 @@ mod tabs;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_board_sync;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -222,6 +225,8 @@ pub struct Designer {
     config_changed: bool,
     config_stamp: Option<SystemTime>,
     looked_at: Instant,
+    /// Keeps the designs folder equal to the designs the Tasks board keeps (agent-tasks-service task-3326).
+    pub(super) board_sync: board_sync::BoardSync,
 }
 
 impl Default for Designer {
@@ -252,6 +257,7 @@ impl Designer {
             config_changed: false,
             config_stamp: None,
             looked_at: Instant::now(),
+            board_sync: board_sync::BoardSync::default(),
         }
     }
 

@@ -547,6 +547,7 @@ impl ServiceBoard {
             priority: Some(draft.priority.name().to_owned()),
             assignee: Some(assignee_word(draft.assignee).to_owned()),
             model: draft.model.clone(),
+            effort: draft.effort.clone(),
             epic_id: draft.epic_id,
             sprint_id: draft.sprint_id,
             agent_project_id: None,

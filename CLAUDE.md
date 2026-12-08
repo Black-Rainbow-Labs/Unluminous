@@ -7790,6 +7790,23 @@ channel only for `plugins.view agent-chat` and to run Designer verbs. Three rule
 - **The board sends a verb's words joined by spaces**, as `plugins run` splits them, so a design whose name
   holds a space has its notes written into the file and cannot be sent a request from the phone.
 
+### Designs are kept on the Tasks board, and `.designs/` is a working copy (`task-3326`)
+
+agent-tasks-service keeps every design in its database (`design`, `design_version`, `design_asset` tables), so a
+design is never committed: `.designs/` is in `.gitignore`. `services/designer/board_sync.rs` copies whatever changed
+between the designs folder and the board every five seconds on a thread of its own, started from
+`look_again_when_due`. Three rules:
+
+- **The board is the one Agent-Tasks reads.** `agent_tasks::designs_board_client` answers the board at
+  `board-url` with this computer's session when Agent-Tasks is set to one, else the board on this machine from
+  `boards/<port>.conf`. A window with no settings folder syncs nothing.
+- **The rule is three hashes per file**: the file's, the board's, and the one last copied, kept in
+  `.unluminous/designs/board-sync.json`. It is the same table as the board's own `services/designs/sync.rs`; change
+  both together. A missing file never deletes a design on the board, and a design deleted on the board moves its
+  file into `.unluminous/designs/trash/`.
+- **Notes hash the way the board writes them**: keys in order, pretty, with a newline (`board_sync::notes_text`).
+  Without that, every sync would send the same notes again.
+
 ### Agent-Tasks can read the board through agent-tasks-service
 
 `tasks/agent-tasks-through-the-service-tdd.md` is the design. `board-source` in the plugin's `settings.conf` is

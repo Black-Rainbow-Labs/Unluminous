@@ -693,15 +693,28 @@ impl Designer {
 
     // ------------------------------------------------------------------------------------ on a clock
 
-    /// Look at the disk again when it is time: the settings, the notes files and the list of designs.
+    /// Look at the disk again when it is time: the settings, the notes files and the list of designs. The designs
+    /// folder is also synced with the Tasks board on a thread of its own, at most every five seconds, so a change made
+    /// on the board shows here at the next look and a change made here reaches the board (agent-tasks-service
+    /// task-3326).
     pub(super) fn look_again_when_due(&mut self) {
         if self.looked_at.elapsed() < LOOK_AGAIN {
             return;
         }
         self.looked_at = Instant::now();
+        self.sync_with_the_board();
         self.reread_the_settings();
         self.reread_the_notes();
         self.refresh_designs();
+    }
+
+    /// Start a sync of the designs folder with the Tasks board when one is due. A window with no settings folder,
+    /// which is a test's window, has no board to sync with.
+    fn sync_with_the_board(&mut self) {
+        let Some(settings) = self.folder.as_deref().and_then(Path::parent).and_then(Path::parent).map(Path::to_path_buf) else { return };
+        let Some(project) = self.project.clone() else { return };
+        let designs = self.config.folder.clone();
+        self.board_sync.when_due(&settings, &project, &designs);
     }
 
     /// Look at the disk now rather than at the next two second mark, for a test that cannot wait for one.

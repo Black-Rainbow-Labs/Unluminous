@@ -81,7 +81,7 @@ pub fn task_of(full: &tasks_client::FullTask) -> Task {
         assignee: assignee_of(&task.assignee),
         endpoint: None,
         model: task.model.clone(),
-        effort: full.effort.clone(),
+        effort: full.task.effort.clone(),
         epic_id: task.epic_id,
         sprint_id: task.sprint_id,
         position: task.position,
