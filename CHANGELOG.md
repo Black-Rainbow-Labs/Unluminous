@@ -6,7 +6,17 @@ Written by `tools/changelog.mjs` from the git history, and rewritten by `tools/r
 `tools/release.sh` on every release, so it cannot fall behind. One line per ticket; the version
 bumps the release script makes are left out, because they are the boundaries rather than the work.
 
-## 1.36.7 — 2026-12-08
+## 1.37.0 — 2026-12-08
+
+- Designs are no longer kept in the repository; .designs/ is ignored and the files are copied to the PC at C:\shared-drive\machine-drop\macbook-pro\task-3325 (`task-3325`)
+- The Designer keeps its designs folder equal to the designs the Tasks board keeps: services/designer/board_sync.rs copies whatever changed between the folder and the board every five seconds on a thread of its own, with the board's three hash rule; the board is the one Agent-Tasks reads; tasks-client moves to unluminous-mobile 923361b for the design record calls; .designs/realm-whiteboard.html is no longer tracked (it is on the board and in the PC drop for task-3326); tests against a real tasks-api (`task-3326`)
+- Phone setup on desktop. Set Up Unluminous has a Phone and tablet group (Tasks board, Your account, Home network, Away from home with Tailscale, an internet address or home only, Pair a phone), Settings > Tasks board has the board, accounts with Change Password and Add an Account, sessions with Revoke, and the away from home routes; Pair a Phone opens the group first when no board answers or it has no account. Pair a Phone leads with whether a phone will work at home only or at home and away, names the routes Home Wi-Fi, Tailscale and Internet with addresses under Details, shows the phone's own test after Confirm with Fix Tailscale, has a Tailscale checklist for this computer, and opens at the card a phone asks for through the board. Settings > Phones shows each phone's routes. The macOS installer ships tasks-api and pty-daemon. Every control has a board or pair command; tests (`task-3325`)
+- Cargo fmt over the task-3325 and task-3326 files, which the release refused as unformatted (`task-3330`)
+- Pair_guide_button returns its refusal boxed, which clippy's result_large_err asks for and the release gate refused without (`task-3330`)
+- The launch agent files are written through store::write_atomically, the board sync tests are on the list of files allowed std::fs::write, and the plist test reads the database path with the platform's separator, so all three pass on Windows (`task-3330`)
+- The window suite passes on Windows after task-3325 and task-3326 (`task-3330`)
+
+## 1.36.7 — 2026-12-07
 
 - On agent-tasks-service's board an Umbra ticket is a terminal ticket: the Chat and Terminal tabs, the Terminal tab is the service's relay, Start Work and Resume go to the service, and the Chat tab reads the service's conversation (`task-3311`)
 
