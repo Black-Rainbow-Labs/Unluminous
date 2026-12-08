@@ -209,7 +209,7 @@ pub fn write_launch_agents(home: &Path, programs: &BoardPrograms) -> Result<Vec<
     ];
     let mut written = Vec::new();
     for (path, text) in files {
-        std::fs::write(&path, text)
+        crate::services::store::write_atomically(&path, text.as_bytes())
             .map_err(|why| format!("Could not write {}: {why}", path.display()))?;
         written.push(path);
     }

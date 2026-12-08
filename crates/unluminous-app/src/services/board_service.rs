@@ -161,7 +161,7 @@ pub fn register(launcher: &Path, data: &Path) -> Result<String, String> {
         .map_err(|why| format!("Could not make {}: {why}", data.display()))?;
     let file = data.join(REGISTERED);
     let text = task_xml(launcher, data, &current_user());
-    std::fs::write(&file, utf16_with_bom(&text))
+    crate::services::store::write_atomically(&file, &utf16_with_bom(&text))
         .map_err(|why| format!("Could not write {}: {why}", file.display()))?;
     let path = file.display().to_string();
     if let Err(problem) = schtasks(&["/Create", "/TN", TASK_NAME, "/XML", &path, "/F"]) {

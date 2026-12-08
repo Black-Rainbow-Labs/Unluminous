@@ -1882,7 +1882,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         area: "board",
         verb: "start",
-        summary: "Install and start the Tasks board and register it to start when you sign in: on a Mac writes the launch agent files and runs `launchctl bootstrap`; on Windows registers a scheduled task for you, with no administrator, that runs `unluminous.exe --board-service` at sign in and starts it now. The same as `Start the Board` and `Start When I Sign In`. A window that is not the installed Unluminous records the request and changes nothing.",
+        summary: "Install and start the Tasks board and register it to start when you sign in: on a Mac writes the launch agent files and runs `launchctl bootstrap`; on Windows registers a scheduled task for you, with no administrator, that runs Unluminous's board launcher at sign in and starts it now. The same as `Start the Board` and `Start When I Sign In`. A window that is not the installed Unluminous records the request and changes nothing.",
         arguments: NO_ARGUMENTS,
         flags: NO_FLAGS,
         examples: &["unluminous-cli board start"],

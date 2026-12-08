@@ -1138,6 +1138,10 @@ theme.comment = #6272A4
             ),
             ("app/modals.rs", "the New File dialog, the same empty file"),
             (
+                "services/designer/tests_board_sync.rs",
+                "a test module of its own file, writing designs into a test's temporary folder",
+            ),
+            (
                 "services/spreadsheet/tests_b.rs",
                 "a test module of its own file, writing fixtures into a test's temporary folder",
             ),
