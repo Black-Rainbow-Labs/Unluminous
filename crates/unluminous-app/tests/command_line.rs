@@ -1897,7 +1897,7 @@ type Drive = (&'static str, fn(&mut Coverage));
 /// driven. It calls those tests itself now, so it gives the same answer run alone or with the whole binary.
 #[test]
 fn every_catalogue_command_is_driven_both_ways() {
-    let drives: [Drive; 18] = [
+    let drives: [Drive; 19] = [
         ("refuse a value no command has a name for", refuse_a_value_no_command_has_a_name_for),
         (
             "refuse a word where a command takes a number",
@@ -1918,7 +1918,8 @@ fn every_catalogue_command_is_driven_both_ways() {
         ("the search area", drive_the_search),
         ("the updates", drive_the_updates),
         ("pairing a phone", drive_the_pairing),
-        ("the phone setup", drive_the_phone_setup),
+        ("the pair a phone dialog", drive_the_pair_dialog),
+        ("the phone setup and the tasks board page", drive_the_board_setup),
     ];
     let mut coverage = Coverage::default();
     std::thread::scope(|scope| {
@@ -3193,60 +3194,51 @@ fn drive_the_pairing(_: &mut Coverage) {
     }
 }
 
-/// The `board` commands and the `pair` commands of the setup dialog (`task-3325`), against a scripted board
-/// with one account and Tailscale signed in. `tests/phone_setup.rs` and `tests/pairing.rs` test what each one
-/// does; this is the walk's record that each one succeeds. A test window records `board start`, `board
-/// firewall` and `board restart` and changes nothing on the computer.
-fn drive_the_phone_setup(_: &mut Coverage) {
+/// The `pair` verbs that are buttons on the Pair a Phone dialog (`task-3325`), as `pairing.rs` drives them.
+fn drive_the_pair_dialog(_: &mut Coverage) {
     use common::board::*;
-    use unluminous_app::services::board_setup::Outside;
-    use unluminous_app::services::pairing::{Face, Source};
-    let board = ScriptedBoard::start("dispatch-phone-setup");
-    standard_answers(&board, "running");
-    let alex = serde_json::json!({ "id": 1, "username": "alex", "displayName": "alex", "role": "owner",
-        "disabled": false });
-    board.answer("GET", "/health", 200, serde_json::json!({ "ok": true, "version": "0.42.0" }));
-    board.answer("GET", "/auth/users", 200, serde_json::json!([alex.clone()]));
-    board.answer("POST", "/auth/users", 200, alex);
-    board.answer(
-        "GET",
-        "/auth/sessions",
-        200,
-        serde_json::json!([{ "id": "s1", "username": "alex", "label": "Browser", "kind": "web",
-            "lastSeenAt": iso_after(-60) }]),
-    );
-    board.answer("DELETE", "/auth/sessions/s1", 204, serde_json::Value::Null);
-    board.answer(
-        "GET",
-        "/pair/public-hosts",
-        200,
-        serde_json::json!({ "hosts": ["tasks.example.com"] }),
-    );
-    board.answer(
-        "PUT",
-        "/pair/public-hosts",
-        200,
-        serde_json::json!({ "hosts": ["tasks.example.com"] }),
-    );
+    use common::phones::*;
+    let board = a_board_for_the_setup_screens("dispatch-pair-dialog", false, false);
     board.answer(
         "POST",
         "/pair/tailscale/serve",
         200,
         serde_json::json!({ "ok": true, "command": "tailscale serve", "output": "" }),
     );
+    let mut harness = pairing_harness(&board);
+    did(&mut harness, "pair open --card tailscale");
+    open_the_setup_dialog(&mut harness);
+    for line in ["pair details", "pair details --close", "pair guide", "pair copy-command"] {
+        did(&mut harness, line);
+    }
+    did(&mut harness, "pair guide-step fix-tailscale");
+    did(&mut harness, "pair guide --close");
+
+    let board = a_board_for_the_setup_screens("dispatch-pair-another", false, false);
+    let mut harness = pair_alex(&board, alex_test_with_tailscale_refused());
+    board.answer("POST", "/pair/offers", 200, an_offer("offer-2", 300));
+    board.answer(
+        "GET",
+        "/pair/offers/offer-2",
+        200,
+        serde_json::json!({ "state": "waiting", "expiresAt": iso_after(300) }),
+    );
+    did(&mut harness, "pair another");
+}
+
+/// The `board` verbs: the Phone and tablet group of Set Up Unluminous and `Settings -> Tasks board`
+/// (`task-3325`), as `phone_setup.rs` drives them, against a scripted board.
+fn drive_the_board_setup(_: &mut Coverage) {
+    use common::phones::*;
+    let (board, mut harness) = board_and_window("dispatch-board");
+    board.answer("POST", "/auth/users", 200, serde_json::json!({ "id": 1, "username": "alex" }));
+    board.answer("DELETE", "/auth/sessions/s1", 204, serde_json::Value::Null);
     board.answer(
         "POST",
-        "/pair/offers/offer-1/confirm",
+        "/pair/tailscale/serve",
         200,
-        serde_json::json!({ "device": a_device(3, "Alex's iPhone") }),
+        serde_json::json!({ "ok": true, "command": "", "output": "" }),
     );
-    let mut harness = harness_in(&dispatch_folder());
-    let state = harness.state_mut();
-    state.pairing.use_source(Source { folder: None, file: Some(board.conf.clone()) });
-    state.pairing.hold_the_clock_at(Some(NOW_MS));
-    state.use_an_outside_check(std::sync::Arc::new(|address: &str| {
-        Outside::Failed(format!("{address} is a made up name"))
-    }));
     for line in [
         "board status",
         "board open --step network",
@@ -3256,47 +3248,17 @@ fn drive_the_phone_setup(_: &mut Coverage) {
         "board sessions",
         "board revoke s1",
         "board reachable on",
-        "board firewall",
         "board away internet",
+        "board start",
+        "board firewall",
+        "board fix-tailscale",
         "board address tasks.example.com",
         "board check",
-        "board fix-tailscale",
-        "board start",
         "board restart",
         "board pair",
     ] {
         did(&mut harness, line);
     }
-    wait_until(&mut harness, "the offer and the network", |app| {
-        app.pairing.offer.is_some() && app.pairing.network.is_some()
-    });
-    for line in [
-        "pair details",
-        "pair guide",
-        "pair guide-step fix-tailscale",
-        "pair copy-command",
-        "pair open --card tailscale",
-    ] {
-        did(&mut harness, line);
-    }
-    board.answer(
-        "GET",
-        "/pair/offers/offer-1",
-        200,
-        serde_json::json!({ "state": "claimed", "expiresAt": iso_after(300), "claim": a_claim() }),
-    );
-    harness.state_mut().pairing.hold_the_clock_at(Some(NOW_MS + 2_000));
-    wait_until(&mut harness, "the claim", |app| app.pairing.face() == Face::Confirming);
-    did(&mut harness, "pair confirm");
-    wait_until(&mut harness, "the confirmed face", |app| app.pairing.face() == Face::Confirmed);
-    board.answer("POST", "/pair/offers", 200, an_offer("offer-2", 300));
-    board.answer(
-        "GET",
-        "/pair/offers/offer-2",
-        200,
-        serde_json::json!({ "state": "waiting", "expiresAt": iso_after(300) }),
-    );
-    did(&mut harness, "pair another");
 }
 
 /// The `search` verbs, which `every_search_verb_answers_from_the_window` drives, for the walk's record.

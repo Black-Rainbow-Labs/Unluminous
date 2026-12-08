@@ -1174,6 +1174,10 @@ theme.comment = #6272A4
                 "a CSV fixture the provider tests write into a temporary folder",
             ),
             (
+                "services/designer/tests_board_sync.rs",
+                "design files the board sync tests write into a temporary project",
+            ),
+            (
                 "services/agent_tasks/tests_task_2285.rs",
                 "fixtures the ticket resume test writes into a temporary folder",
             ),
