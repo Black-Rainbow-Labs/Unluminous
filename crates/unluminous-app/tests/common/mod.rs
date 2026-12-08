@@ -19,6 +19,7 @@
 #![allow(dead_code)]
 
 pub mod board;
+pub mod phones;
 pub mod receipt;
 pub mod turn;
 

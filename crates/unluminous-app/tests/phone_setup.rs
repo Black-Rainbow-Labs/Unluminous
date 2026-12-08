@@ -160,7 +160,12 @@ fn s3_the_reachable_switch_sets_the_boards_listen_setting() {
                 "deviceCount": 0, "liveOffers": 0 }),
     );
     open_at(&mut harness, Step::Network);
-    harness.get_by_label("Firewall: done");
+    // macOS asks once and needs no check. On Windows the firewall check is still the stub in
+    // `board_setup::windows_firewall_state`, which answers that nothing has been checked.
+    match cfg!(windows) {
+        true => harness.get_by_label("Windows Firewall: to do"),
+        false => harness.get_by_label("Firewall: done"),
+    };
     save(&mut harness, "s3-home-network");
     harness.get_by_label("Reachable on this network").click();
     wait_until(&mut harness, "the listen request", |_| {

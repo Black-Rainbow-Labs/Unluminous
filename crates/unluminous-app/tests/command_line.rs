@@ -1897,7 +1897,7 @@ type Drive = (&'static str, fn(&mut Coverage));
 /// driven. It calls those tests itself now, so it gives the same answer run alone or with the whole binary.
 #[test]
 fn every_catalogue_command_is_driven_both_ways() {
-    let drives: [Drive; 17] = [
+    let drives: [Drive; 19] = [
         ("refuse a value no command has a name for", refuse_a_value_no_command_has_a_name_for),
         (
             "refuse a word where a command takes a number",
@@ -1918,6 +1918,8 @@ fn every_catalogue_command_is_driven_both_ways() {
         ("the search area", drive_the_search),
         ("the updates", drive_the_updates),
         ("pairing a phone", drive_the_pairing),
+        ("the pair a phone dialog", drive_the_pair_dialog),
+        ("the phone setup and the tasks board page", drive_the_board_setup),
     ];
     let mut coverage = Coverage::default();
     std::thread::scope(|scope| {
@@ -3189,6 +3191,73 @@ fn drive_the_pairing(_: &mut Coverage) {
         "pair revoke 3",
     ] {
         refused(&mut empty, line);
+    }
+}
+
+/// The `pair` verbs that are buttons on the Pair a Phone dialog (`task-3325`), as `pairing.rs` drives them.
+fn drive_the_pair_dialog(_: &mut Coverage) {
+    use common::board::*;
+    use common::phones::*;
+    let board = a_board_for_the_setup_screens("dispatch-pair-dialog", false, false);
+    board.answer(
+        "POST",
+        "/pair/tailscale/serve",
+        200,
+        serde_json::json!({ "ok": true, "command": "tailscale serve", "output": "" }),
+    );
+    let mut harness = pairing_harness(&board);
+    did(&mut harness, "pair open --card tailscale");
+    open_the_setup_dialog(&mut harness);
+    for line in ["pair details", "pair details --close", "pair guide", "pair copy-command"] {
+        did(&mut harness, line);
+    }
+    did(&mut harness, "pair guide-step fix-tailscale");
+    did(&mut harness, "pair guide --close");
+
+    let board = a_board_for_the_setup_screens("dispatch-pair-another", false, false);
+    let mut harness = pair_alex(&board, alex_test_with_tailscale_refused());
+    board.answer("POST", "/pair/offers", 200, an_offer("offer-2", 300));
+    board.answer(
+        "GET",
+        "/pair/offers/offer-2",
+        200,
+        serde_json::json!({ "state": "waiting", "expiresAt": iso_after(300) }),
+    );
+    did(&mut harness, "pair another");
+}
+
+/// The `board` verbs: the Phone and tablet group of Set Up Unluminous and `Settings -> Tasks board`
+/// (`task-3325`), as `phone_setup.rs` drives them, against a scripted board.
+fn drive_the_board_setup(_: &mut Coverage) {
+    use common::phones::*;
+    let (board, mut harness) = board_and_window("dispatch-board");
+    board.answer("POST", "/auth/users", 200, serde_json::json!({ "id": 1, "username": "alex" }));
+    board.answer("DELETE", "/auth/sessions/s1", 204, serde_json::Value::Null);
+    board.answer(
+        "POST",
+        "/pair/tailscale/serve",
+        200,
+        serde_json::json!({ "ok": true, "command": "", "output": "" }),
+    );
+    for line in [
+        "board status",
+        "board open --step network",
+        "board account alex harbor-Notes-42",
+        "board password alex harbor-Notes-43",
+        "board add-account sam harbor-Notes-44",
+        "board sessions",
+        "board revoke s1",
+        "board reachable on",
+        "board away internet",
+        "board start",
+        "board firewall",
+        "board fix-tailscale",
+        "board address tasks.example.com",
+        "board check",
+        "board restart",
+        "board pair",
+    ] {
+        did(&mut harness, line);
     }
 }
 

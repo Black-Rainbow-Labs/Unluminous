@@ -174,8 +174,12 @@ pub fn show(
 
 /// The track that picks the group of steps.
 fn groups(ui: &mut egui::Ui, column: &mut Column, group: Group, outcome: &mut Outcome) {
-    kit::card(ui, column, "", None, |card| {
-        outcome.pick_group = group_track(card, group);
+    // A card's drawing layer is named after its title, and the steps card under this one has no title either,
+    // so this card takes an id of its own. Sharing one, the steps card drew over this card's track.
+    ui.push_id("setup-groups", |ui| {
+        kit::card(ui, column, "", None, |card| {
+            outcome.pick_group = group_track(card, group);
+        });
     });
 }
 

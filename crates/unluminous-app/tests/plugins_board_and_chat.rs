@@ -3468,9 +3468,9 @@ fn the_chats_settings_page_keeps_its_labels_when_it_is_scrolled() {
     agents_on_the_path();
     let mut harness = harness("");
     did(&mut harness, "plugins pane agent-chat/chat --show");
-    did(&mut harness, "action run settings");
-    steady(&mut harness);
-    harness.get_all_by_label("Agent-Chat").last().expect("the Settings row").click();
+    // The page by name: since `task-3325` added the Tasks board page, the plugin pages start below the
+    // bottom of the list of pages, and this test is about the page itself.
+    did(&mut harness, "modal open settings --page agent-chat");
     steady(&mut harness);
 
     // Far enough to reach the last section, with the pointer inside the page so egui gives it the wheel.
@@ -3496,9 +3496,9 @@ fn the_chats_settings_page_lists_the_endpoints() {
     agents_on_the_path();
     let mut harness = harness("");
     did(&mut harness, "plugins pane agent-chat/chat --show");
-    did(&mut harness, "action run settings");
-    steady(&mut harness);
-    harness.get_all_by_label("Agent-Chat").last().expect("the Settings row").click();
+    // The page by name: since `task-3325` added the Tasks board page, the plugin pages start below the
+    // bottom of the list of pages, and this test is about the page itself.
+    did(&mut harness, "modal open settings --page agent-chat");
     steady(&mut harness);
     harness.snapshot(shot("agent_chat_settings").as_str());
 }
@@ -5725,9 +5725,9 @@ fn the_chats_folder_is_the_project_or_any_folder_the_picker_chooses() {
     let mut harness = harness("");
     harness.state_mut().folder_picker = |_title, start| Some(start.join("chapters"));
     did(&mut harness, "plugins pane agent-chat/chat --show");
-    did(&mut harness, "action run settings");
-    steady(&mut harness);
-    harness.get_all_by_label("Agent-Chat").last().expect("the Settings row").click();
+    // The page by name: since `task-3325` added the Tasks board page, the plugin pages start below the
+    // bottom of the list of pages, and this test is about the page itself.
+    did(&mut harness, "modal open settings --page agent-chat");
     steady(&mut harness);
     harness.get_by_label("Folder").click();
     steady(&mut harness);
