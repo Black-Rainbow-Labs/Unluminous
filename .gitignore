@@ -73,3 +73,6 @@ installer/macos/*.p8
 # (tools/search-eval/lib/config.mjs evalRoot).
 /tools/search-eval/node_modules/
 /_search-eval/
+
+# Designs are kept on the Tasks board, per setup, not in the repository (task-3325).
+.designs/
