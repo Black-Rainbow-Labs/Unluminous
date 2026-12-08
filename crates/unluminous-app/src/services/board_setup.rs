@@ -28,7 +28,9 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::services::pairing::{self, Answer, Call, Listen, Method, Source, Tailscale, TailscaleState};
+use crate::services::pairing::{
+    self, Answer, Call, Listen, Method, Source, Tailscale, TailscaleState,
+};
 
 /// The port the board answers on, on this computer.
 pub const BOARD_PORT: u16 = 8096;
@@ -63,7 +65,8 @@ pub fn programs_beside(exe: &Path) -> Option<BoardPrograms> {
     places.iter().find_map(|place| {
         let tasks_api = place.join("tasks-api");
         let pty_daemon = place.join("pty-daemon");
-        (tasks_api.is_file() && pty_daemon.is_file()).then_some(BoardPrograms { tasks_api, pty_daemon })
+        (tasks_api.is_file() && pty_daemon.is_file())
+            .then_some(BoardPrograms { tasks_api, pty_daemon })
     })
 }
 
@@ -152,9 +155,15 @@ pub fn launch_agent_plist(job: &LaunchJob) -> String {
     ));
     text.push_str("\t<key>EnvironmentVariables</key>\n\t<dict>\n");
     for (name, value) in &job.environment {
-        text.push_str(&format!("\t\t<key>{}</key>\n\t\t<string>{}</string>\n", xml(name), xml(value)));
+        text.push_str(&format!(
+            "\t\t<key>{}</key>\n\t\t<string>{}</string>\n",
+            xml(name),
+            xml(value)
+        ));
     }
-    text.push_str("\t</dict>\n\t<key>RunAtLoad</key>\n\t<true/>\n\t<key>KeepAlive</key>\n\t<true/>\n");
+    text.push_str(
+        "\t</dict>\n\t<key>RunAtLoad</key>\n\t<true/>\n\t<key>KeepAlive</key>\n\t<true/>\n",
+    );
     let log = xml(&job.log.display().to_string());
     text.push_str(&format!(
         "\t<key>StandardOutPath</key>\n\t<string>{log}</string>\n\t<key>StandardErrorPath</key>\n\t<string>{log}</string>\n"
@@ -168,7 +177,8 @@ pub fn launch_agent_plist(job: &LaunchJob) -> String {
 /// @param programs - the programs inside the bundle
 pub fn write_launch_agents(home: &Path, programs: &BoardPrograms) -> Result<Vec<PathBuf>, String> {
     let data = data_folder(home);
-    std::fs::create_dir_all(&data).map_err(|why| format!("Could not make {}: {why}", data.display()))?;
+    std::fs::create_dir_all(&data)
+        .map_err(|why| format!("Could not make {}: {why}", data.display()))?;
     std::fs::create_dir_all(launch_agents_folder(home))
         .map_err(|why| format!("Could not make the LaunchAgents folder: {why}"))?;
     let files = [
@@ -177,7 +187,8 @@ pub fn write_launch_agents(home: &Path, programs: &BoardPrograms) -> Result<Vec<
     ];
     let mut written = Vec::new();
     for (path, text) in files {
-        std::fs::write(&path, text).map_err(|why| format!("Could not write {}: {why}", path.display()))?;
+        std::fs::write(&path, text)
+            .map_err(|why| format!("Could not write {}: {why}", path.display()))?;
         written.push(path);
     }
     Ok(written)
@@ -204,7 +215,11 @@ pub fn register_launch_agents(files: &[PathBuf]) -> Result<String, String> {
         let domain = format!("gui/{}", user_id()?);
         for file in files {
             // A job that is already loaded answers an error that does not matter: it is loaded.
-            let _ = std::process::Command::new("launchctl").arg("bootout").arg(&domain).arg(file).output();
+            let _ = std::process::Command::new("launchctl")
+                .arg("bootout")
+                .arg(&domain)
+                .arg(file)
+                .output();
             let done = std::process::Command::new("launchctl")
                 .arg("bootstrap")
                 .arg(&domain)
@@ -212,7 +227,10 @@ pub fn register_launch_agents(files: &[PathBuf]) -> Result<String, String> {
                 .output()
                 .map_err(|why| format!("Could not run launchctl: {why}"))?;
             if !done.status.success() {
-                return Err(format!("launchctl said: {}", String::from_utf8_lossy(&done.stderr).trim()));
+                return Err(format!(
+                    "launchctl said: {}",
+                    String::from_utf8_lossy(&done.stderr).trim()
+                ));
             }
         }
         Ok("The board starts now and every time you sign in.".to_owned())
@@ -240,7 +258,9 @@ pub fn restart_the_board() -> Result<String, String> {
             .map_err(|why| format!("Could not run launchctl: {why}"))?;
         match done.status.success() {
             true => Ok("The board is restarting.".to_owned()),
-            false => Err(format!("launchctl said: {}", String::from_utf8_lossy(&done.stderr).trim())),
+            false => {
+                Err(format!("launchctl said: {}", String::from_utf8_lossy(&done.stderr).trim()))
+            }
         }
     }
     #[cfg(not(target_os = "macos"))]
@@ -355,7 +375,10 @@ pub fn strength_sentence(password: &str) -> String {
     match password_strength(password) {
         Strength::Empty => "Use at least 12 characters.".to_owned(),
         Strength::Weak => "Weak. Use at least 12 characters.".to_owned(),
-        Strength::Fair => "Fair. Twelve characters or more with a mix of letters and numbers is better.".to_owned(),
+        Strength::Fair => {
+            "Fair. Twelve characters or more with a mix of letters and numbers is better."
+                .to_owned()
+        }
         Strength::Strong => "Strong. At least 12 characters.".to_owned(),
     }
 }
@@ -628,12 +651,17 @@ pub fn board_checks(facts: &BoardFacts) -> Vec<Check> {
         ),
     };
     let running = match (facts.running, &working) {
-        (true, _) => {
-            Check::new("running", "Running", format!("Answering on this computer, port {BOARD_PORT}"), Mark::Done)
-        }
+        (true, _) => Check::new(
+            "running",
+            "Running",
+            format!("Answering on this computer, port {BOARD_PORT}"),
+            Mark::Done,
+        ),
         (false, Some(said)) => Check::new("running", "Running", said.clone(), Mark::Working),
-        (false, None) => Check::new("running", "Running", "Not answering on this computer", Mark::Todo)
-            .button("Start the Board"),
+        (false, None) => {
+            Check::new("running", "Running", "Not answering on this computer", Mark::Todo)
+                .button("Start the Board")
+        }
     };
     let signin = match (facts.registered, facts.programs.is_some(), facts.running) {
         (true, _, _) => Check::new("signin", "Starting when you sign in", "Registered as a background service", Mark::Done),
@@ -657,21 +685,38 @@ pub fn board_checks(facts: &BoardFacts) -> Vec<Check> {
 pub fn tailscale_checks(facts: &BoardFacts) -> Vec<Check> {
     let report = facts.tailscale.clone().unwrap_or_default();
     let installed = match report.state {
-        TailscaleState::NotInstalled => {
-            Check::new("ts-install", "Tailscale installed on this computer", "Tailscale was not found", Mark::Todo)
-                .button("Open the Download Page")
-        }
+        TailscaleState::NotInstalled => Check::new(
+            "ts-install",
+            "Tailscale installed on this computer",
+            "Tailscale was not found",
+            Mark::Todo,
+        )
+        .button("Open the Download Page"),
         _ => Check::new(
             "ts-install",
             "Tailscale installed on this computer",
-            report.version.as_ref().map(|v| format!("Found Tailscale {v}")).unwrap_or_else(|| "Found Tailscale".to_owned()),
+            report
+                .version
+                .as_ref()
+                .map(|v| format!("Found Tailscale {v}"))
+                .unwrap_or_else(|| "Found Tailscale".to_owned()),
             Mark::Done,
         ),
     };
     let signed_in = match report.state {
-        TailscaleState::Running => Check::new("ts-signin", "Signed in", signed_in_sentence(&report), Mark::Done),
-        TailscaleState::NotInstalled => Check::new("ts-signin", "Signed in", "Install Tailscale first", Mark::Todo),
-        _ => Check::new("ts-signin", "Signed in", "Tailscale is installed but not connected", Mark::Todo).button("Sign In"),
+        TailscaleState::Running => {
+            Check::new("ts-signin", "Signed in", signed_in_sentence(&report), Mark::Done)
+        }
+        TailscaleState::NotInstalled => {
+            Check::new("ts-signin", "Signed in", "Install Tailscale first", Mark::Todo)
+        }
+        _ => Check::new(
+            "ts-signin",
+            "Signed in",
+            "Tailscale is installed but not connected",
+            Mark::Todo,
+        )
+        .button("Sign In"),
     };
     let passed = match (report.state, report.serve.needed, report.serve.configured) {
         (TailscaleState::Running, true, false) => Check::new(
@@ -715,16 +760,32 @@ pub fn internet_checks(facts: &BoardFacts, address: &str) -> Vec<Check> {
             format!("On {address} it refuses account changes and the agents' routes"),
             Mark::Done,
         ),
-        false => Check::new("net-name", "The board knows its public name", "Press Check Again to tell the board", Mark::Todo),
+        false => Check::new(
+            "net-name",
+            "The board knows its public name",
+            "Press Check Again to tell the board",
+            Mark::Todo,
+        ),
     };
     let outside = match (&facts.outside, known) {
-        (Some(Outside::Answered(200)), true) => {
-            Check::new("net-outside", "Checked from outside", outside_sentence(address, facts.outside.as_ref()), Mark::Done)
-        }
-        (Some(_), _) => {
-            Check::new("net-outside", "Checked from outside", outside_sentence(address, facts.outside.as_ref()), Mark::Failed)
-        }
-        (None, _) => Check::new("net-outside", "Checked from outside", outside_sentence(address, None), Mark::Todo),
+        (Some(Outside::Answered(200)), true) => Check::new(
+            "net-outside",
+            "Checked from outside",
+            outside_sentence(address, facts.outside.as_ref()),
+            Mark::Done,
+        ),
+        (Some(_), _) => Check::new(
+            "net-outside",
+            "Checked from outside",
+            outside_sentence(address, facts.outside.as_ref()),
+            Mark::Failed,
+        ),
+        (None, _) => Check::new(
+            "net-outside",
+            "Checked from outside",
+            outside_sentence(address, None),
+            Mark::Todo,
+        ),
     };
     vec![knows, outside]
 }
@@ -787,7 +848,9 @@ pub fn step_done(step: Step, facts: &BoardFacts, away: Away, address: &str) -> b
         Step::Away => match away {
             Away::HomeOnly => true,
             Away::Tailscale => tailscale_checks(facts).iter().all(|check| check.mark == Mark::Done),
-            Away::Internet => internet_checks(facts, address).iter().all(|check| check.mark == Mark::Done),
+            Away::Internet => {
+                internet_checks(facts, address).iter().all(|check| check.mark == Mark::Done)
+            }
         },
         Step::Ready => false,
     }
@@ -798,7 +861,11 @@ pub fn step_done(step: Step, facts: &BoardFacts, away: Away, address: &str) -> b
 /// @param away - what was chosen for away from home
 /// @param address - the internet address typed
 pub fn first_step_left(facts: &BoardFacts, away: Away, address: &str) -> Step {
-    Step::ALL[..4].iter().copied().find(|step| !step_done(*step, facts, away, address)).unwrap_or(Step::Ready)
+    Step::ALL[..4]
+        .iter()
+        .copied()
+        .find(|step| !step_done(*step, facts, away, address))
+        .unwrap_or(Step::Ready)
 }
 
 /// Whether `Pair a Phone...` should open the setup group instead: the board is not running, or it has no
@@ -813,7 +880,11 @@ pub fn needs_the_phone_setup(facts: &BoardFacts) -> bool {
 /// @param facts - what is known
 /// @param away - what was chosen for away from home
 pub fn ready_sentence(facts: &BoardFacts, away: Away) -> String {
-    let mut parts = vec![if facts.running { "Board running".to_owned() } else { "Board not running".to_owned() }];
+    let mut parts = vec![if facts.running {
+        "Board running".to_owned()
+    } else {
+        "Board not running".to_owned()
+    }];
     if let Some(account) = facts.accounts.as_ref().and_then(|accounts| accounts.first()) {
         parts.push(format!("account {}", account.username));
     }
@@ -821,7 +892,9 @@ pub fn ready_sentence(facts: &BoardFacts, away: Away) -> String {
         parts.push("Home Wi-Fi".to_owned());
     }
     match away {
-        Away::Tailscale if tailscale_checks(facts).iter().all(|c| c.mark == Mark::Done) => parts.push("Tailscale".to_owned()),
+        Away::Tailscale if tailscale_checks(facts).iter().all(|c| c.mark == Mark::Done) => {
+            parts.push("Tailscale".to_owned())
+        }
         Away::Internet => parts.extend(facts.public_hosts.first().cloned()),
         _ => {}
     }
@@ -949,10 +1022,12 @@ impl Link {
 fn call_the_board(source: &Source, call: &Call) -> Result<Answer, String> {
     match pairing::find_board(source) {
         Ok(board) => pairing::request(&board, call),
-        Err(problem) => match source.file.is_none() && source.folder.is_some() && call.path == "/health" {
-            true => direct_health().ok_or(problem),
-            false => Err(problem),
-        },
+        Err(problem) => {
+            match source.file.is_none() && source.folder.is_some() && call.path == "/health" {
+                true => direct_health().ok_or(problem),
+                false => Err(problem),
+            }
+        }
     }
 }
 
@@ -966,7 +1041,8 @@ pub fn probe(source: &Source, call: Call) -> Result<Answer, String> {
 
 /// `GET /health` on 127.0.0.1:8096 with no token. A board that answers is running.
 fn direct_health() -> Option<Answer> {
-    let board = pairing::Board { pid: 0, port: BOARD_PORT, token: String::new(), name: String::new() };
+    let board =
+        pairing::Board { pid: 0, port: BOARD_PORT, token: String::new(), name: String::new() };
     pairing::request(&board, &Call::of(Method::Get, "/health")).ok().filter(Answer::is_ok)
 }
 
@@ -1004,8 +1080,11 @@ mod tests {
         let data = data_folder(Path::new("/Users/alex"));
         let text = launch_agent_plist(&board_job(&programs(), &data));
         assert!(text.contains("<string>com.unluminous.tasks-board</string>"));
-        assert!(text.contains("<string>/Applications/Unluminous.app/Contents/MacOS/tasks-api</string>"));
-        assert!(text.contains("/Users/alex/Library/Application Support/Unluminous/board/agent-tasks.rdb"));
+        assert!(
+            text.contains("<string>/Applications/Unluminous.app/Contents/MacOS/tasks-api</string>")
+        );
+        assert!(text
+            .contains("/Users/alex/Library/Application Support/Unluminous/board/agent-tasks.rdb"));
         assert!(!text.contains("Documents"), "launchd cannot read ~/Documents");
         assert!(text.contains("<key>RunAtLoad</key>\n\t<true/>"));
         assert!(text.contains("<key>AGENT_TASKS_PORT</key>\n\t\t<string>8096</string>"));
@@ -1022,7 +1101,8 @@ mod tests {
 
     #[test]
     fn writing_the_agents_makes_two_files_and_runs_nothing() {
-        let home = std::env::temp_dir().join(format!("unluminous-board-home-{}", std::process::id()));
+        let home =
+            std::env::temp_dir().join(format!("unluminous-board-home-{}", std::process::id()));
         let files = write_launch_agents(&home, &programs()).expect("written");
         assert_eq!(files.len(), 2);
         assert!(launch_agent_written(&home));
@@ -1064,7 +1144,10 @@ mod tests {
 
     #[test]
     fn an_address_is_reduced_to_its_host() {
-        assert_eq!(normalize_address(" https://Tasks.Example.com/x "), Ok("tasks.example.com".to_owned()));
+        assert_eq!(
+            normalize_address(" https://Tasks.Example.com/x "),
+            Ok("tasks.example.com".to_owned())
+        );
         assert!(normalize_address("tasks").is_err());
         assert!(normalize_address("a b.com").is_err());
     }
@@ -1105,7 +1188,10 @@ mod tests {
         facts.asked = true;
         assert!(needs_the_phone_setup(&facts), "no board");
         facts.running = true;
-        assert!(!needs_the_phone_setup(&facts), "a board that does not list accounts is not in the way");
+        assert!(
+            !needs_the_phone_setup(&facts),
+            "a board that does not list accounts is not in the way"
+        );
         facts.accounts = Some(Vec::new());
         assert!(needs_the_phone_setup(&facts), "no account");
         facts.accounts = Some(vec![Account { username: "alex".into(), ..Account::default() }]);
@@ -1114,8 +1200,12 @@ mod tests {
 
     #[test]
     fn the_outside_check_says_what_happened() {
-        assert!(outside_sentence("tasks.example.com", Some(&Outside::Failed("x".into()))).contains("did not answer"));
-        assert_eq!(outside_sentence("tasks.example.com", Some(&Outside::Answered(200))), "tasks.example.com answered from outside.");
+        assert!(outside_sentence("tasks.example.com", Some(&Outside::Failed("x".into())))
+            .contains("did not answer"));
+        assert_eq!(
+            outside_sentence("tasks.example.com", Some(&Outside::Answered(200))),
+            "tasks.example.com answered from outside."
+        );
     }
 
     #[test]
@@ -1129,7 +1219,11 @@ mod tests {
     fn the_tailscale_checks_name_the_button_each_open_row_needs() {
         let mut facts = BoardFacts::default();
         assert_eq!(tailscale_checks(&facts)[0].button, Some("Open the Download Page"));
-        let mut report = Tailscale { installed: true, state: TailscaleState::NeedsLogin, ..Tailscale::default() };
+        let mut report = Tailscale {
+            installed: true,
+            state: TailscaleState::NeedsLogin,
+            ..Tailscale::default()
+        };
         facts.tailscale = Some(report.clone());
         assert_eq!(tailscale_checks(&facts)[1].button, Some("Sign In"));
         report.state = TailscaleState::Running;

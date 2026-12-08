@@ -23,9 +23,9 @@ use unluminous_cli::setup::State;
 use crate::app::setup::{Plan, Row};
 use crate::components::modal;
 use crate::components::phone_setup::{self, PhoneAsk, PhoneForm};
-use crate::services::board_setup::BoardFacts;
 use crate::components::realm::dialog;
 use crate::components::settings_kit::{self as kit, Column};
+use crate::services::board_setup::BoardFacts;
 
 /// The modal's id, which is what `modal move`, `modal size` and `modal zoom` name it by.
 pub const ID: &str = "unluminous-setup";

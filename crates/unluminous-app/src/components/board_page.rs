@@ -19,9 +19,15 @@ use crate::services::board_setup::{self as board, Account, BoardFacts, Mark, Ses
 pub enum BoardAsk {
     Restart,
     /// `Save` after `Change Password`.
-    SetPassword { username: String, password: String },
+    SetPassword {
+        username: String,
+        password: String,
+    },
     /// `Save` after `Add an Account`.
-    AddAccount { username: String, password: String },
+    AddAccount {
+        username: String,
+        password: String,
+    },
     /// `Revoke` on a session.
     Revoke(String),
     /// `Set Up` on the internet address, or the Tailscale row: open Set Up Unluminous at Away from home.
@@ -76,7 +82,8 @@ pub fn account_line(account: &Account, sessions: &[Session]) -> String {
         "" => "Account".to_owned(),
         other => other[..1].to_uppercase() + &other[1..],
     };
-    let phones = sessions.iter().filter(|s| s.username == account.username && s.kind == "device").count();
+    let phones =
+        sessions.iter().filter(|s| s.username == account.username && s.kind == "device").count();
     let mut parts = vec![role];
     parts.push(match phones {
         1 => "1 phone paired".to_owned(),
@@ -94,7 +101,12 @@ pub fn account_line(account: &Account, sessions: &[Session]) -> String {
 /// @param area - where the cards go
 /// @param state - which form is open
 /// @param facts - what the window knows
-pub(crate) fn show(ui: &mut egui::Ui, area: Rect, state: &mut BoardPageState, facts: &BoardFacts) -> BoardPage {
+pub(crate) fn show(
+    ui: &mut egui::Ui,
+    area: Rect,
+    state: &mut BoardPageState,
+    facts: &BoardFacts,
+) -> BoardPage {
     let mut ask = None;
     let mut column = Column::new(area.left(), area.right(), area.top());
     kit::card(ui, &mut column, "Tasks board", None, |card| running_row(card, facts, &mut ask));
@@ -128,17 +140,29 @@ fn running_row(card: &mut Card<'_, '_>, facts: &BoardFacts, ask: &mut Option<Boa
 }
 
 /// Every account with its buttons, then the forms.
-fn accounts_card(ui: &mut egui::Ui, column: &mut Column, state: &mut BoardPageState, facts: &BoardFacts, ask: &mut Option<BoardAsk>) {
+fn accounts_card(
+    ui: &mut egui::Ui,
+    column: &mut Column,
+    state: &mut BoardPageState,
+    facts: &BoardFacts,
+    ask: &mut Option<BoardAsk>,
+) {
     kit::card(ui, column, "Accounts", None, |card| {
         let accounts = facts.accounts.clone().unwrap_or_default();
         if accounts.is_empty() {
             card.help("No account yet. Make one in Set Up Unluminous, under Phone and tablet.");
         }
         for account in &accounts {
-            card.row(&account.username, None, |row| row.suffix(&account_line(account, &facts.sessions)));
+            card.row(&account.username, None, |row| {
+                row.suffix(&account_line(account, &facts.sessions))
+            });
             card.row("", None, |row| {
                 if row.button(&format!("Change Password for {}", account.username)) {
-                    *state = BoardPageState { changing: Some(account.username.clone()), sessions: state.sessions, ..BoardPageState::default() };
+                    *state = BoardPageState {
+                        changing: Some(account.username.clone()),
+                        sessions: state.sessions,
+                        ..BoardPageState::default()
+                    };
                 }
             });
         }
@@ -150,7 +174,11 @@ fn accounts_card(ui: &mut egui::Ui, column: &mut Column, state: &mut BoardPageSt
         }
         card.row("", None, |row| {
             if row.button("Add an Account") {
-                *state = BoardPageState { adding: true, sessions: state.sessions, ..BoardPageState::default() };
+                *state = BoardPageState {
+                    adding: true,
+                    sessions: state.sessions,
+                    ..BoardPageState::default()
+                };
             }
             if row.button("Sessions") {
                 state.sessions = !state.sessions;
@@ -160,7 +188,13 @@ fn accounts_card(ui: &mut egui::Ui, column: &mut Column, state: &mut BoardPageSt
 }
 
 /// The fields of `Change Password` or `Add an Account`, with `Save` and `Cancel`.
-fn password_form(card: &mut Card<'_, '_>, state: &mut BoardPageState, name: &str, adding: bool, ask: &mut Option<BoardAsk>) {
+fn password_form(
+    card: &mut Card<'_, '_>,
+    state: &mut BoardPageState,
+    name: &str,
+    adding: bool,
+    ask: &mut Option<BoardAsk>,
+) {
     if adding {
         card.row("Username", None, |row| {
             row.text("New account username", &mut state.username, "Username", 260.0);
@@ -196,25 +230,40 @@ fn password_form(card: &mut Card<'_, '_>, state: &mut BoardPageState, name: &str
 }
 
 /// Every sign in with `Revoke`.
-fn sessions_card(ui: &mut egui::Ui, column: &mut Column, facts: &BoardFacts, ask: &mut Option<BoardAsk>) {
-    kit::card(ui, column, "Sessions", Some("Every signed in browser and phone. Revoke signs one out at once."), |card| {
-        if facts.sessions.is_empty() {
-            card.help("Nobody is signed in.");
-        }
-        for session in &facts.sessions {
-            let name = match session.label.is_empty() {
-                true => format!("{} ({})", session.username, session.kind),
-                false => session.label.clone(),
-            };
-            let seen = format!("{} \u{b7} last used {}", session.username, board::date_text(&session.last_seen_at));
-            card.row(&name, None, |row| {
-                row.suffix(&seen);
-                if row.button(&format!("Revoke {name}")) {
-                    *ask = Some(BoardAsk::Revoke(session.id.clone()));
-                }
-            });
-        }
-    });
+fn sessions_card(
+    ui: &mut egui::Ui,
+    column: &mut Column,
+    facts: &BoardFacts,
+    ask: &mut Option<BoardAsk>,
+) {
+    kit::card(
+        ui,
+        column,
+        "Sessions",
+        Some("Every signed in browser and phone. Revoke signs one out at once."),
+        |card| {
+            if facts.sessions.is_empty() {
+                card.help("Nobody is signed in.");
+            }
+            for session in &facts.sessions {
+                let name = match session.label.is_empty() {
+                    true => format!("{} ({})", session.username, session.kind),
+                    false => session.label.clone(),
+                };
+                let seen = format!(
+                    "{} \u{b7} last used {}",
+                    session.username,
+                    board::date_text(&session.last_seen_at)
+                );
+                card.row(&name, None, |row| {
+                    row.suffix(&seen);
+                    if row.button(&format!("Revoke {name}")) {
+                        *ask = Some(BoardAsk::Revoke(session.id.clone()));
+                    }
+                });
+            }
+        },
+    );
 }
 
 /// The Tailscale and internet address rows.
@@ -256,17 +305,43 @@ mod tests {
             registered: true,
             version: Some("0.42".into()),
             started_at: Some("2026-12-08T09:41:00.000Z".into()),
-            now_ms: crate::services::pairing::parse_time("2026-12-11T09:41:00.000Z").expect("a time"),
+            now_ms: crate::services::pairing::parse_time("2026-12-11T09:41:00.000Z")
+                .expect("a time"),
             ..BoardFacts::default()
         };
-        assert_eq!(running_line(&facts), "Version 0.42 \u{b7} port 8096 \u{b7} starts when you sign in \u{b7} up 3 days");
+        assert_eq!(
+            running_line(&facts),
+            "Version 0.42 \u{b7} port 8096 \u{b7} starts when you sign in \u{b7} up 3 days"
+        );
     }
 
     #[test]
     fn an_account_line_counts_its_paired_phones() {
-        let account = Account { username: "alex".into(), role: "owner".into(), updated_at: "2026-12-08T09:41:00Z".into(), ..Account::default() };
-        let device = |id: &str| Session { id: id.into(), username: "alex".into(), kind: "device".into(), ..Session::default() };
-        let sessions = vec![device("a"), device("b"), Session { id: "c".into(), username: "alex".into(), kind: "login".into(), ..Session::default() }];
-        assert_eq!(account_line(&account, &sessions), "Owner \u{b7} 2 phones paired \u{b7} password set 8 Dec 2026");
+        let account = Account {
+            username: "alex".into(),
+            role: "owner".into(),
+            updated_at: "2026-12-08T09:41:00Z".into(),
+            ..Account::default()
+        };
+        let device = |id: &str| Session {
+            id: id.into(),
+            username: "alex".into(),
+            kind: "device".into(),
+            ..Session::default()
+        };
+        let sessions = vec![
+            device("a"),
+            device("b"),
+            Session {
+                id: "c".into(),
+                username: "alex".into(),
+                kind: "login".into(),
+                ..Session::default()
+            },
+        ];
+        assert_eq!(
+            account_line(&account, &sessions),
+            "Owner \u{b7} 2 phones paired \u{b7} password set 8 Dec 2026"
+        );
     }
 }

@@ -30,9 +30,16 @@ const STEP_ROW: f32 = 62.0;
 /// @param column - where the next card goes
 /// @param state - the pairing state
 /// @param outcome - what was pressed
-pub(crate) fn cards(ui: &mut egui::Ui, column: &mut Column, state: &PairingState, outcome: &mut Outcome) {
-    let report = state.network.as_ref().map(|network| network.tailscale.clone()).unwrap_or_default();
-    let port = state.status.as_ref().map(|status| status.port).filter(|port| *port > 0).unwrap_or(8196);
+pub(crate) fn cards(
+    ui: &mut egui::Ui,
+    column: &mut Column,
+    state: &PairingState,
+    outcome: &mut Outcome,
+) {
+    let report =
+        state.network.as_ref().map(|network| network.tailscale.clone()).unwrap_or_default();
+    let port =
+        state.status.as_ref().map(|status| status.port).filter(|port| *port > 0).unwrap_or(8196);
     let steps = routes::guide_steps(&report, port);
     let done = steps.iter().filter(|step| step.done).count();
     let title = format!("{done} of {} done", steps.len());
@@ -65,7 +72,13 @@ fn step_row(rux: &mut Rux<'_>, rect: Rect, step: &GuideStep, outcome: &mut Outco
     let room = rect.width() - 36.0 - button_width.map(|width| width + 14.0).unwrap_or_default();
     let title = rux.text(Style::sans(13.0).semibold(), step.title, theme.ink.i900);
     rux.painter().galley(Pos2::new(rect.left() + 34.0, rect.top() + 6.0), title, theme.ink.i900);
-    let detail = rux::text::wrapped(rux.painter(), Style::sans(12.0).leading(1.4), &step.detail, theme.ink.i500, room);
+    let detail = rux::text::wrapped(
+        rux.painter(),
+        Style::sans(12.0).leading(1.4),
+        &step.detail,
+        theme.ink.i500,
+        room,
+    );
     rux.painter().galley(Pos2::new(rect.left() + 34.0, rect.top() + 26.0), detail, theme.ink.i500);
     let state = if step.done { "done" } else { "not done" };
     let said = format!("{}: {} ({state})", step.title, step.detail);

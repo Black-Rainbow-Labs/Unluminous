@@ -63,13 +63,19 @@ impl UnluminousApp {
         self.pairing.set_boards_folder(folder);
         let board = &mut self.board_setup;
         board.link.use_waker(wake);
-        board.facts.programs = std::env::current_exe().ok().and_then(|exe| board::programs_beside(&exe));
-        board.facts.registered = board::home_folder().is_some_and(|home| board::launch_agent_written(&home));
+        board.facts.programs =
+            std::env::current_exe().ok().and_then(|exe| board::programs_beside(&exe));
+        board.facts.registered =
+            board::home_folder().is_some_and(|home| board::launch_agent_written(&home));
         board.link.send(&source, Purpose::Health, Call::of(Method::Get, "/health"));
         board.link.send(&source, Purpose::Users, Call::of(Method::Get, "/auth/users"));
         board.link.send(&source, Purpose::Hosts, Call::of(Method::Get, "/pair/public-hosts"));
         if sessions {
-            board.link.send(&source, Purpose::Sessions, Call::of(Method::Get, "/auth/sessions?all=1"));
+            board.link.send(
+                &source,
+                Purpose::Sessions,
+                Call::of(Method::Get, "/auth/sessions?all=1"),
+            );
         }
         self.pairing.refresh();
     }
@@ -77,7 +83,8 @@ impl UnluminousApp {
     /// Copy what `PairingState` knows into the facts: the listen switch, the addresses, Tailscale.
     fn fold_in_the_pairing(&mut self) {
         let facts = &mut self.board_setup.facts;
-        facts.listen = self.pairing.status.as_ref().map(|status| status.listen).unwrap_or(Listen::Off);
+        facts.listen =
+            self.pairing.status.as_ref().map(|status| status.listen).unwrap_or(Listen::Off);
         facts.tailscale = self.pairing.network.as_ref().map(|network| network.tailscale.clone());
         facts.addresses = self
             .pairing
@@ -194,7 +201,11 @@ impl UnluminousApp {
         let source = self.pairing.source().clone();
         let facts = &mut self.board_setup.facts;
         let health = board::probe(&source, Call::of(Method::Get, "/health"));
-        apply_health(facts, health.as_ref().is_ok_and(|answer| answer.is_ok()), &health.map(|a| a.body).unwrap_or_default());
+        apply_health(
+            facts,
+            health.as_ref().is_ok_and(|answer| answer.is_ok()),
+            &health.map(|a| a.body).unwrap_or_default(),
+        );
         if facts.running {
             if let Ok(users) = board::probe(&source, Call::of(Method::Get, "/auth/users")) {
                 facts.accounts = users.is_ok().then(|| board::accounts_from_json(&users.body));
@@ -234,11 +245,14 @@ impl UnluminousApp {
             return;
         }
         let setup = &mut self.board_setup;
-        let (Some(programs), Some(home)) = (setup.facts.programs.clone(), board::home_folder()) else {
-            setup.facts.problem = Some("This build of Unluminous has no Tasks board inside it.".to_owned());
+        let (Some(programs), Some(home)) = (setup.facts.programs.clone(), board::home_folder())
+        else {
+            setup.facts.problem =
+                Some("This build of Unluminous has no Tasks board inside it.".to_owned());
             return;
         };
-        let started = board::write_launch_agents(&home, &programs).and_then(|files| board::register_launch_agents(&files));
+        let started = board::write_launch_agents(&home, &programs)
+            .and_then(|files| board::register_launch_agents(&files));
         match started {
             Ok(_) => setup.facts.working = Some("Starting the board...".to_owned()),
             Err(problem) => setup.facts.problem = Some(problem),
@@ -318,7 +332,8 @@ impl UnluminousApp {
         let source = self.pairing.source().clone();
         match ask {
             BoardAsk::Restart => self.restart_the_board_job(),
-            BoardAsk::SetPassword { username, password } | BoardAsk::AddAccount { username, password } => {
+            BoardAsk::SetPassword { username, password }
+            | BoardAsk::AddAccount { username, password } => {
                 let call = board::upsert_user_call(&username, &password, false);
                 self.board_setup.link.send(&source, Purpose::SetPassword, call);
             }
@@ -374,7 +389,9 @@ impl UnluminousApp {
                 return ok(request, format!("{} sessions.", rows.len()), json!(rows));
             }
             "away" => return self.cli_board_away(request),
-            "restart" | "password" | "add-account" | "revoke" => return self.cli_board_page(request, verb),
+            "restart" | "password" | "add-account" | "revoke" => {
+                return self.cli_board_page(request, verb)
+            }
             "start" => PhoneAsk::StartBoard,
             "account" => {
                 let form = &mut self.board_setup.form;
@@ -410,7 +427,11 @@ impl UnluminousApp {
             "internet" => Away::Internet,
             "home-only" => Away::HomeOnly,
             other => {
-                return no(request, code::USAGE, format!("`{other}` is not tailscale, internet or home-only."));
+                return no(
+                    request,
+                    code::USAGE,
+                    format!("`{other}` is not tailscale, internet or home-only."),
+                );
             }
         };
         self.board_setup.form.away = away;
@@ -448,7 +469,11 @@ impl UnluminousApp {
             Some("away") => Some(Step::Away),
             Some("ready") => Some(Step::Ready),
             Some(other) => {
-                return no(request, code::USAGE, format!("`{other}` is not board, account, network, away or ready."));
+                return no(
+                    request,
+                    code::USAGE,
+                    format!("`{other}` is not board, account, network, away or ready."),
+                );
             }
         };
         self.open_the_phone_setup(step);

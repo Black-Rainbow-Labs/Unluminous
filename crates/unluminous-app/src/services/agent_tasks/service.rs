@@ -74,15 +74,22 @@ pub fn open_a_board(
 /// @param settings - the Unluminous settings folder
 pub fn designs_board_client(settings: &Path) -> Result<tasks_client::TasksClient, String> {
     let configuration = super::Configuration::read(&settings.join("plugins").join("agent-tasks"));
-    if let (BoardSource::Service, Some(address)) = (configuration.board_source, configuration.board_url.clone()) {
+    if let (BoardSource::Service, Some(address)) =
+        (configuration.board_source, configuration.board_url.clone())
+    {
         let session = super::keychain::read(&super::configuration::board_session_key())
             .ok_or_else(|| format!("This computer has not signed in to the board at {address}, so designs are not kept on it."))?;
         let credential = tasks_client::Credential::Session(session);
-        return Ok(tasks_client::TasksClient::new(address.trim().trim_end_matches('/'), credential).acting_for_person());
+        return Ok(tasks_client::TasksClient::new(
+            address.trim().trim_end_matches('/'),
+            credential,
+        )
+        .acting_for_person());
     }
     let found = pairing::find_board(&pairing::Source::for_the_settings_folder(Some(settings)))?;
     let credential = tasks_client::Credential::Machine(found.token);
-    Ok(tasks_client::TasksClient::new(&format!("http://127.0.0.1:{}", found.port), credential).acting_for_person())
+    Ok(tasks_client::TasksClient::new(&format!("http://127.0.0.1:{}", found.port), credential)
+        .acting_for_person())
 }
 
 impl AgentTasks {

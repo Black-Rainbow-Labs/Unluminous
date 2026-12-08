@@ -53,6 +53,7 @@ pub mod issue_report;
 pub mod opened_by_the_system;
 pub mod other_windows;
 // Which chord each menu entry is on: a preset and the person's own bindings. `task-2286`.
+pub mod board_setup;
 pub mod keymap;
 pub mod launcher;
 pub mod links;
@@ -61,7 +62,6 @@ pub mod login_shell;
 pub mod mcp;
 pub mod mermaid_scene;
 pub mod native_menu;
-pub mod board_setup;
 pub mod pairing;
 pub mod pairing_routes;
 pub mod pasted_picture;

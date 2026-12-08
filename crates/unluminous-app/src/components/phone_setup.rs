@@ -13,9 +13,11 @@ use egui::{Pos2, Rect, Vec2};
 use rux::components::{Status, StatusWell};
 use rux::Rux;
 
-use crate::components::setup_dialog::{group_track, Group};
 use crate::components::settings_kit::{self as kit, Card, Column};
-use crate::services::board_setup::{self as board, Away, BoardFacts, Check, Firewall, Mark, Step, Strength};
+use crate::components::setup_dialog::{group_track, Group};
+use crate::services::board_setup::{
+    self as board, Away, BoardFacts, Check, Firewall, Mark, Step, Strength,
+};
 use crate::services::pairing::Listen;
 
 /// How wide the well is, and the room a row's text starts after it.
@@ -97,7 +99,8 @@ pub fn footer(form: &PhoneForm, facts: &BoardFacts) -> Footer {
         },
         Step::Account => {
             let exists = account_exists(facts) && !form.changing;
-            let ready = board::account_problem(&form.username, &form.password, &form.again).is_none();
+            let ready =
+                board::account_problem(&form.username, &form.password, &form.again).is_none();
             Footer {
                 others: vec![back],
                 primary: match exists {
@@ -134,7 +137,12 @@ pub fn footer(form: &PhoneForm, facts: &BoardFacts) -> Footer {
 /// @param index - which button, counted from the left
 pub fn press_footer(form: &mut PhoneForm, facts: &BoardFacts, index: usize) -> FooterPress {
     let buttons = footer(form, facts);
-    let label = buttons.others.iter().chain(std::iter::once(&buttons.primary)).nth(index).map(|b| b.0.clone());
+    let label = buttons
+        .others
+        .iter()
+        .chain(std::iter::once(&buttons.primary))
+        .nth(index)
+        .map(|b| b.0.clone());
     let mut press = FooterPress::default();
     match label.as_deref() {
         Some("Back") => form.step = Step::at(form.step.index().saturating_sub(1)),
@@ -188,12 +196,19 @@ pub fn show(
 
 /// The two groups and the five step names as tracks in one card, with the step showing raised. Pressing a step
 /// moves there, and pressing the other group is answered.
-fn step_bar(ui: &mut egui::Ui, column: &mut Column, form: &mut PhoneForm, facts: &BoardFacts) -> Option<Group> {
+fn step_bar(
+    ui: &mut egui::Ui,
+    column: &mut Column,
+    form: &mut PhoneForm,
+    facts: &BoardFacts,
+) -> Option<Group> {
     let names: Vec<String> = Step::ALL
         .iter()
-        .map(|step| match board::step_done(*step, facts, form.away, &form.address) && *step != form.step {
-            true => step.title().to_owned(),
-            false => format!("{} {}", step.index() + 1, step.title()),
+        .map(|step| {
+            match board::step_done(*step, facts, form.away, &form.address) && *step != form.step {
+                true => step.title().to_owned(),
+                false => format!("{} {}", step.index() + 1, step.title()),
+            }
         })
         .collect();
     let options: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -213,7 +228,13 @@ fn step_bar(ui: &mut egui::Ui, column: &mut Column, form: &mut PhoneForm, facts:
 }
 
 /// Step 1: the board, as a checklist.
-fn step_board(ui: &mut egui::Ui, column: &mut Column, form: &mut PhoneForm, facts: &BoardFacts, ask: &mut Option<PhoneAsk>) {
+fn step_board(
+    ui: &mut egui::Ui,
+    column: &mut Column,
+    form: &mut PhoneForm,
+    facts: &BoardFacts,
+    ask: &mut Option<PhoneAsk>,
+) {
     let help = "The board keeps your tickets, designs and terminal sessions. Unluminous on your phone and iPad reads them from here. It runs in the background and starts when you sign in to the computer.";
     kit::card(ui, column, "Run a Tasks board on this computer", Some(help), |card| {
         for check in board::board_checks(facts) {
@@ -250,7 +271,9 @@ fn step_account(ui: &mut egui::Ui, column: &mut Column, form: &mut PhoneForm, fa
                 }
             });
         }),
-        None => kit::card(ui, column, "Make your account", Some(help), |card| account_form(card, form, facts)),
+        None => kit::card(ui, column, "Make your account", Some(help), |card| {
+            account_form(card, form, facts)
+        }),
     }
 }
 
@@ -284,9 +307,14 @@ fn meter(rux: &mut Rux<'_>, x: f32, top: f32, strength: Strength) {
         Strength::Strong => 3,
     };
     for index in 0..3 {
-        let rect = Rect::from_min_size(Pos2::new(x + index as f32 * 84.0, top + 16.0), Vec2::new(78.0, 6.0));
+        let rect = Rect::from_min_size(
+            Pos2::new(x + index as f32 * 84.0, top + 16.0),
+            Vec2::new(78.0, 6.0),
+        );
         let colour = match index < filled {
-            true => StatusWell::colour(rux, if filled == 3 { Status::Done } else { Status::NeedsOk }),
+            true => {
+                StatusWell::colour(rux, if filled == 3 { Status::Done } else { Status::NeedsOk })
+            }
             false => theme.ink.i400.gamma_multiply(0.35),
         };
         rux.painter().rect_filled(rect, 3.0, colour);
@@ -294,7 +322,12 @@ fn meter(rux: &mut Rux<'_>, x: f32, top: f32, strength: Strength) {
 }
 
 /// Step 3: the switch, the firewall and the addresses the phone will find.
-fn step_network(ui: &mut egui::Ui, column: &mut Column, facts: &BoardFacts, ask: &mut Option<PhoneAsk>) {
+fn step_network(
+    ui: &mut egui::Ui,
+    column: &mut Column,
+    facts: &BoardFacts,
+    ask: &mut Option<PhoneAsk>,
+) {
     kit::card(ui, column, "Let your phone reach this computer at home", None, |card| {
         let mut reachable = facts.listen == Listen::All;
         let help = "Phones on your Wi-Fi can find the board. Off means only programs on this computer can.";
@@ -319,16 +352,32 @@ pub fn firewall_check(facts: &BoardFacts) -> Check {
         false => "Firewall",
     };
     let (sentence, mark, button) = match facts.firewall {
-        Firewall::Blocked => (format!("Blocking the board's phone port, {}", board::DEVICE_PORT), Mark::Failed, Some("Allow in Windows Firewall")),
-        Firewall::Open => (format!("Allows the board's phone port, {}", board::DEVICE_PORT), Mark::Done, None),
-        Firewall::AsksOnce => ("macOS asks once to allow incoming connections. Press Allow.".to_owned(), Mark::Done, None),
+        Firewall::Blocked => (
+            format!("Blocking the board's phone port, {}", board::DEVICE_PORT),
+            Mark::Failed,
+            Some("Allow in Windows Firewall"),
+        ),
+        Firewall::Open => {
+            (format!("Allows the board's phone port, {}", board::DEVICE_PORT), Mark::Done, None)
+        }
+        Firewall::AsksOnce => (
+            "macOS asks once to allow incoming connections. Press Allow.".to_owned(),
+            Mark::Done,
+            None,
+        ),
         Firewall::Unknown => ("Not checked".to_owned(), Mark::Todo, None),
     };
     Check { name: "firewall", title: title.to_owned(), sentence, mark, button }
 }
 
 /// Step 4 and its variants: the choice, then Tailscale's rows or the internet address.
-fn step_away(ui: &mut egui::Ui, column: &mut Column, form: &mut PhoneForm, facts: &BoardFacts, ask: &mut Option<PhoneAsk>) {
+fn step_away(
+    ui: &mut egui::Ui,
+    column: &mut Column,
+    form: &mut PhoneForm,
+    facts: &BoardFacts,
+    ask: &mut Option<PhoneAsk>,
+) {
     let help = "On cellular or another Wi-Fi, your phone needs a second way to reach this computer. Pick one. You can change it later in Settings.";
     kit::card(ui, column, "Use your phone away from home", Some(help), |card| {
         let options = ["Tailscale", "Internet address", "Home only"];
@@ -395,11 +444,32 @@ fn step_ready(ui: &mut egui::Ui, column: &mut Column, form: &mut PhoneForm, fact
             Mark::Done => "A phone can use this computer at home and away",
             _ => "This computer is not ready for a phone yet",
         };
-        check_row(card, &Check { name: "ready", title: title.to_owned(), sentence, mark, button: None });
+        check_row(
+            card,
+            &Check { name: "ready", title: title.to_owned(), sentence, mark, button: None },
+        );
         let get = "Search the App Store for Unluminous, or scan the code on the next screen with the iPhone camera";
-        check_row(card, &Check { name: "app", title: "Get Unluminous on the phone".to_owned(), sentence: get.to_owned(), mark: Mark::Todo, button: None });
+        check_row(
+            card,
+            &Check {
+                name: "app",
+                title: "Get Unluminous on the phone".to_owned(),
+                sentence: get.to_owned(),
+                mark: Mark::Todo,
+                button: None,
+            },
+        );
         let scan = "Opens Pair a Phone with its QR code";
-        check_row(card, &Check { name: "scan", title: "Then scan the pairing code".to_owned(), sentence: scan.to_owned(), mark: Mark::Todo, button: None });
+        check_row(
+            card,
+            &Check {
+                name: "scan",
+                title: "Then scan the pairing code".to_owned(),
+                sentence: scan.to_owned(),
+                mark: Mark::Todo,
+                button: None,
+            },
+        );
     });
 }
 
@@ -414,14 +484,34 @@ pub fn check_row(card: &mut Card<'_, '_>, check: &Check) -> Option<&'static str>
         let well = Rect::from_min_size(Pos2::new(column.left, top + 2.0), Vec2::splat(WELL));
         paint_well(rux, well, check.mark);
         let left = well.right() + 12.0;
-        let button_width = check.button.map(|label| kit::button_width(rux, label, false) + 12.0).unwrap_or(0.0);
-        let title = rux.elided(kit::label_style(), &check.title, theme.ink.i900, column.right - left - button_width);
-        rux::text::draw_left_capitals(rux.painter(), Pos2::new(left, top + 14.0), title, kit::label_style(), theme.ink.i900);
-        let bottom = kit::paragraph(rux, Pos2::new(left, top + 28.0), column.right - left - button_width, &check.sentence);
+        let button_width =
+            check.button.map(|label| kit::button_width(rux, label, false) + 12.0).unwrap_or(0.0);
+        let title = rux.elided(
+            kit::label_style(),
+            &check.title,
+            theme.ink.i900,
+            column.right - left - button_width,
+        );
+        rux::text::draw_left_capitals(
+            rux.painter(),
+            Pos2::new(left, top + 14.0),
+            title,
+            kit::label_style(),
+            theme.ink.i900,
+        );
+        let bottom = kit::paragraph(
+            rux,
+            Pos2::new(left, top + 28.0),
+            column.right - left - button_width,
+            &check.sentence,
+        );
         let mut pressed = None;
         if let Some(label) = check.button {
             let width = kit::button_width(rux, label, false);
-            let rect = Rect::from_min_size(Pos2::new(column.right - width, top), Vec2::new(width, kit::BUTTON));
+            let rect = Rect::from_min_size(
+                Pos2::new(column.right - width, top),
+                Vec2::new(width, kit::BUTTON),
+            );
             if kit::button(rux, rect, label, kit::Kind::Chip) {
                 pressed = Some(check.name);
             }
@@ -432,7 +522,9 @@ pub fn check_row(card: &mut Card<'_, '_>, check: &Check) -> Option<&'static str>
             egui::Sense::hover(),
         );
         let named = format!("{}: {}", check.title, mark_word(check.mark));
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, named.clone()));
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Other, true, named.clone())
+        });
         (pressed, bottom.max(top + kit::BUTTON) + 4.0)
     })
 }
@@ -507,7 +599,8 @@ mod tests {
     #[test]
     fn make_account_waits_for_matching_passwords_and_then_asks() {
         let facts = BoardFacts { running: true, ..BoardFacts::default() };
-        let mut form = PhoneForm { step: Step::Account, username: "alex".into(), ..PhoneForm::default() };
+        let mut form =
+            PhoneForm { step: Step::Account, username: "alex".into(), ..PhoneForm::default() };
         assert_eq!(footer(&form, &facts).primary, ("Make Account".to_owned(), false));
         form.password = "harbor-Notes-42".into();
         form.again = "harbor-Notes-42".into();
@@ -517,7 +610,8 @@ mod tests {
 
     #[test]
     fn an_account_that_exists_replaces_the_form_with_continue() {
-        let facts = BoardFacts { running: true, accounts: Some(vec![alex()]), ..BoardFacts::default() };
+        let facts =
+            BoardFacts { running: true, accounts: Some(vec![alex()]), ..BoardFacts::default() };
         let form = PhoneForm { step: Step::Account, ..PhoneForm::default() };
         assert_eq!(footer(&form, &facts).primary.0, "Continue");
     }
