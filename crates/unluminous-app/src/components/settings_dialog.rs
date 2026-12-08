@@ -116,6 +116,8 @@ pub struct SettingsWindow {
     pub mcp: McpState,
     /// Which paired phone the Phones page is renaming. `task-30`.
     pub phones: crate::components::phones_page::PhonesState,
+    /// Which form the Tasks board page has open. `task-3325`.
+    pub board: crate::components::board_page::BoardPageState,
     /// What the Keymap page is showing, and which row is recording a chord. `task-2286`.
     pub keymap: crate::components::keymap_page::KeymapState,
     /// How far the list of pages down the left is scrolled, and how tall it came out when it was last drawn.
@@ -174,6 +176,8 @@ pub enum PageOutcome {
     Voice(crate::components::voice_page::VoiceAsk),
     /// The Phones page asked to pair a phone, or to rename or remove one. `task-30`.
     Phones(crate::components::phones_page::PhonesAsk),
+    /// The Tasks board page asked to restart the board, change a password or revoke a session. `task-3325`.
+    TasksBoard(crate::components::board_page::BoardAsk),
 }
 
 /// What happened in the Settings window this frame.
@@ -212,6 +216,8 @@ pub struct SettingsContext<'a> {
     pub voice: &'a crate::components::voice_page::VoiceFacts,
     /// The phones paired with the board, for the Phones page. `task-30`.
     pub phones: &'a crate::components::phones_page::PhonesFacts,
+    /// What the window knows about the Tasks board, for its page. `task-3325`.
+    pub board: &'a crate::services::board_setup::BoardFacts,
 }
 
 /// Draw the Settings window. Does nothing when it is not open.
@@ -444,6 +450,14 @@ fn draw_the_page(
                 crate::components::phones_page::show(ui, area, &mut state.phones, context.phones);
             let outcome = match page.ask {
                 Some(ask) => PageOutcome::Phones(ask),
+                None => PageOutcome::Nothing,
+            };
+            (outcome, page.drawn.height)
+        }
+        Page::TasksBoard => {
+            let page = crate::components::board_page::show(ui, area, &mut state.board, context.board);
+            let outcome = match page.ask {
+                Some(ask) => PageOutcome::TasksBoard(ask),
                 None => PageOutcome::Nothing,
             };
             (outcome, page.drawn.height)
@@ -693,6 +707,7 @@ fn mark_of(page: Page, plugin_page_marks: &[String]) -> PageMark {
         Page::Ai => PageMark::Line(Icon::Spark),
         Page::Voice => PageMark::Svg(&svg_icon::VOICE_OVER),
         Page::Phones => PageMark::Svg(&svg_icon::SMARTPHONE),
+        Page::TasksBoard => PageMark::Svg(&svg_icon::LIST_TODO),
         Page::Plugin(slot) => match plugin_page_marks.get(slot as usize).map(String::as_str) {
             Some("chat") => PageMark::Line(Icon::Bubble),
             Some("board") => PageMark::Svg(&svg_icon::LIST_TODO),
@@ -1696,6 +1711,7 @@ mod tests {
             plugin_page_marks: &[],
             voice: &crate::components::voice_page::VoiceFacts::default(),
             phones: &crate::components::phones_page::PhonesFacts::default(),
+            board: &crate::services::board_setup::BoardFacts::default(),
         };
         let egui = fonted();
         let mut shapes = Vec::new();
@@ -1790,6 +1806,7 @@ mod tests {
             plugin_page_marks: &[],
             voice: &crate::components::voice_page::VoiceFacts::default(),
             phones: &crate::components::phones_page::PhonesFacts::default(),
+            board: &crate::services::board_setup::BoardFacts::default(),
         };
         let egui = fonted();
         let mut once = |state: &mut SettingsWindow| {

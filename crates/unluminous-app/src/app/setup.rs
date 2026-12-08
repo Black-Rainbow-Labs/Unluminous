@@ -351,6 +351,7 @@ impl UnluminousApp {
     /// looked at. Every other modal is closed first, which is what opening any of them does.
     pub(crate) fn open_the_setup(&mut self) {
         self.close_every_modal();
+        self.board_setup.group = setup_dialog::Group::ThisComputer;
         self.setup.showing = true;
         self.setup.dont_show = !self.setup_record().prompt;
         if !self.setup.is_running() {
@@ -699,7 +700,14 @@ impl UnluminousApp {
             return;
         }
         let ctx = ui.ctx().clone();
+        let phone_group = self.board_setup.group == setup_dialog::Group::PhoneAndTablet;
+        if phone_group {
+            self.keep_the_board_facts_fresh(false);
+            ctx.request_repaint_after(std::time::Duration::from_secs(3));
+        }
+        let facts = self.board_setup.facts.clone();
         let showing = setup_dialog::Showing {
+            group: self.board_setup.group,
             running: self.setup.is_running(),
             looking: self.setup.plan.is_none(),
             problem: self.setup.problem.clone(),
@@ -710,7 +718,13 @@ impl UnluminousApp {
         };
         let had_a_plan = self.setup.plan.is_some();
         let mut plan = self.setup.plan.take().unwrap_or_default();
-        let outcome = setup_dialog::show(&ctx, &mut plan, &showing, &mut self.setup.dont_show);
+        let outcome = setup_dialog::show(
+            &ctx,
+            &mut plan,
+            &showing,
+            &mut self.setup.dont_show,
+            (&mut self.board_setup.form, &facts),
+        );
         if had_a_plan {
             self.setup.plan = Some(plan);
         }
@@ -718,6 +732,17 @@ impl UnluminousApp {
     }
 
     fn act_on_the_setup(&mut self, outcome: setup_dialog::Outcome) {
+        if let Some(group) = outcome.pick_group {
+            self.board_setup.group = group;
+            self.board_setup.form.step = crate::services::board_setup::first_step_left(
+                &self.board_setup.facts,
+                self.board_setup.form.away,
+                &self.board_setup.form.address,
+            );
+        }
+        if let Some(ask) = outcome.phone {
+            self.act_on_the_phone_ask(ask);
+        }
         if outcome.open_folder {
             self.pick_the_first_project();
         }

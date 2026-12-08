@@ -1895,6 +1895,9 @@ impl UnluminousApp {
         }
         // What the board answered about a pairing, and the long poll of the offer. `task-30`.
         self.pump_the_pairing(ui.ctx());
+        if self.take_the_board_news() {
+            ui.ctx().request_repaint();
+        }
         // Whether setup is finished, as the window starts, and what a setup run did. `task-2301`.
         self.decide_whether_to_open_the_setup();
         if self.take_the_setup_news() {
@@ -2396,6 +2399,11 @@ impl UnluminousApp {
             crate::settings::Page::Phones => self.phones_facts(),
             _ => crate::components::phones_page::PhonesFacts::default(),
         };
+        // Asked only while the Tasks board page is the one showing, because it asks the board about itself.
+        let board_facts = match self.settings_window.page {
+            crate::settings::Page::TasksBoard => self.board_page_facts(),
+            _ => crate::services::board_setup::BoardFacts::default(),
+        };
         let page_look = crate::services::plugin_ui::Look::of(&self.settings, &self.renderer);
         let plugins_ui = &mut self.plugin_ui;
         let mut page_asked: Vec<(String, crate::services::plugin_ui::Request)> = Vec::new();
@@ -2418,6 +2426,7 @@ impl UnluminousApp {
             plugin_page_marks: &page_marks,
             voice: &voice_facts,
             phones: &phones_facts,
+            board: &board_facts,
         };
         let settings_outcome = settings_dialog::show(
             ui.ctx(),
@@ -2473,6 +2482,7 @@ impl UnluminousApp {
             settings_dialog::PageOutcome::EndpointsChanged => self.the_endpoints_changed(),
             settings_dialog::PageOutcome::Voice(ask) => self.voice_page_asked(ask),
             settings_dialog::PageOutcome::Phones(ask) => self.phones_page_asked(ask),
+            settings_dialog::PageOutcome::TasksBoard(ask) => self.board_page_asked(ask),
             settings_dialog::PageOutcome::Nothing | settings_dialog::PageOutcome::Changed => {}
         }
         if page_changed || self.settings != before {

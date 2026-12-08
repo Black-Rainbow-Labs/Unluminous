@@ -1181,6 +1181,7 @@ fn settings_page(name: &str) -> Option<crate::settings::Page> {
         "ai" | "ai-configuration" | "endpoints" => Page::Ai,
         "voice" | "speech" | "dictation" | "microphone" => Page::Voice,
         "phones" | "phone" | "pairing" | "pair" => Page::Phones,
+        "tasks-board" | "board" | "tasks" => Page::TasksBoard,
         _ => return None,
     })
 }

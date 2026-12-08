@@ -34,6 +34,7 @@
 pub mod action_names;
 pub mod actions;
 pub mod auto_import;
+pub mod board_setup;
 mod breakpoints;
 mod browsing;
 pub mod cli;
@@ -1525,6 +1526,9 @@ pub struct UnluminousApp {
     pub pairing: crate::services::pairing::PairingState,
     /// Whether the Pair a Phone dialog is showing, and the QR code it draws.
     pub pair_dialog: crate::app::pairing::PairDialog,
+    /// The Phone and tablet group of Set Up Unluminous and the Tasks board page: what the board answered and
+    /// what is typed. `task-3325`.
+    pub board_setup: board_setup::BoardSetup,
     /// When the Phones page last asked the board for the paired devices.
     pub(crate) phones_read_at: Option<std::time::Instant>,
     /// Whether sending a report may open the browser and write to the system clipboard, which only the
@@ -1872,6 +1876,7 @@ impl UnluminousApp {
             install_when_listed: None,
             fresh_install: false,
             setup: setup::SetupState::default(),
+            board_setup: board_setup::BoardSetup::default(),
             voice: voice::VoiceState::default(),
             find: None,
             find_in_files: None,

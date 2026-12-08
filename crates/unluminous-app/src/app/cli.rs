@@ -1196,7 +1196,8 @@ impl UnluminousApp {
             "setup" => self.cli_setup(request, verb),
             "search" => self.cli_search(request, verb),
             "voice" => self.cli_voice(request, verb),
-            "pair" => self.cli_pair(request, verb),
+            "pair" => self.cli_pair(request, verb, ctx),
+            "board" => self.cli_board(request, verb),
             _ => no(
                 request,
                 code::UNKNOWN_COMMAND,

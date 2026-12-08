@@ -240,6 +240,28 @@ else
 fi
 
 # ---------------------------------------------------------------------------------------------
+# The Tasks board (`task-3325`). `tasks-api` and `pty-daemon` ship inside the bundle, beside the editor, so the
+# "Phone and tablet" steps of Set Up Unluminous can start the board and register it with launchd with program
+# paths inside the app, which a launch agent may read, unlike a repository under ~/Documents. They are built
+# from the sibling checkout `agent-tasks-service`. When it is not there the bundle is built without them and the
+# setup step says the board is not part of this build.
+# ---------------------------------------------------------------------------------------------
+board_repo="${AGENT_TASKS_SERVICE:-$repo/../agent-tasks-service}"
+board_programs=()
+if [ -f "$board_repo/Cargo.toml" ]; then
+    step "Building tasks-api and pty-daemon from $board_repo"
+    cargo build --release --manifest-path "$board_repo/Cargo.toml" -p tasks-api --bin tasks-api
+    cargo build --release --manifest-path "$board_repo/Cargo.toml" -p pty-daemon
+    board_target="$(cargo metadata --no-deps --format-version 1 --manifest-path "$board_repo/Cargo.toml" |
+        python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
+    board_programs=("$board_target/release/tasks-api" "$board_target/release/pty-daemon")
+else
+    echo "The Tasks board was not built: $board_repo is not there." >&2
+    echo "Clone agent-tasks-service beside this repository, or set AGENT_TASKS_SERVICE to its folder." >&2
+    echo "The bundle is built without the board, and Set Up Unluminous says so." >&2
+fi
+
+# ---------------------------------------------------------------------------------------------
 # The bundle. Four files and a directory tree, which is why it is built here rather than by a tool.
 # ---------------------------------------------------------------------------------------------
 step "Building Unluminous.app"
@@ -256,6 +278,11 @@ else
     echo "  single architecture: $(lipo -archs "$app/Contents/MacOS/unluminous")"
 fi
 chmod +x "$app/Contents/MacOS/unluminous" "$app/Contents/MacOS/unluminous-cli"
+for program in ${board_programs[@]+"${board_programs[@]}"}; do
+    cp "$program" "$app/Contents/MacOS/$(basename "$program")"
+    chmod +x "$app/Contents/MacOS/$(basename "$program")"
+    echo "  $(basename "$program") for the Tasks board"
+done
 
 # The icon. `iconutil` is Apple's own tool and so is the definition of the format; the committed
 # unluminous.icns is the fallback, so that the icon can also be rebuilt on a machine that is not a Mac.
@@ -309,9 +336,15 @@ sign_the_cli() {
     if [ "$1" = "-" ]; then
         codesign --force --options runtime --sign - "$app/Contents/Frameworks/libonnxruntime.dylib"
         codesign --force --options runtime --entitlements "$entitlements" --sign - "$app/Contents/MacOS/unluminous-cli"
+        for program in ${board_programs[@]+"${board_programs[@]}"}; do
+            codesign --force --options runtime --entitlements "$entitlements" --sign - "$app/Contents/MacOS/$(basename "$program")"
+        done
     else
         codesign --force --options runtime --timestamp --sign "$1" "$app/Contents/Frameworks/libonnxruntime.dylib"
         codesign --force --options runtime --entitlements "$entitlements" --timestamp --sign "$1" "$app/Contents/MacOS/unluminous-cli"
+        for program in ${board_programs[@]+"${board_programs[@]}"}; do
+            codesign --force --options runtime --entitlements "$entitlements" --timestamp --sign "$1" "$app/Contents/MacOS/$(basename "$program")"
+        done
     fi
 }
 if [ "$identity" = "-" ]; then

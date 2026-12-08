@@ -24,12 +24,15 @@ use egui::{Color32, Pos2, Rect, Sense, Vec2};
 use rux::{Rux, Style};
 
 use crate::components::modal;
+use crate::components::pair_guide;
+use crate::components::pair_routes_card;
 use crate::components::realm::dialog;
 use crate::components::settings_kit::{self as kit, Column};
 use crate::services::pairing::{
     self as pairing, Address, Device, Face, Listen, PairingState, Presence, Probe, Tailscale,
     TailscaleState,
 };
+use crate::services::pairing_routes as routes;
 use crate::services::qr::{Matrix, QUIET_ZONE};
 
 /// The modal's id, which is what `modal move`, `modal size` and `modal zoom` name it by.
@@ -63,6 +66,19 @@ pub struct Showing<'a> {
     pub state: &'a PairingState,
     /// The QR code of the offer's link, when there is an offer.
     pub matrix: Option<&'a Matrix>,
+    /// What is open: `Details`, and the Tailscale guide.
+    pub view: View,
+}
+
+/// What a person (or a phone's request) has opened in the dialog, which the window keeps between frames.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct View {
+    /// `Details` is open.
+    pub details_open: bool,
+    /// The dialog shows `Tailscale for this computer` in place of the code.
+    pub guide: bool,
+    /// Scroll to `Reachable on this network` the next time `Details` is drawn open, once.
+    pub reveal_reachable: bool,
 }
 
 /// What a person pressed.
@@ -84,6 +100,16 @@ pub struct Outcome {
     pub open_download: bool,
     pub confirm: bool,
     pub reject: bool,
+    /// The button on `Details`.
+    pub toggle_details: bool,
+    /// `Tailscale guide for this computer`.
+    pub open_guide: bool,
+    /// `Done` on the guide: back to the code.
+    pub close_guide: bool,
+    /// `Pair another phone`.
+    pub pair_another: bool,
+    /// The dialog scrolled to `Reachable on this network`, so the window can stop asking it to.
+    pub revealed: bool,
 }
 
 /// The words the Tailscale part of the Connection card shows for one report from the board.
@@ -208,11 +234,15 @@ pub fn firewall_may_be_blocking(tests: &[Probe], devices: &[Device]) -> bool {
 /// @param showing - the pairing state and the QR matrix
 pub fn show(ctx: &egui::Context, showing: &Showing<'_>) -> Outcome {
     let mut outcome = Outcome::default();
+    let title = match showing.view.guide {
+        true => "Tailscale for this computer",
+        false => "Pair a Phone",
+    };
     let (_, escaped) = modal::show_unframed(ctx, ID, WIDTH, HEIGHT, |ui, area| {
         dialog::surface(ui, "pair", area);
         let inner = area.shrink2(Vec2::new(dialog::PAD_X, dialog::PAD_Y));
         let closed = kit::layer(ui, "pair-heading", inner, |rux| {
-            dialog::heading(rux, inner, "Pair a Phone")
+            dialog::heading(rux, inner, title)
         });
         outcome.close |= closed;
         // The heading is named as well as drawn, so a test can say which dialog is showing.
@@ -222,7 +252,7 @@ pub fn show(ctx: &egui::Context, showing: &Showing<'_>) -> Outcome {
             Sense::hover(),
         );
         named.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::WidgetType::Label, true, "Pair a Phone")
+            egui::WidgetInfo::labeled(egui::WidgetType::Label, true, title)
         });
         let below = inner.top() + dialog::CLOSE + 8.0;
         match &showing.state.presence {
@@ -269,6 +299,7 @@ fn no_board(ui: &mut egui::Ui, inner: Rect, top: f32, outcome: &mut Outcome) {
 fn body(ui: &mut egui::Ui, inner: Rect, top: f32, showing: &Showing<'_>, outcome: &mut Outcome) {
     let foot = inner.bottom() - dialog::BUTTON - dialog::GAP;
     let lead = match showing.state.face() {
+        _ if showing.view.guide => pair_guide::LEAD,
         Face::Scanning => {
             "Open Unluminous on your phone and scan the code, or type the code it asks for."
         }
@@ -298,34 +329,50 @@ fn body(ui: &mut egui::Ui, inner: Rect, top: f32, showing: &Showing<'_>, outcome
             let drew = (column.pen - kit::CARD_GAP + 14.0 - room.top()).max(0.0);
             ui.allocate_space(Vec2::new(room.width(), drew));
         });
-    footer(ui, inner, foot, showing.state.face(), outcome);
+    footer(ui, inner, foot, showing, outcome);
 }
 
-/// The footer: `Cancel` while a phone is asking, `Done` otherwise.
-fn footer(ui: &mut egui::Ui, inner: Rect, foot: f32, face: Face, outcome: &mut Outcome) {
+/// The footer: `Cancel` while a phone is asking, `Done` otherwise, with `Pair another phone` once a phone is
+/// paired and the link to the download page on the Tailscale guide.
+fn footer(ui: &mut egui::Ui, inner: Rect, foot: f32, showing: &Showing<'_>, outcome: &mut Outcome) {
+    let face = showing.state.face();
     let label = match face {
         Face::Confirming => "Cancel",
         _ => "Done",
     };
+    let others: &[(&str, bool)] = match (showing.view.guide, face) {
+        (true, _) => &[("Open the Tailscale download page", true)],
+        (false, Face::Confirmed) => &[("Pair another phone", true)],
+        _ => &[],
+    };
     let area = Rect::from_min_max(Pos2::new(inner.left(), foot), inner.max);
     let pressed =
-        kit::layer(ui, "pair-footer", area, |rux| dialog::footer(rux, inner, &[], (label, true)));
-    if pressed.is_some() {
-        outcome.close = true;
+        kit::layer(ui, "pair-footer", area, |rux| dialog::footer(rux, inner, others, (label, true)));
+    let Some(index) = pressed else { return };
+    match (showing.view.guide, index < others.len()) {
+        (true, true) => outcome.open_download = true,
+        (true, false) => outcome.close_guide = true,
+        (false, true) => outcome.pair_another = true,
+        (false, false) => outcome.close = true,
     }
 }
 
 /// The cards for the face the dialog is on.
 fn cards(ui: &mut egui::Ui, column: &mut Column, showing: &Showing<'_>, outcome: &mut Outcome) {
+    if showing.view.guide {
+        pair_guide::cards(ui, column, showing.state, outcome);
+        return;
+    }
     match showing.state.face() {
         Face::Scanning => {
-            // The code first: it is what a person came to do. The connections are under it.
+            // The code first: it is what a person came to do. How the phone can reach this computer is under it.
             scan_card(ui, column, showing, outcome);
-            connection_card(ui, column, showing, outcome);
+            pair_routes_card::scanning_cards(ui, column, showing, outcome);
         }
-        Face::Confirming | Face::Confirmed => {
+        Face::Confirming => confirm_card(ui, column, showing, outcome),
+        Face::Confirmed => {
             confirm_card(ui, column, showing, outcome);
-            connection_card(ui, column, showing, outcome);
+            pair_routes_card::confirmed_cards(ui, column, showing.state, outcome);
         }
     }
     if let Some(problem) = showing.state.problem.as_deref() {
@@ -335,34 +382,29 @@ fn cards(ui: &mut egui::Ui, column: &mut Column, showing: &Showing<'_>, outcome:
 
 // ------------------------------------------------------------------------------------ Connection
 
-/// The Connection card: the switch, the addresses with their results, and Tailscale.
-fn connection_card(
-    ui: &mut egui::Ui,
-    column: &mut Column,
-    showing: &Showing<'_>,
+/// The rows under `Details`: the switch, the addresses with their results, and Tailscale. Answers where the
+/// switch is, so the dialog can scroll to it when a phone asks for the firewall card.
+/// @param card - the card the rows go in
+/// @param state - the pairing state
+/// @param outcome - what was pressed
+pub(crate) fn details_rows(
+    card: &mut kit::Card<'_, '_>,
+    state: &PairingState,
     outcome: &mut Outcome,
-) {
-    let state = showing.state;
-    kit::card(
-        ui,
-        column,
-        "Connection",
-        Some(
-            "The addresses the phone is given. Take the tick off one to leave it out of the code.",
-        ),
-        |card| {
-            let mut all = state.status.as_ref().is_some_and(|status| status.listen == Listen::All);
-            if card.switch(
-                "Reachable on this network",
-                Some("Off lets only programs on this computer reach the board, so no phone can."),
-                &mut all,
-            ) {
-                outcome.set_listen = Some(if all { Listen::All } else { Listen::Loopback });
-            }
-            addresses(card, state, outcome);
-            tailscale_section(card, state, outcome);
-        },
-    );
+) -> Option<Rect> {
+    let top = card.pen;
+    let mut all = state.status.as_ref().is_some_and(|status| status.listen == Listen::All);
+    if card.switch(
+        "Reachable on this network",
+        Some("Off lets only programs on this computer reach the board, so no phone can."),
+        &mut all,
+    ) {
+        outcome.set_listen = Some(if all { Listen::All } else { Listen::Loopback });
+    }
+    let switch = Rect::from_min_max(Pos2::new(card.left, top), Pos2::new(card.right, card.pen));
+    addresses(card, state, outcome);
+    tailscale_section(card, state, outcome);
+    Some(switch)
 }
 
 /// The list of addresses, `Test`, and the lines under them.
@@ -622,7 +664,7 @@ fn scan_details(rux: &mut Rux<'_>, area: Rect, state: &PairingState, outcome: &m
     let left = pairing::time_left(&offer.expires_at, state.now_ms());
     let said = format!("Valid for {left}. A new code is made before this one ends.");
     pen = text_block(rux, Pos2::new(area.left(), pen + 10.0), area.width(), &said, Ink::Quiet);
-    let help = "The phone asks for this computer's address and this code. Any address under Connection will do.";
+    let help = "The phone asks for this computer's address and this code. Any address under Details will do.";
     text_block(rux, Pos2::new(area.left(), pen + 8.0), area.width(), help, Ink::Quiet);
 }
 
@@ -712,25 +754,41 @@ fn confirm_card(
     });
 }
 
+/// The sentence that says which phone is asking and by which route it came: `"Alex's iPhone" is asking to
+/// pair · on Home Wi-Fi`. The route is left out when the host it came through is none of the three.
+/// @param claim - the phone's claim
+/// @param state - the pairing state, which knows the addresses and the public host names
+pub fn asking_sentence(claim: &pairing::Claim, state: &PairingState) -> String {
+    let addresses = state.network.as_ref().map(|n| n.addresses.clone()).unwrap_or_default();
+    let route = routes::route_of_via(&claim.via, &addresses, &state.public_hosts);
+    match route {
+        Some(route) => format!("\"{}\" is asking to pair \u{b7} on {}", claim.device_name, route.label()),
+        None => format!("\"{}\" is asking to pair", claim.device_name),
+    }
+}
+
 /// The phone that is asking, the digits, and the two buttons.
 fn claim_rows(card: &mut kit::Card<'_, '_>, state: &PairingState, outcome: &mut Outcome) {
     let Some(claim) = state.claim() else { return };
-    let who = match claim.model.is_empty() {
-        true => format!("{} wants to pair with this computer.", claim.device_name),
-        false => {
-            format!("{} ({}) wants to pair with this computer.", claim.device_name, claim.model)
-        }
-    };
+    let who = asking_sentence(claim, state);
     card.grow(|rux, column| {
-        let mut pen = text_block(rux, Pos2::new(column.left, column.pen), column.width(), &who, Ink::Body);
         let theme = rux.theme();
+        let mut pen = column.pen;
+        if !claim.model.is_empty() {
+            let galley = rux.text(Style::sans(14.0).semibold(), &claim.model, theme.ink.i900);
+            let height = galley.size().y;
+            rux.painter().galley(Pos2::new(column.left, pen), galley, theme.ink.i900);
+            pair_routes_card::announce(rux, Rect::from_min_size(Pos2::new(column.left, pen), Vec2::new(column.width(), height)), &claim.model);
+            pen += height + 2.0;
+        }
+        pen = pair_routes_card::said_block(rux, Pos2::new(column.left, pen), column.width(), &who, Ink::Body);
         let style = Style::mono(40.0).semibold();
         let galley = rux.text(style, &claim.shown_code(), theme.ink.i900);
         let height = galley.size().y;
         rux.painter().galley(Pos2::new(column.left, pen + 12.0), galley, theme.ink.i900);
         pen += 12.0 + height;
-        let said = "Check that the phone shows the same number, then press Confirm. If you do not know this phone, press Reject.";
-        pen = text_block(rux, Pos2::new(column.left, pen + 10.0), column.width(), said, Ink::Quiet);
+        let said = "Press Confirm if the phone shows the same number. If you do not know this phone, press Reject.";
+        pen = pair_routes_card::said_block(rux, Pos2::new(column.left, pen + 10.0), column.width(), said, Ink::Quiet);
         buttons(rux, column.left, pen + 14.0, outcome);
         ((), pen + 14.0 + kit::BUTTON)
     });
@@ -750,41 +808,14 @@ fn buttons(rux: &mut Rux<'_>, left: f32, top: f32, outcome: &mut Outcome) {
     }
 }
 
-/// After `Confirm`: the phone's name, and what it found when it tested each address.
+/// After `Confirm`: which phone is paired. What it found when it tested each route is in the cards under this
+/// one.
 fn confirmed_rows(card: &mut kit::Card<'_, '_>, state: &PairingState) {
     let device = state.paired_device().cloned().unwrap_or_default();
-    let now = state.now_ms();
     card.grow(|rux, column| {
         let said = format!("Paired with {}.", device.name);
-        let mut pen =
-            text_block(rux, Pos2::new(column.left, column.pen), column.width(), &said, Ink::Body);
-        match &device.last_test {
-            Some(test) => {
-                let from = format!("From {}, {}", device.name, pairing::ago(&test.at, now));
-                pen = heading_line(rux, column.left, pen + 12.0, &from);
-                for probe in &test.results {
-                    let line = format!("{}  {}", probe.host_port(), probe.sentence());
-                    pen = text_block(
-                        rux,
-                        Pos2::new(column.left + 8.0, pen + 4.0),
-                        column.width() - 8.0,
-                        &line,
-                        Ink::Body,
-                    );
-                }
-            }
-            None => {
-                let waiting = "Waiting for the phone to test each address...";
-                pen = text_block(
-                    rux,
-                    Pos2::new(column.left, pen + 10.0),
-                    column.width(),
-                    waiting,
-                    Ink::Quiet,
-                );
-            }
-        }
-        ((), pen)
+        let at = Pos2::new(column.left, column.pen);
+        ((), pair_routes_card::said_block(rux, at, column.width(), &said, Ink::Body))
     });
 }
 
@@ -792,13 +823,13 @@ fn confirmed_rows(card: &mut kit::Card<'_, '_>, state: &PairingState) {
 
 /// Which ink a block of words is set in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Ink {
+pub(crate) enum Ink {
     Body,
     Quiet,
 }
 
 /// Lay a paragraph out at `at`, wrapped to `width`. Answers where it ends.
-fn text_block(rux: &mut Rux<'_>, at: Pos2, width: f32, said: &str, ink: Ink) -> f32 {
+pub(crate) fn text_block(rux: &mut Rux<'_>, at: Pos2, width: f32, said: &str, ink: Ink) -> f32 {
     let theme = rux.theme();
     let tint = match ink {
         Ink::Body => theme.ink.i700,

@@ -2132,6 +2132,9 @@ mod tests {
         //   51,012   `task-3224` adding Lean notebooks (`notebook kernel install-lean`, `notebook export lean` and
         //            `notebook new --language lean`), with the kernel's summary made shorter than it was first. The
         //            ceiling moves to 52,000.
+        //   `task-3325` adding the `board` area (16 verbs: the Phone and tablet group of Set Up Unluminous and
+        //            Settings > Tasks board, one command for each button), together with the `pair` verbs the same
+        //            ticket's Pair a Phone screens added. The ceiling moves to 56,000.
         //
         // **The number being hard to hold is itself `task-1804` §4.2's finding**, and what
         // changed with it is that there is now an answer: `mcp serve --areas` equips an agent with
@@ -2139,7 +2142,7 @@ mod tests {
         // `editor,git` rather than 18,511 for all of it. This ceiling goes on saying when the
         // *default* has grown, which is what it is for; it is no longer the only lever there is.
         assert!(
-            grouped.len() / 4 < 52_000,
+            grouped.len() / 4 < 56_000,
             "grouped MCP schema exceeded budget: {} bytes",
             grouped.len()
         );

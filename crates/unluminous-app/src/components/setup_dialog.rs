@@ -22,6 +22,8 @@ use unluminous_cli::setup::State;
 
 use crate::app::setup::{Plan, Row};
 use crate::components::modal;
+use crate::components::phone_setup::{self, PhoneAsk, PhoneForm};
+use crate::services::board_setup::BoardFacts;
 use crate::components::realm::dialog;
 use crate::components::settings_kit::{self as kit, Column};
 
@@ -40,8 +42,29 @@ const WELL: f32 = 26.0;
 /// How wide the state's word is given.
 const WORD: f32 = 70.0;
 
+/// Which group of steps the dialog shows (`task-3325`): what Unluminous needs on this computer, or what a phone
+/// needs from it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Group {
+    #[default]
+    ThisComputer,
+    PhoneAndTablet,
+}
+
+impl Group {
+    /// The group's name in the track at the top.
+    pub fn title(self) -> &'static str {
+        match self {
+            Group::ThisComputer => "This computer",
+            Group::PhoneAndTablet => "Phone and tablet",
+        }
+    }
+}
+
 /// What the dialog shows besides the plan.
 pub struct Showing {
+    /// Which group of steps is showing.
+    pub group: Group,
     /// A run is going on.
     pub running: bool,
     /// The plan is still being worked out.
@@ -68,6 +91,10 @@ pub struct Outcome {
     pub create_project: bool,
     /// `Open Project`, pressed with nothing left to run.
     pub open_project: bool,
+    /// A group was picked in the track at the top.
+    pub pick_group: Option<Group>,
+    /// What the Phone and tablet group asked for.
+    pub phone: Option<PhoneAsk>,
 }
 
 /// Draw the dialog for `plan`. Answers what was pressed.
@@ -76,7 +103,9 @@ pub fn show(
     plan: &mut Plan,
     showing: &Showing,
     dont_show: &mut bool,
+    phone: (&mut PhoneForm, &BoardFacts),
 ) -> Outcome {
+    let (form, facts) = phone;
     let mut outcome = Outcome::default();
     let (_, escaped) = modal::show_unframed(ctx, ID, WIDTH, HEIGHT, |ui, area| {
         dialog::surface(ui, "setup", area);
@@ -93,6 +122,7 @@ pub fn show(
         named.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, heading));
         let top = inner.top() + dialog::CLOSE + 8.0;
         let lead = match showing.project {
+            _ if showing.group == Group::PhoneAndTablet => "Everything the phone needs from this computer, done once: the board installed and running, an account with a password, the network and the firewall, and a way in from away from home.",
             Some(_) => "Choose the folder Unluminous opens. Nothing is opened until you do. Untick any step you do not want, then press Run Setup, and the folder opens when setup has run.",
             None => "Unluminous works best with these connected. Untick anything you do not want, then press Run Setup. You can come back here from Unluminous -> Set Up Unluminous.",
         };
@@ -117,16 +147,81 @@ pub fn show(
                 if let Some(chosen) = &showing.project {
                     project(ui, &mut column, chosen.as_deref(), showing, &mut outcome);
                 }
-                steps(ui, &mut column, plan, showing, &mut outcome);
+                match showing.group {
+                    Group::ThisComputer => {
+                        groups(ui, &mut column, showing.group, &mut outcome);
+                        steps(ui, &mut column, plan, showing, &mut outcome);
+                    }
+                    Group::PhoneAndTablet => {
+                        let (ask, pick) = phone_setup::show(ui, &mut column, form, facts);
+                        outcome.phone = ask;
+                        outcome.pick_group = pick;
+                    }
+                }
                 let drew = (column.pen - kit::CARD_GAP + 14.0 - room.top()).max(0.0);
                 ui.allocate_space(Vec2::new(room.width(), drew));
             });
-        footer(ui, inner, foot, plan, showing, dont_show, &mut outcome);
+        match showing.group {
+            Group::ThisComputer => footer(ui, inner, foot, plan, showing, dont_show, &mut outcome),
+            Group::PhoneAndTablet => phone_footer(ui, inner, foot, form, facts, &mut outcome),
+        }
     });
     if escaped {
         outcome.close = true;
     }
     outcome
+}
+
+/// The track that picks the group of steps.
+fn groups(ui: &mut egui::Ui, column: &mut Column, group: Group, outcome: &mut Outcome) {
+    kit::card(ui, column, "", None, |card| {
+        outcome.pick_group = group_track(card, group);
+    });
+}
+
+/// The track of the two groups, answering the one pressed when it is not the one showing.
+/// @param card - the card the track goes in
+/// @param group - the group showing
+pub fn group_track(card: &mut kit::Card<'_, '_>, group: Group) -> Option<Group> {
+    let width = card.width();
+    let options = [Group::ThisComputer.title(), Group::PhoneAndTablet.title()];
+    let chosen = Some(group as usize);
+    let picked = card.custom(kit::SEGMENT_TRACK, |rux, rect| {
+        let rect = Rect::from_min_size(rect.min, Vec2::new(width, rect.height()));
+        kit::segmented(rux, rect, "Setup group", &options, chosen, 120.0, false)
+    });
+    match picked {
+        Some(0) if group != Group::ThisComputer => Some(Group::ThisComputer),
+        Some(1) if group != Group::PhoneAndTablet => Some(Group::PhoneAndTablet),
+        _ => None,
+    }
+}
+
+/// The foot of the Phone and tablet group: the buttons of the step showing. What each does besides moving
+/// between steps is `phone_setup::press_footer`'s.
+fn phone_footer(
+    ui: &mut egui::Ui,
+    inner: Rect,
+    foot: f32,
+    form: &mut PhoneForm,
+    facts: &BoardFacts,
+    outcome: &mut Outcome,
+) {
+    let footer = Rect::from_min_max(Pos2::new(inner.left(), foot), inner.max);
+    let buttons = phone_setup::footer(form, facts);
+    let others: Vec<(&str, bool)> =
+        buttons.others.iter().map(|(label, chip)| (label.as_str(), *chip)).collect();
+    let primary = (buttons.primary.0.as_str(), buttons.primary.1);
+    let pressed = kit::layer(ui, "setup-phone-footer", footer, |rux| {
+        dialog::footer(rux, inner, &others, primary)
+    });
+    if let Some(index) = pressed {
+        let press = phone_setup::press_footer(form, facts, index);
+        outcome.close |= press.close;
+        if press.ask.is_some() {
+            outcome.phone = press.ask;
+        }
+    }
 }
 
 /// The Project card: the folder chosen, or that none is, and the two ways of choosing one.

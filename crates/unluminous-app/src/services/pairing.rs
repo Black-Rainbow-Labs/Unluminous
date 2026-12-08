@@ -70,6 +70,11 @@ const RENEW_RETRY_MS: i64 = 3000;
 /// The gap between two reads of the device list while a phone's own test results are awaited.
 const DEVICES_GAP_MS: i64 = 2000;
 
+/// How often a window asks the board whether a paired phone wants a card opened, and how often while no board
+/// answers.
+pub const DESKTOP_REQUEST_GAP_MS: i64 = 3000;
+const DESKTOP_REQUEST_MISSING_GAP_MS: i64 = 30_000;
+
 // ------------------------------------------------------------------------------------ the board
 
 /// A board that was found: where it is and the secret that every request carries.
@@ -297,8 +302,9 @@ fn send_call(source: &Source, cache: &Cache, call: &Call) -> Result<Answer, Stri
     Err("The board could not be reached.".to_owned())
 }
 
-/// One HTTP request to a found board.
-fn request(board: &Board, call: &Call) -> Result<Answer, String> {
+/// One HTTP request to a found board. Public so `services::board_setup` can send its own calls without
+/// touching [`PairingState`]'s answers.
+pub fn request(board: &Board, call: &Call) -> Result<Answer, String> {
     let agent = agent(call.timeout());
     let url = format!("http://127.0.0.1:{}{}", board.port, call.path);
     let sent = match (call.method, &call.body) {
@@ -675,6 +681,14 @@ impl OfferState {
     }
 }
 
+/// A card a paired phone asked this computer to open: `tailscale` or `firewall`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DesktopRequest {
+    pub card: String,
+    pub device_name: String,
+    pub at: String,
+}
+
 /// The phone that claimed an offer.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Claim {
@@ -944,6 +958,14 @@ pub struct PairingState {
     pub problem: Option<String>,
     /// What `Run It` printed.
     pub serve_output: Option<String>,
+    /// The board's public host names, from `GET /pair/public-hosts`. Empty when none is set or the board is
+    /// older than that route.
+    pub public_hosts: Vec<String>,
+    /// What a paired phone asked this computer to open, from `GET /pair/desktop-request`, until the window
+    /// takes it with [`PairingState::take_desktop_request`].
+    desktop_request: Option<DesktopRequest>,
+    request_poll: Option<u64>,
+    next_request_at: i64,
     /// The username and lifetime of the last offer, so a renewal asks the same thing.
     last_offer_request: Value,
     making_offer: bool,
@@ -982,6 +1004,10 @@ impl PairingState {
             confirmed: None,
             problem: None,
             serve_output: None,
+            public_hosts: Vec::new(),
+            desktop_request: None,
+            request_poll: None,
+            next_request_at: 0,
             last_offer_request: Value::Null,
             making_offer: false,
             poll: None,
@@ -1072,6 +1098,9 @@ impl PairingState {
         while let Ok(done) = self.receiver.try_recv() {
             changed = true;
             let Some(call) = self.pending.remove(&done.tag) else { continue };
+            if self.request_poll == Some(done.tag) {
+                self.request_poll = None;
+            }
             self.apply(done.tag, &call, &done.result);
             if self.wanted.remove(&done.tag) {
                 self.answers.insert(done.tag, done.result);
@@ -1109,6 +1138,8 @@ impl PairingState {
             (Method::Post, "/pair/tailscale/serve") => self.apply_serve(&answer.body),
             (Method::Post, "/pair/offers") => self.apply_offer(&answer.body),
             (Method::Get, "/pair/devices") => self.devices = devices_from_json(&answer.body),
+            (Method::Get, "/pair/public-hosts") => self.public_hosts = strings(&answer.body, "hosts"),
+            (Method::Get, "/pair/desktop-request") => self.apply_desktop_request(&answer.body),
             (Method::Get, offer) if offer.starts_with("/pair/offers/") => {
                 self.apply_offer_status(tag, offer, &answer.body)
             }
@@ -1147,6 +1178,8 @@ impl PairingState {
         match path {
             "/pair/offers" => self.making_offer = false,
             "/pair/test" => self.testing = false,
+            // A board without these routes answers 404, which is not a problem to show.
+            "/pair/public-hosts" | "/pair/desktop-request" => return,
             _ => {}
         }
         if call.method == Method::Get && path.starts_with("/pair/offers/") && answer.status == 404 {
@@ -1158,6 +1191,21 @@ impl PairingState {
     fn apply_test(&mut self, body: &Value) {
         self.testing = false;
         self.tests = list(body, "results").iter().map(Probe::from_json).collect();
+    }
+
+    /// A phone asked for a card to be opened. Only the two cards the board names are taken.
+    fn apply_desktop_request(&mut self, body: &Value) {
+        let Some(request) = body.get("request").filter(|request| request.is_object()) else {
+            return;
+        };
+        let card = text(request, "card");
+        if card == "tailscale" || card == "firewall" {
+            self.desktop_request = Some(DesktopRequest {
+                card,
+                device_name: text(request, "deviceName"),
+                at: text(request, "at"),
+            });
+        }
     }
 
     fn apply_serve(&mut self, body: &Value) {
@@ -1233,6 +1281,27 @@ impl PairingState {
         self.send(Call::of(Method::Get, "/pair/status"), false);
         self.send(Call::of(Method::Get, "/pair/network"), false);
         self.send(Call::of(Method::Get, "/pair/devices"), false);
+        self.send(Call::of(Method::Get, "/pair/public-hosts"), false);
+    }
+
+    /// Ask the board whether a paired phone wants a card opened, when [`DESKTOP_REQUEST_GAP_MS`] has passed
+    /// since the last time (30 seconds while no board answers). One request is in flight at a time.
+    /// @param real_ms - the real clock, in milliseconds since 1970
+    pub fn ask_for_a_desktop_request(&mut self, real_ms: i64) {
+        if self.request_poll.is_some() || real_ms < self.next_request_at {
+            return;
+        }
+        let gap = match self.presence {
+            Presence::Missing(_) => DESKTOP_REQUEST_MISSING_GAP_MS,
+            _ => DESKTOP_REQUEST_GAP_MS,
+        };
+        self.next_request_at = real_ms + gap;
+        self.request_poll = Some(self.send(Call::of(Method::Get, "/pair/desktop-request"), false));
+    }
+
+    /// The card a phone asked for, once. `None` when no phone has asked since the last call.
+    pub fn take_desktop_request(&mut self) -> Option<DesktopRequest> {
+        self.desktop_request.take()
     }
 
     /// Ask for a new offer. The addresses are the ticked ones, or left out when every address is ticked.

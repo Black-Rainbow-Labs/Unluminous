@@ -1428,7 +1428,7 @@ impl UnluminousApp {
                 self.fetch_the_version_lists();
             }
             Action::ReportIssue => self.open_the_report(),
-            Action::PairPhone => self.open_the_pair_dialog(),
+            Action::PairPhone => self.pair_a_phone(),
             Action::OpenSetup => self.open_the_setup(),
             other => unreachable!("{other:?} is not handled by an_unluminous_entry"),
         }

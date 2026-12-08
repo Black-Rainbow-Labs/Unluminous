@@ -18,13 +18,15 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use unluminous_cli::protocol::{code, Reply, Request};
 
-use crate::app::cli::{no, Outcome, Waiting};
+use crate::app::cli::{no, ok, Outcome, Waiting};
 use crate::app::UnluminousApp;
-use crate::components::pair_dialog::{self, Showing};
+use crate::components::pair_dialog::{self, Showing, View};
 use crate::components::phones_page::{PhonesAsk, PhonesFacts};
 use crate::services::pairing::{
-    self as pairing, Answer, Call, Listen, Method, OfferState, Presence,
+    self as pairing, Answer, Call, DesktopRequest, Listen, Method, OfferState, Presence,
+    DESKTOP_REQUEST_GAP_MS,
 };
+use crate::services::pairing_routes::{self as routes, GuideButton, Inputs};
 use crate::services::qr::{self, Matrix};
 
 /// The modal's name for `modal open`.
@@ -47,6 +49,8 @@ const DEVICES_FRESH: Duration = Duration::from_secs(5);
 #[derive(Default)]
 pub struct PairDialog {
     pub showing: bool,
+    /// What is open in the dialog: `Details`, and the Tailscale guide.
+    pub view: View,
     /// The QR code of `link`, kept so it is not made again every frame.
     matrix: Option<(String, Matrix)>,
     /// What `Copy Link` and `Copy` last put on the clipboard, which a test reads because a window a test
@@ -75,6 +79,7 @@ impl UnluminousApp {
         self.prepare_the_pairing();
         self.pairing.problem = None;
         self.pair_dialog.showing = true;
+        self.pair_dialog.view = View::default();
         self.pairing.presence = Presence::Unknown;
         self.pairing.refresh();
         if !self.pairing.watching() {
@@ -85,6 +90,7 @@ impl UnluminousApp {
     /// Put the dialog away: the offer it showed is deleted on the board, which is what closing does.
     pub(crate) fn close_the_pair_dialog(&mut self) {
         self.pair_dialog.showing = false;
+        self.pair_dialog.view = View::default();
         self.pairing.close_the_offer();
     }
 
@@ -104,8 +110,47 @@ impl UnluminousApp {
         if let Some(after) = self.pairing.tick(renew) {
             ctx.request_repaint_after(after);
         }
+        self.look_for_a_request_from_a_phone(ctx);
         if changed {
             ctx.request_repaint();
+        }
+    }
+
+    /// Ask the board whether a paired phone wants a card opened, every three seconds while the window can reach
+    /// a board, and open it. A released window asks from the start; a window a test builds waits until a request
+    /// has reached a board, so it never takes a request meant for a real window.
+    fn look_for_a_request_from_a_phone(&mut self, ctx: &egui::Context) {
+        let may_ask = self.report_reaches_out || self.pairing.presence == Presence::Found;
+        if !may_ask {
+            return;
+        }
+        self.pairing.ask_for_a_desktop_request(pairing::real_now_ms());
+        ctx.request_repaint_after(Duration::from_millis(DESKTOP_REQUEST_GAP_MS as u64));
+        if let Some(request) = self.pairing.take_desktop_request() {
+            self.open_the_card_a_phone_asked_for(request);
+            ctx.request_repaint();
+        }
+    }
+
+    /// `card: tailscale` opens Pair a Phone at the Tailscale guide, and `card: firewall` opens it with `Details`
+    /// open and scrolled to `Reachable on this network`. A line goes to the log for each.
+    /// @param request - what the phone asked for
+    pub(crate) fn open_the_card_a_phone_asked_for(&mut self, request: DesktopRequest) {
+        eprintln!(
+            "unluminous: {} asked this computer to open the {} card",
+            match request.device_name.is_empty() {
+                true => "a phone",
+                false => request.device_name.as_str(),
+            },
+            request.card
+        );
+        self.open_the_pair_dialog();
+        match request.card.as_str() {
+            "tailscale" => self.pair_dialog.view.guide = true,
+            _ => {
+                self.pair_dialog.view.details_open = true;
+                self.pair_dialog.view.reveal_reachable = true;
+            }
         }
     }
 
@@ -117,7 +162,8 @@ impl UnluminousApp {
         let ctx = ui.ctx().clone();
         self.keep_the_code_for_the_link();
         let matrix = self.pair_dialog.matrix.as_ref().map(|(_, matrix)| matrix);
-        let outcome = pair_dialog::show(&ctx, &Showing { state: &self.pairing, matrix });
+        let view = self.pair_dialog.view;
+        let outcome = pair_dialog::show(&ctx, &Showing { state: &self.pairing, matrix, view });
         self.act_on_the_pair_dialog(&ctx, outcome);
     }
 
@@ -137,6 +183,10 @@ impl UnluminousApp {
         if outcome.close {
             self.close_the_pair_dialog();
             return;
+        }
+        self.keep_the_view(&outcome);
+        if outcome.pair_another {
+            self.pair_another_phone();
         }
         if let Some(address) = outcome.toggle_address.as_deref() {
             self.pairing.toggle_address(address);
@@ -163,6 +213,22 @@ impl UnluminousApp {
         if outcome.reject {
             self.pairing.reject(false);
         }
+    }
+
+    /// Open or close what the dialog showed: `Details`, and the Tailscale guide.
+    fn keep_the_view(&mut self, outcome: &pair_dialog::Outcome) {
+        let view = &mut self.pair_dialog.view;
+        view.details_open ^= outcome.toggle_details;
+        view.guide = (view.guide || outcome.open_guide) && !outcome.close_guide;
+        if outcome.revealed {
+            view.reveal_reachable = false;
+        }
+    }
+
+    /// `Pair another phone`: the paired phone's offer is left as it is, and a new offer is made for the next one.
+    fn pair_another_phone(&mut self) {
+        self.pairing.close_the_offer();
+        self.pairing.make_offer(None, None, false);
     }
 
     /// `Copy Link` and `Copy`: the text goes to the clipboard, and is remembered for a test to read.
@@ -204,6 +270,9 @@ impl UnluminousApp {
         if stale && !self.pairing.is_busy() {
             self.phones_read_at = Some(Instant::now());
             self.pairing.send(Call::of(Method::Get, "/pair/devices"), false);
+            self.pairing.send(Call::of(Method::Get, "/pair/network"), false);
+            self.pairing.send(Call::of(Method::Get, "/pair/status"), false);
+            self.pairing.send(Call::of(Method::Get, "/pair/public-hosts"), false);
         }
         PhonesFacts {
             board_missing: match &self.pairing.presence {
@@ -213,6 +282,9 @@ impl UnluminousApp {
             devices: self.pairing.devices.clone(),
             now_ms: self.pairing.now_ms(),
             problem: self.pairing.problem.clone(),
+            summary: self.pairing.network.as_ref().map(|_| routes::summary(&Inputs::of(&self.pairing))),
+            addresses: self.pairing.network.as_ref().map(|n| n.addresses.clone()).unwrap_or_default(),
+            public_hosts: self.pairing.public_hosts.clone(),
         }
     }
 
@@ -245,8 +317,11 @@ impl UnluminousApp {
     // ------------------------------------------------------------------ the commands
 
     /// The `pair` commands.
-    pub(crate) fn cli_pair(&mut self, request: &Request, verb: &str) -> Outcome {
+    pub(crate) fn cli_pair(&mut self, request: &Request, verb: &str, ctx: &egui::Context) -> Outcome {
         self.prepare_the_pairing();
+        if matches!(verb, "details" | "guide" | "guide-step" | "copy-command" | "another" | "open") {
+            return self.pair_dialog_command(request, verb, ctx);
+        }
         let until = Instant::now() + timeout_of(request, ANSWER_WAIT);
         match verb {
             "status" => self.pair_ask(request, until, Call::of(Method::Get, "/pair/status")),
@@ -262,6 +337,90 @@ impl UnluminousApp {
             "rename" | "revoke" => self.pair_device(request, verb, until),
             _ => crate::app::cli::unknown(request),
         }
+    }
+
+    /// The commands that press a control of the Pair a Phone dialog: `details`, `guide`, `guide-step`,
+    /// `copy-command`, `another` and `open`. Each builds the [`pair_dialog::Outcome`] the control would have
+    /// reported and hands it to the code a press runs, so a command and a click are the same thing.
+    fn pair_dialog_command(&mut self, request: &Request, verb: &str, ctx: &egui::Context) -> Outcome {
+        if verb == "open" {
+            return self.pair_open_at_a_card(request);
+        }
+        if !self.pair_dialog.showing {
+            self.open_the_pair_dialog();
+        }
+        let mut outcome = pair_dialog::Outcome::default();
+        match verb {
+            "details" => outcome.toggle_details = self.pair_dialog.view.details_open == request.switch("close"),
+            "guide" => {
+                outcome.open_guide = !request.switch("close");
+                outcome.close_guide = request.switch("close");
+            }
+            "guide-step" => match self.pair_guide_button(request) {
+                Ok(button) => crate::components::pair_routes_card::press_guide_button(button, &mut outcome),
+                Err(refusal) => return refusal,
+            },
+            "copy-command" => {
+                let report = self.pairing.network.as_ref().map(|n| n.tailscale.clone()).unwrap_or_default();
+                if pair_dialog::tailscale_text(&report).command.is_none() {
+                    return no(request, code::NOT_APPLICABLE, "Tailscale needs no command on this computer right now.");
+                }
+                outcome.copy_serve = true;
+            }
+            _ => {
+                if self.pairing.face() != pairing::Face::Confirmed {
+                    return no(request, code::NOT_APPLICABLE, "No phone has been paired in the dialog yet. `pair confirm` pairs one.");
+                }
+                outcome.pair_another = true;
+            }
+        }
+        self.act_on_the_pair_dialog(ctx, outcome);
+        self.pair_dialog_reply(request, verb)
+    }
+
+    /// The button a `pair guide-step` names, when the guide shows it: the step must be one that is not done.
+    fn pair_guide_button(&self, request: &Request) -> Result<GuideButton, Outcome> {
+        let wanted = match request.text("step").as_deref() {
+            Some("download") => GuideButton::Download,
+            Some("check-again") => GuideButton::CheckAgain,
+            Some("fix-tailscale") => GuideButton::FixTailscale,
+            _ => return Err(no(request, code::USAGE, "Name the step: download, check-again or fix-tailscale.")),
+        };
+        if !self.pair_dialog.view.guide {
+            return Err(no(request, code::NOT_APPLICABLE, "The Tailscale guide is not open. `pair guide` opens it."));
+        }
+        let report = self.pairing.network.as_ref().map(|n| n.tailscale.clone()).unwrap_or_default();
+        let port = self.pairing.status.as_ref().map(|s| s.port).filter(|p| *p > 0).unwrap_or(8196);
+        let offered = routes::guide_steps(&report, port).iter().any(|step| step.button == Some(wanted));
+        match offered {
+            true => Ok(wanted),
+            false => Err(no(request, code::NOT_APPLICABLE, "The guide offers no such button right now: that step is done or comes later.")),
+        }
+    }
+
+    /// `pair open --card`: open Pair a Phone at a card, the way a phone's request does.
+    fn pair_open_at_a_card(&mut self, request: &Request) -> Outcome {
+        let card = request.text("card").unwrap_or_default();
+        if card != "tailscale" && card != "firewall" {
+            return no(request, code::USAGE, "Name the card: tailscale or firewall.");
+        }
+        self.open_the_card_a_phone_asked_for(DesktopRequest { card, ..DesktopRequest::default() });
+        self.pair_dialog_reply(request, "open")
+    }
+
+    /// The reply to a dialog command: what is open now.
+    fn pair_dialog_reply(&self, request: &Request, verb: &str) -> Outcome {
+        let view = self.pair_dialog.view;
+        let copied = self.pair_dialog.copied.clone();
+        let said = match verb {
+            "details" => format!("Details is {}.", if view.details_open { "open" } else { "closed" }),
+            "guide" | "open" => format!("Pair a Phone shows {}.", if view.guide { "the Tailscale guide" } else { "the code" }),
+            "copy-command" => "The Tailscale command is on the clipboard.".to_owned(),
+            "guide-step" => "The button was pressed. The board has been asked; `pair network` shows the result.".to_owned(),
+            _ => "A new offer is being made for the next phone.".to_owned(),
+        };
+        let result = json!({ "detailsOpen": view.details_open, "guide": view.guide, "copied": copied });
+        ok(request, said, result)
     }
 
     /// Send `call` for a command, and hold the command until the board answers.

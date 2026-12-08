@@ -1874,6 +1874,303 @@ Remove a paired phone. Its token stops working at once and it can pair again.
 unluminous-cli pair revoke 3
 ```
 
+### pair details
+
+```
+unluminous-cli pair details [--close]
+```
+
+Open or close Details in Pair a Phone (addresses, the computer's own test, the Reachable switch), like the Details button.
+
+- `--close` — Close Details instead of opening it.
+
+```sh
+unluminous-cli pair details
+unluminous-cli pair details --close
+```
+
+### pair guide
+
+```
+unluminous-cli pair guide [--close]
+```
+
+Open the Tailscale guide for this computer in Pair a Phone, or go back with --close.
+
+- `--close` — Go back to the code instead.
+
+```sh
+unluminous-cli pair guide
+```
+
+### pair guide-step
+
+```
+unluminous-cli pair guide-step <download|check-again|fix-tailscale>
+```
+
+Press a button of a Tailscale guide step that is not done: download, check-again or fix-tailscale (which runs `pair tailscale-serve`).
+
+- `step` — download, check-again or fix-tailscale.
+
+```sh
+unluminous-cli pair guide-step fix-tailscale
+```
+
+### pair copy-command
+
+```
+unluminous-cli pair copy-command
+```
+
+Copy the `tailscale serve` command to the clipboard, like Copy the command.
+
+```sh
+unluminous-cli pair copy-command --json
+```
+
+### pair another
+
+```
+unluminous-cli pair another
+```
+
+After a phone is paired in the dialog, make a new offer for the next phone, like Pair another phone.
+
+```sh
+unluminous-cli pair another
+```
+
+### pair open
+
+```
+unluminous-cli pair open [--card <tailscale|firewall>]
+```
+
+Open Pair a Phone at the tailscale or firewall card, the way a phone's request does.
+
+- `--card <tailscale|firewall>` — Which card to open.
+
+```sh
+unluminous-cli pair open --card tailscale
+```
+
+## board — setting up the Tasks board on this computer for a phone, and its accounts and sessions
+
+The Phone and tablet group of Set Up Unluminous and Settings > Tasks board, by command. Every button there is a command here and reaches the same code. A command that changes something answers at once and the board answers after, so `board status` says how it went. A window that is not the installed Unluminous records `board start`, `board firewall` and `board restart` and changes nothing on the computer.
+
+### board status
+
+```
+unluminous-cli board status
+```
+
+The Tasks board setup as it stands: whether the board is running and its version, whether its programs are in this app, whether it starts at sign in, the accounts, whether the board is reachable on the home network, the choice for away from home, the public hosts, and for each of the five steps of Phone and tablet whether it is done. Reads the board now.
+
+```sh
+unluminous-cli board status --json
+```
+
+### board open
+
+```
+unluminous-cli board open [--step <name>]
+```
+
+Open Set Up Unluminous on the Phone and tablet group, at the step named or at the first step that is not done. The same as `Pair a Phone...` on a computer with no board or no account.
+
+- `--step <name>` — board, account, network, away or ready.
+
+```sh
+unluminous-cli board open
+unluminous-cli board open --step away
+```
+
+### board start
+
+```
+unluminous-cli board start
+```
+
+Install and start the Tasks board and register it to start when you sign in: writes the launch agent files and runs `launchctl bootstrap`. The same as `Start the Board` and `Start When I Sign In`. A window that is not the installed Unluminous records the request and changes nothing.
+
+```sh
+unluminous-cli board start
+```
+
+### board account
+
+```
+unluminous-cli board account <username> <password>
+```
+
+Make the first account, as `Make Account` does, with the board's local account route. The first account is the owner.
+
+- `username` — The account name.
+- `password` — The password, at least 8 characters.
+
+```sh
+unluminous-cli board account alex harbor-Notes-42
+```
+
+### board password
+
+```
+unluminous-cli board password <username> <password>
+```
+
+Set an account's password without the old one, as `Change Password` in Settings > Tasks board does.
+
+- `username` — The account name.
+- `password` — The password, at least 8 characters.
+
+```sh
+unluminous-cli board password alex harbor-Notes-43
+```
+
+### board add-account
+
+```
+unluminous-cli board add-account <username> <password>
+```
+
+Add an account, as `Add an Account` in Settings > Tasks board does.
+
+- `username` — The account name.
+- `password` — The password, at least 8 characters.
+
+```sh
+unluminous-cli board add-account sam harbor-Notes-44
+```
+
+### board sessions
+
+```
+unluminous-cli board sessions
+```
+
+Every signed in browser and phone of every account: id, account, label, kind and when it was last used. The same as `Sessions` in Settings > Tasks board.
+
+```sh
+unluminous-cli board sessions --json
+```
+
+### board revoke
+
+```
+unluminous-cli board revoke <session>
+```
+
+Sign one session out at once, as `Revoke` does. The id is in `board sessions`.
+
+- `session` — The session's id.
+
+```sh
+unluminous-cli board revoke s1
+```
+
+### board reachable
+
+```
+unluminous-cli board reachable <on|off>
+```
+
+Turn `Reachable on this network` on or off: whether phones on the home Wi-Fi can find the board. The same switch as in Pair a Phone.
+
+- `state` — on or off.
+
+```sh
+unluminous-cli board reachable on
+```
+
+### board firewall
+
+```
+unluminous-cli board firewall
+```
+
+Allow phones through this computer's firewall. On a Mac nothing is changed, because macOS asks once; on Windows it adds the firewall rule.
+
+```sh
+unluminous-cli board firewall
+```
+
+### board away
+
+```
+unluminous-cli board away <tailscale|internet|home-only>
+```
+
+Choose how the phone is used away from home, as the track in step 4 does.
+
+- `choice` — tailscale, internet or home-only.
+
+```sh
+unluminous-cli board away tailscale
+```
+
+### board fix-tailscale
+
+```
+unluminous-cli board fix-tailscale
+```
+
+Run the `tailscale serve` command that passes the board's phone port through Tailscale. The same as `Fix Tailscale` and `pair tailscale-serve`.
+
+```sh
+unluminous-cli board fix-tailscale
+```
+
+### board address
+
+```
+unluminous-cli board address <address>
+```
+
+Set the board's internet address and check it, as typing it in step 4 and pressing `Check Again` does. The board is told its public name, then the address is asked from outside.
+
+- `address` — A host name such as tasks.example.com.
+
+```sh
+unluminous-cli board address tasks.example.com
+```
+
+### board check
+
+```
+unluminous-cli board check
+```
+
+Check the internet address again: tell the board its public name and ask the address from outside. The same as `Check Again`.
+
+```sh
+unluminous-cli board check
+```
+
+### board restart
+
+```
+unluminous-cli board restart
+```
+
+Restart the board's launchd job, as `Restart` in Settings > Tasks board does. A window that is not the installed Unluminous records the request and changes nothing.
+
+```sh
+unluminous-cli board restart
+```
+
+### board pair
+
+```
+unluminous-cli board pair
+```
+
+Open the Pair a Phone dialog from the last step of Phone and tablet, as `Pair a Phone...` does there.
+
+```sh
+unluminous-cli board pair
+```
+
 ## report — telling the people who make Unluminous about a bug, or asking for a feature
 
 The flag at the bottom right. `report send` opens a GitHub issue on Black-Rainbow-Labs/Unluminous, already written, and puts the attachments on the clipboard; the person submits it there.
