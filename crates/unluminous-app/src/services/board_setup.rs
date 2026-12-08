@@ -187,7 +187,7 @@ pub fn write_launch_agents(home: &Path, programs: &BoardPrograms) -> Result<Vec<
     ];
     let mut written = Vec::new();
     for (path, text) in files {
-        std::fs::write(&path, text)
+        crate::services::store::write_atomically(&path, text.as_bytes())
             .map_err(|why| format!("Could not write {}: {why}", path.display()))?;
         written.push(path);
     }
@@ -1083,8 +1083,10 @@ mod tests {
         assert!(
             text.contains("<string>/Applications/Unluminous.app/Contents/MacOS/tasks-api</string>")
         );
-        assert!(text
-            .contains("/Users/alex/Library/Application Support/Unluminous/board/agent-tasks.rdb"));
+        // The path is joined with this platform's separator, so the test reads it the same way.
+        let database = data.join("agent-tasks.rdb");
+        assert!(database.ends_with("Library/Application Support/Unluminous/board/agent-tasks.rdb"));
+        assert!(text.contains(&database.display().to_string()));
         assert!(!text.contains("Documents"), "launchd cannot read ~/Documents");
         assert!(text.contains("<key>RunAtLoad</key>\n\t<true/>"));
         assert!(text.contains("<key>AGENT_TASKS_PORT</key>\n\t\t<string>8096</string>"));
