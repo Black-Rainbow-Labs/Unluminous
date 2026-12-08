@@ -6,6 +6,10 @@ Written by `tools/changelog.mjs` from the git history, and rewritten by `tools/r
 `tools/release.sh` on every release, so it cannot fall behind. One line per ticket; the version
 bumps the release script makes are left out, because they are the boundaries rather than the work.
 
+## 1.36.7 — 2026-12-08
+
+- On agent-tasks-service's board an Umbra ticket is a terminal ticket: the Chat and Terminal tabs, the Terminal tab is the service's relay, Start Work and Resume go to the service, and the Chat tab reads the service's conversation (`task-3311`)
+
 ## 1.36.6 — 2026-12-07
 
 - To Side Pane for an Umbra ticket follows the board's conversation in a tab; the chat's settings and history open over a ticket's tab, and the history card fills the pane (`task-3297`)
