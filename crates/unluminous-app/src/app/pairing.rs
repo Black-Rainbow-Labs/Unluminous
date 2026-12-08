@@ -383,7 +383,7 @@ impl UnluminousApp {
                 Ok(button) => {
                     crate::components::pair_routes_card::press_guide_button(button, &mut outcome)
                 }
-                Err(refusal) => return refusal,
+                Err(refusal) => return *refusal,
             },
             "copy-command" => {
                 let report =
@@ -413,25 +413,25 @@ impl UnluminousApp {
     }
 
     /// The button a `pair guide-step` names, when the guide shows it: the step must be one that is not done.
-    fn pair_guide_button(&self, request: &Request) -> Result<GuideButton, Outcome> {
+    fn pair_guide_button(&self, request: &Request) -> Result<GuideButton, Box<Outcome>> {
         let wanted = match request.text("step").as_deref() {
             Some("download") => GuideButton::Download,
             Some("check-again") => GuideButton::CheckAgain,
             Some("fix-tailscale") => GuideButton::FixTailscale,
             _ => {
-                return Err(no(
+                return Err(Box::new(no(
                     request,
                     code::USAGE,
                     "Name the step: download, check-again or fix-tailscale.",
-                ))
+                )))
             }
         };
         if !self.pair_dialog.view.guide {
-            return Err(no(
+            return Err(Box::new(no(
                 request,
                 code::NOT_APPLICABLE,
                 "The Tailscale guide is not open. `pair guide` opens it.",
-            ));
+            )));
         }
         let report = self.pairing.network.as_ref().map(|n| n.tailscale.clone()).unwrap_or_default();
         let port = self.pairing.status.as_ref().map(|s| s.port).filter(|p| *p > 0).unwrap_or(8196);
@@ -439,11 +439,11 @@ impl UnluminousApp {
             routes::guide_steps(&report, port).iter().any(|step| step.button == Some(wanted));
         match offered {
             true => Ok(wanted),
-            false => Err(no(
+            false => Err(Box::new(no(
                 request,
                 code::NOT_APPLICABLE,
                 "The guide offers no such button right now: that step is done or comes later.",
-            )),
+            ))),
         }
     }
 
