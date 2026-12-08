@@ -25,6 +25,7 @@ mod configuration;
 mod service;
 mod service_board;
 pub mod service_mapping;
+mod service_umbra;
 mod supervisor;
 mod terminal;
 
@@ -637,6 +638,9 @@ pub struct AgentTasks {
     /// The open ticket's conversation, read from its agent's transcript for the modal's Chat tab (`task-2261`).
     /// `None` while no ticket with a session is open.
     pub ticket_chat: Option<ticket_chat::TicketChat>,
+    /// The read of an Umbra ticket's conversation from agent-tasks-service that is running, if one is
+    /// (`task-3311`).
+    service_chat: Option<service_umbra::Reading>,
     /// Which tab of the ticket modal's Agent section somebody chose. `None` until one is chosen, and then
     /// [`ticket_chat::AgentTab::default_for`] the ticket's agent decides (`task-2261`).
     pub agent_tab: Option<ticket_chat::AgentTab>,
@@ -2898,7 +2902,7 @@ impl AgentTasks {
         };
         // An ACP ticket's chat is the board's own, made when the ticket is opened so its conversation shows; its
         // answers are taken by `catch_up_the_acp_agents` whether or not it is open (`task-3297`).
-        if self.agent_of(&task) == Assignee::Acp {
+        if self.is_an_acp_chat(&task) {
             self.ticket_chat = None;
             if task.session_id.is_some() && self.acp_for(task.id).is_none() {
                 let _ = self.make_sure_an_acp_ticket_has_a_chat(&task);
@@ -2906,17 +2910,31 @@ impl AgentTasks {
             }
             return false;
         }
+        // An Umbra ticket on agent-tasks-service's board runs in the service's terminal, and its conversation is read
+        // from the service (`task-3311`). Its chat stays the same while the ticket is open, whatever its session.
+        let services_umbra = self.runs_on_the_services_umbra(&task);
         let current = self.ticket_chat.as_ref().is_some_and(|chat| {
-            chat.task_id == task.id && Some(chat.session.as_str()) == task.session_id.as_deref()
+            chat.task_id == task.id
+                && match services_umbra {
+                    true => chat.from_the_board,
+                    false => Some(chat.session.as_str()) == task.session_id.as_deref(),
+                }
         });
         if !current {
-            self.ticket_chat = self.a_chat_for(&task);
+            self.service_chat = None;
+            self.ticket_chat = match services_umbra {
+                true => Some(self.a_services_umbra_chat_for(&task)),
+                false => self.a_chat_for(&task),
+            };
         }
         let Some(mut chat) = self.ticket_chat.take() else { return false };
         let running =
             self.terminal_for(task.id).is_some_and(|terminal| terminal.session.is_running());
         let now = std::time::Instant::now();
-        let mut changed = chat.follow(running, now);
+        let mut changed = !current || chat.follow(running, now);
+        if services_umbra {
+            changed |= self.follow_the_services_umbra_chat(&task, &mut chat, now);
+        }
         for ask in chat.chat.take_what_the_mirror_asked() {
             changed = true;
             match ask {
@@ -2952,6 +2970,13 @@ impl AgentTasks {
     pub fn to_the_side_pane(&mut self, key: &str) -> Result<Answer, String> {
         let task = self.by_key(key)?;
         let agent = self.agent_of(&task);
+        // The side pane follows a transcript on this computer or this window's own ACP chat, and an Umbra ticket on
+        // the service's board has neither: its conversation is on the computer that runs it (`task-3311`).
+        if self.runs_on_the_services_umbra(&task) {
+            return Err(format!(
+                "{key} runs on agent-tasks-service's Umbra, so its conversation stays in the ticket's Chat tab"
+            ));
+        }
         // **An ACP ticket's conversation is the board's own chat** (`task-3297`), so the side pane's tab asks the board
         // for it with `acp-conversation` rather than reading a transcript, and what is typed there goes to the same
         // `send` and `escape` the ticket's Chat tab uses.
@@ -3028,6 +3053,9 @@ impl AgentTasks {
     /// chat when it is that one, and a fresh reading otherwise.
     pub fn chat_of(&mut self, task: &Task, count: usize) -> Result<serde_json::Value, String> {
         let agent = self.agent_of(task);
+        if self.runs_on_the_services_umbra(task) {
+            return self.services_umbra_chat_of(task, count);
+        }
         if agent == Assignee::Acp {
             return self.acp_chat_of(task, count);
         }

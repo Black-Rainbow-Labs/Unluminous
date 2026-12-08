@@ -96,7 +96,7 @@ impl AgentTasks {
     /// is running, and a revision that moves whenever either changes. Given the revision the asker already has, the
     /// conversation is left out when nothing changed, because the side pane asks five times a second (`task-3297`).
     pub fn acp_conversation(&mut self, task: &Task, known: &str) -> Result<Answer, String> {
-        if self.agent_of(task) != Assignee::Acp {
+        if !self.is_an_acp_chat(task) {
             return Err(format!("{} is not worked by an ACP agent", task.key));
         }
         self.make_sure_an_acp_ticket_has_a_chat(task)?;

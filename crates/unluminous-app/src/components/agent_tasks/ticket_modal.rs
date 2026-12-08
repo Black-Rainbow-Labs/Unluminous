@@ -1009,7 +1009,8 @@ fn main_column(
         );
         // The two tabs, at the right hand end of the heading row, which is where a section's controls go.
         // An ACP ticket has no terminal, so it has only its Chat and no tabs to choose between (`task-3297`).
-        let (chosen, tabs_left) = match board.agent_of(task) == Assignee::Acp {
+        // An Umbra ticket on agent-tasks-service's board runs in the service's terminal, so it has both (`task-3311`).
+        let (chosen, tabs_left) = match board.is_an_acp_chat(task) {
             true => (None, area.max.x),
             false => agent_tabs(rux, Pos2::new(area.max.x, disc.center().y), tab),
         };
@@ -1021,6 +1022,7 @@ fn main_column(
         // same conversation in the Agent-Chat side pane, with the modal closed so the files can be seen beside it.
         if tab == AgentTab::Chat
             && (board.ticket_chat.is_some() || board.acp_for(task.id).is_some())
+            && !board.runs_on_the_services_umbra(task)
         {
             let pill = rux::components::PillButton::new(TO_SIDE_PANE).mark(Icon::ArrowRight);
             let width = pill.measure(rux).x;

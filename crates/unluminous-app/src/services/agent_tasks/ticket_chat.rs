@@ -178,6 +178,70 @@ fn read_the_whole_transcript(
 /// How often a tab showing an ACP ticket asks the board for its conversation, while no ask is out.
 const BOARD_EVERY: std::time::Duration = std::time::Duration::from_millis(200);
 
+/// How often an Umbra ticket on agent-tasks-service's board asks the service for its conversation (`task-3311`):
+/// the board's web page asks every two and a half seconds.
+pub const SERVICE_EVERY: std::time::Duration = std::time::Duration::from_millis(2000);
+
+/// A short value that moves whenever the service's answer would draw differently: how many messages, and the last
+/// one's role, length and tool.
+fn service_revision(chat: &tasks_client::AgentChat) -> String {
+    let last = chat.messages.last();
+    format!(
+        "{}:{}:{}:{}:{}",
+        chat.messages.len(),
+        last.map_or("", |message| message.role.as_str()),
+        last.map_or(0, |message| message.text.len()),
+        last.and_then(|message| message.tool.as_deref()).unwrap_or_default(),
+        chat.error.as_deref().unwrap_or_default(),
+    )
+}
+
+/// The service's chat messages as a conversation the pane draws (`task-3311`). A `user` message is a person's
+/// bubble and an `assistant` one is the agent's words. A `tool` message is a tool call on the agent's message before
+/// it, with the service's one line summary as its input, finished, because the service sends a call only once Umbra
+/// has written it to its journal.
+pub fn conversation_from_the_service(
+    id: &str,
+    chat: &tasks_client::AgentChat,
+) -> unluminous_chat::model::Conversation {
+    use unluminous_chat::model::{Conversation, Message, Role, ToolCall};
+    let mut conversation = Conversation::new(id, "umbra");
+    conversation.session = id.to_owned();
+    for (index, said) in chat.messages.iter().enumerate() {
+        match said.role.as_str() {
+            "user" => {
+                let mut message = Message::new(conversation.next_id(), Role::User);
+                message.push_text(&said.text);
+                conversation.push(message);
+            }
+            "tool" => {
+                let after_the_agent = conversation
+                    .messages
+                    .last()
+                    .is_some_and(|message| message.role == Role::Assistant);
+                if !after_the_agent {
+                    let message = Message::new(conversation.next_id(), Role::Assistant);
+                    conversation.push(message);
+                }
+                let name = said.tool.clone().unwrap_or_else(|| "tool".to_owned());
+                let input = serde_json::json!({ "input": said.text }).to_string();
+                let mut call = ToolCall::new(format!("service-{index}"), name, input);
+                call.answer = Some(String::new());
+                if let Some(message) = conversation.messages.last_mut() {
+                    message.tools.push(call);
+                }
+            }
+            _ => {
+                let mut message = Message::new(conversation.next_id(), Role::Assistant);
+                message.push_text(&said.text);
+                message.finish = Some("stop".to_owned());
+                conversation.push(message);
+            }
+        }
+    }
+    conversation
+}
+
 /// The open ticket's conversation, read from its agent's transcript.
 pub struct TicketChat {
     pub task_id: i64,
@@ -212,6 +276,9 @@ pub struct TicketChat {
     asked: Option<std::time::Instant>,
     /// Whether an ask is out and not yet answered.
     asking: bool,
+    /// How often the board is asked: [`BOARD_EVERY`] for this window's own board, and [`SERVICE_EVERY`] for
+    /// agent-tasks-service, which is a request over the network (`task-3311`).
+    every: std::time::Duration,
 }
 
 impl std::fmt::Debug for TicketChat {
@@ -282,13 +349,30 @@ impl TicketChat {
             revision: String::new(),
             asked: None,
             asking: false,
+            every: BOARD_EVERY,
         }
+    }
+
+    /// A chat for an Umbra ticket on agent-tasks-service's board, whose conversation is read from the service's
+    /// `GET /tasks/:id/agent-chat` every [`SERVICE_EVERY`] rather than from a file (`task-3311`). The service reads it
+    /// from the journal Umbra writes on the computer that runs it.
+    pub fn from_the_service(
+        task: &Task,
+        session: &str,
+        folder: &Path,
+        chat_folder: Option<&Path>,
+    ) -> Self {
+        let mut chat =
+            Self::reading(task.id, &task.key, "Umbra", "Umbra", session, folder, chat_folder);
+        chat.from_the_board = true;
+        chat.every = SERVICE_EVERY;
+        chat
     }
 
     /// Whether it is time to ask the board for an ACP ticket's conversation again, and with which revision. Answers
     /// the revision to send, and notes that an ask is out.
     pub fn ask_the_board(&mut self, now: std::time::Instant) -> Option<String> {
-        let due = self.asked.is_none_or(|asked| now.duration_since(asked) >= BOARD_EVERY);
+        let due = self.asked.is_none_or(|asked| now.duration_since(asked) >= self.every);
         if !self.from_the_board || self.asking || !due {
             return None;
         }
@@ -310,12 +394,51 @@ impl TicketChat {
         if value["same"].as_bool() == Some(true) {
             return false;
         }
-        let first = !self.read_once;
-        self.read_once = true;
         self.revision = value["revision"].as_str().unwrap_or_default().to_owned();
         let id = value["id"].as_str().unwrap_or(&self.session).to_owned();
         let conversation =
             crate::services::agent_chat::store::from_json(&id, &value["conversation"]);
+        self.take_a_conversation(conversation, value["busy"].as_bool().unwrap_or(false));
+        true
+    }
+
+    /// Take what agent-tasks-service answered `GET /tasks/:id/agent-chat` with, for an Umbra ticket on its board
+    /// (`task-3311`). Answers whether anything changed.
+    pub fn take_from_the_service(
+        &mut self,
+        answer: Result<&tasks_client::AgentChat, &str>,
+    ) -> bool {
+        self.asking = false;
+        let chat = match answer {
+            Ok(chat) => chat,
+            Err(problem) => {
+                let changed = self.chat.problem.as_deref() != Some(problem);
+                self.chat.problem = Some(problem.to_owned());
+                return changed;
+            }
+        };
+        let revision = service_revision(chat);
+        if revision == self.revision && self.read_once {
+            return false;
+        }
+        self.revision = revision;
+        self.chat.problem = None;
+        if let Some(why) = chat.error.as_deref().filter(|_| chat.messages.is_empty()) {
+            self.empty = why.to_owned();
+        }
+        let id = chat.session_id.clone().unwrap_or_else(|| self.session.clone());
+        self.take_a_conversation(conversation_from_the_service(&id, chat), false);
+        true
+    }
+
+    /// Show `conversation` as this chat's, the way both the board's ACP chat and the service's conversation arrive.
+    fn take_a_conversation(
+        &mut self,
+        conversation: unluminous_chat::model::Conversation,
+        busy: bool,
+    ) {
+        let first = !self.read_once;
+        self.read_once = true;
         let before = self.chat.session().chat.messages.len();
         let heard: Vec<String> = conversation.messages[before.min(conversation.messages.len())..]
             .iter()
@@ -324,7 +447,7 @@ impl TicketChat {
             .collect();
         let session = self.chat.mirrored();
         session.chat = conversation;
-        session.follow(value["busy"].as_bool().unwrap_or(false));
+        session.follow(busy);
         // A line typed into the tab stops waiting once the board's chat has it.
         for said in heard {
             if self.chat.the_mirror_heard(&said) && !self.sent.is_empty() {
@@ -335,7 +458,6 @@ impl TicketChat {
         if first {
             self.chat.ui.jump_to_bottom = true;
         }
-        true
     }
 
     /// Whether the first read of the transcript is still going.

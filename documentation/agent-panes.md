@@ -326,6 +326,12 @@ closing it in Unluminous leaves the agent running. The pane reads the board agai
 changed, and the whole board every 30 seconds otherwise. Unluminous and the phone app talk to the service through the same
 client code, the `tasks-client` crate in the `unluminous-mobile` repository.
 
+A ticket given to Local AI - Umbra (`umbra` on the board) runs the same way there: the service starts Umbra in a
+terminal on the PC's Umbra daemon. Its ticket modal has the Chat and Terminal tabs, the Terminal tab is that
+terminal, and Start and Resume session ask the service, so a stopped Umbra resumes its own session. The Chat tab
+reads the service's `GET /tasks/:id/agent-chat`, which for an Umbra ticket is the journal Umbra writes, every two
+seconds. On this computer's own board an Umbra endpoint is still an ACP agent that Unluminous runs as a chat.
+
 ### The ticket's agent
 
 The ticket modal's Agent section has two tabs, **Chat** and **Terminal**. Chat is the default for a Claude

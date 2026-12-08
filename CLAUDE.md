@@ -7813,6 +7813,13 @@ channel only for `plugins.view agent-chat` and to run Designer verbs. Three rule
   `main` reads that switch before anything else. Closing a view leaves the agent running.
 - **The service's words are mapped in `service_mapping.rs`**: `done` is Agent Done, `local_ai` and `umbra` are
   OpenCode, and any other assignee or author, such as `jason`, is a person. Its tests cover each word.
+- **On the service's board an `umbra` ticket is a terminal ticket** (`task-3311`). It is still read as
+  `Assignee::Acp`, but the service runs it in a terminal on the PC's Umbra daemon. Ask `AgentTasks::is_an_acp_chat`
+  (ACP and not the service's board), never `agent_of(task) == Assignee::Acp`, wherever a ticket is treated as a chat
+  this window holds; `runs_on_the_services_umbra` is the other case. Its Chat tab is
+  `TicketChat::from_the_service`, read from `GET /tasks/:id/agent-chat` on a thread every `SERVICE_EVERY`
+  (`service_umbra.rs`). agent-tasks-service answers that route for `umbra` by asking ai-service's
+  `GET /tasks/:id/agent-terminal/chat`, which reads Umbra's journal.
 
 - **On the service's board a ticket's project is one of the service's projects, by id, or none.** The `Project`
   dropdown is `AgentTasks::project_choices`: the service's `GET /tasks/agent-projects`, read with the board, which

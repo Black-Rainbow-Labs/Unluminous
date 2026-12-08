@@ -435,3 +435,122 @@ fn a_board_on_another_computer_is_read_and_written_with_a_password_session() {
     let refused = super::service_board::ServiceBoard::connect_to(&address, "not-a-session", None);
     assert!(refused.is_err(), "a session the board does not know is refused");
 }
+
+/// `task-3311`: *"Why don't I see a terminal in umbra tasks in Unluminous app?"* On the service's board an `umbra`
+/// ticket is run by the service in a terminal on the Umbra daemon, so it is a terminal ticket here: it gets the Chat
+/// and Terminal tabs, Start Work and Resume go to the service rather than to an ACP chat this window would hold, and
+/// its Chat tab reads the service's conversation.
+#[test]
+fn an_umbra_ticket_on_the_service_is_a_terminal_ticket_that_starts_and_resumes_through_the_service()
+{
+    let Some(service) = start_the_service() else { return };
+    let mut tasks = a_board_on(&service);
+    service
+        .client
+        .create_task(&CreateTask {
+            title: "Ask Umbra its version".into(),
+            assignee: Some("umbra".into()),
+            model: Some("ninfer-qwen38".into()),
+            ..Default::default()
+        })
+        .expect("the phone files an Umbra ticket");
+    wait_until(
+        || {
+            tasks.notice_the_service();
+            tasks.board.tasks().any(|task| task.title == "Ask Umbra its version")
+        },
+        "the pane shows the Umbra ticket",
+    );
+    let task = tasks
+        .board
+        .tasks()
+        .find(|task| task.title == "Ask Umbra its version")
+        .expect("the Umbra ticket")
+        .clone();
+    assert_eq!(
+        task.assignee,
+        super::model::Assignee::Acp,
+        "the service's `umbra` is read as the ACP kind"
+    );
+    assert!(tasks.runs_on_the_services_umbra(&task));
+    assert!(
+        !tasks.is_an_acp_chat(&task),
+        "on the service's board it is not a chat this window holds"
+    );
+    // The modal draws the Chat and Terminal tabs for any ticket that is not an ACP chat, and opens on the chat.
+    assert_eq!(tasks.agent_tab_for(&task), super::ticket_chat::AgentTab::Chat);
+
+    // Start Work and Resume are requests to the service. The test service's terminal daemon is not listening, so the
+    // service refuses, and the refusal is the service's: no ACP chat was started in this window.
+    let started = refused(&mut tasks, "start", &[&task.key]);
+    assert!(started.contains("could not be started on agent-tasks-service"), "{started}");
+    let resumed = refused(&mut tasks, "resume", &[&task.key]);
+    assert!(resumed.contains("could not be started on agent-tasks-service"), "{resumed}");
+    assert!(tasks.acp_for(task.id).is_none(), "no ACP chat was made");
+
+    // `terminal` answers about the service's terminal rather than saying an ACP agent has none.
+    let terminal = run(&mut tasks, "terminal", &[&task.key]);
+    assert!(!terminal.contains("ACP"), "{terminal}");
+
+    // Opening the ticket makes a Chat tab that reads the service's conversation, on a thread.
+    run(&mut tasks, "open", &[&task.key]);
+    tasks.follow_the_ticket_chat();
+    assert!(
+        tasks
+            .ticket_chat
+            .as_ref()
+            .is_some_and(|chat| chat.from_the_board && chat.task_id == task.id),
+        "the chat reads the service"
+    );
+    wait_until(
+        || {
+            tasks.follow_the_ticket_chat();
+            tasks.ticket_chat.as_ref().is_some_and(|chat| !chat.is_reading())
+        },
+        "the service's conversation is read",
+    );
+    let chat = tasks.chat_of(&task, 10).expect("the chat command reads the service");
+    assert_eq!(chat["board"], "service", "{chat}");
+}
+
+/// `task-3311`: the service's chat messages become a conversation the pane draws, with each tool call on the agent's
+/// message before it.
+#[test]
+fn the_services_chat_messages_become_a_conversation_with_tool_calls_on_the_agents_message() {
+    use tasks_client::{AgentChat, ChatMessage};
+    let said = |role: &str, text: &str, tool: Option<&str>| ChatMessage {
+        role: role.into(),
+        text: text.into(),
+        tool: tool.map(str::to_owned),
+        at: None,
+    };
+    let chat = AgentChat {
+        session_id: Some("s-1".into()),
+        messages: vec![
+            said("user", "Run umbra --version", None),
+            said("assistant", "Checking.", None),
+            said("tool", "umbra --version", Some("shell")),
+            said("tool", "git log -1", Some("shell")),
+            said("assistant", "It is 1.4.1.", None),
+        ],
+        error: None,
+    };
+    let conversation = super::ticket_chat::conversation_from_the_service("s-1", &chat);
+    let shape: Vec<(String, String, usize)> = conversation
+        .messages
+        .iter()
+        .map(|message| (message.role.wire_name().to_owned(), message.text(), message.tools.len()))
+        .collect();
+    assert_eq!(
+        shape,
+        vec![
+            ("user".to_owned(), "Run umbra --version".to_owned(), 0),
+            ("assistant".to_owned(), "Checking.".to_owned(), 2),
+            ("assistant".to_owned(), "It is 1.4.1.".to_owned(), 0),
+        ]
+    );
+    let call = &conversation.messages[1].tools[0];
+    assert_eq!(call.name, "shell");
+    assert!(call.arguments.contains("umbra --version"));
+    assert!(call.answer.is_some(), "a call the service sent has finished");
+}

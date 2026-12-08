@@ -941,7 +941,7 @@ fn agent_commands(
         "terminal" => (|| {
             let task = tasks.by_key(argument(0))?;
             let tail = argument(1).parse::<usize>().ok();
-            if tasks.agent_of(&task) == super::model::Assignee::Acp {
+            if tasks.is_an_acp_chat(&task) {
                 return Err(format!(
                     "{} is worked by an ACP agent, which has no terminal: `chat {}` reads its conversation",
                     task.key, task.key
