@@ -282,8 +282,17 @@ impl UnluminousApp {
             devices: self.pairing.devices.clone(),
             now_ms: self.pairing.now_ms(),
             problem: self.pairing.problem.clone(),
-            summary: self.pairing.network.as_ref().map(|_| routes::summary(&Inputs::of(&self.pairing))),
-            addresses: self.pairing.network.as_ref().map(|n| n.addresses.clone()).unwrap_or_default(),
+            summary: self
+                .pairing
+                .network
+                .as_ref()
+                .map(|_| routes::summary(&Inputs::of(&self.pairing))),
+            addresses: self
+                .pairing
+                .network
+                .as_ref()
+                .map(|n| n.addresses.clone())
+                .unwrap_or_default(),
             public_hosts: self.pairing.public_hosts.clone(),
         }
     }
@@ -317,9 +326,15 @@ impl UnluminousApp {
     // ------------------------------------------------------------------ the commands
 
     /// The `pair` commands.
-    pub(crate) fn cli_pair(&mut self, request: &Request, verb: &str, ctx: &egui::Context) -> Outcome {
+    pub(crate) fn cli_pair(
+        &mut self,
+        request: &Request,
+        verb: &str,
+        ctx: &egui::Context,
+    ) -> Outcome {
         self.prepare_the_pairing();
-        if matches!(verb, "details" | "guide" | "guide-step" | "copy-command" | "another" | "open") {
+        if matches!(verb, "details" | "guide" | "guide-step" | "copy-command" | "another" | "open")
+        {
             return self.pair_dialog_command(request, verb, ctx);
         }
         let until = Instant::now() + timeout_of(request, ANSWER_WAIT);
@@ -342,7 +357,12 @@ impl UnluminousApp {
     /// The commands that press a control of the Pair a Phone dialog: `details`, `guide`, `guide-step`,
     /// `copy-command`, `another` and `open`. Each builds the [`pair_dialog::Outcome`] the control would have
     /// reported and hands it to the code a press runs, so a command and a click are the same thing.
-    fn pair_dialog_command(&mut self, request: &Request, verb: &str, ctx: &egui::Context) -> Outcome {
+    fn pair_dialog_command(
+        &mut self,
+        request: &Request,
+        verb: &str,
+        ctx: &egui::Context,
+    ) -> Outcome {
         if verb == "open" {
             return self.pair_open_at_a_card(request);
         }
@@ -351,25 +371,39 @@ impl UnluminousApp {
         }
         let mut outcome = pair_dialog::Outcome::default();
         match verb {
-            "details" => outcome.toggle_details = self.pair_dialog.view.details_open == request.switch("close"),
+            "details" => {
+                outcome.toggle_details =
+                    self.pair_dialog.view.details_open == request.switch("close")
+            }
             "guide" => {
                 outcome.open_guide = !request.switch("close");
                 outcome.close_guide = request.switch("close");
             }
             "guide-step" => match self.pair_guide_button(request) {
-                Ok(button) => crate::components::pair_routes_card::press_guide_button(button, &mut outcome),
+                Ok(button) => {
+                    crate::components::pair_routes_card::press_guide_button(button, &mut outcome)
+                }
                 Err(refusal) => return refusal,
             },
             "copy-command" => {
-                let report = self.pairing.network.as_ref().map(|n| n.tailscale.clone()).unwrap_or_default();
+                let report =
+                    self.pairing.network.as_ref().map(|n| n.tailscale.clone()).unwrap_or_default();
                 if pair_dialog::tailscale_text(&report).command.is_none() {
-                    return no(request, code::NOT_APPLICABLE, "Tailscale needs no command on this computer right now.");
+                    return no(
+                        request,
+                        code::NOT_APPLICABLE,
+                        "Tailscale needs no command on this computer right now.",
+                    );
                 }
                 outcome.copy_serve = true;
             }
             _ => {
                 if self.pairing.face() != pairing::Face::Confirmed {
-                    return no(request, code::NOT_APPLICABLE, "No phone has been paired in the dialog yet. `pair confirm` pairs one.");
+                    return no(
+                        request,
+                        code::NOT_APPLICABLE,
+                        "No phone has been paired in the dialog yet. `pair confirm` pairs one.",
+                    );
                 }
                 outcome.pair_another = true;
             }
@@ -384,17 +418,32 @@ impl UnluminousApp {
             Some("download") => GuideButton::Download,
             Some("check-again") => GuideButton::CheckAgain,
             Some("fix-tailscale") => GuideButton::FixTailscale,
-            _ => return Err(no(request, code::USAGE, "Name the step: download, check-again or fix-tailscale.")),
+            _ => {
+                return Err(no(
+                    request,
+                    code::USAGE,
+                    "Name the step: download, check-again or fix-tailscale.",
+                ))
+            }
         };
         if !self.pair_dialog.view.guide {
-            return Err(no(request, code::NOT_APPLICABLE, "The Tailscale guide is not open. `pair guide` opens it."));
+            return Err(no(
+                request,
+                code::NOT_APPLICABLE,
+                "The Tailscale guide is not open. `pair guide` opens it.",
+            ));
         }
         let report = self.pairing.network.as_ref().map(|n| n.tailscale.clone()).unwrap_or_default();
         let port = self.pairing.status.as_ref().map(|s| s.port).filter(|p| *p > 0).unwrap_or(8196);
-        let offered = routes::guide_steps(&report, port).iter().any(|step| step.button == Some(wanted));
+        let offered =
+            routes::guide_steps(&report, port).iter().any(|step| step.button == Some(wanted));
         match offered {
             true => Ok(wanted),
-            false => Err(no(request, code::NOT_APPLICABLE, "The guide offers no such button right now: that step is done or comes later.")),
+            false => Err(no(
+                request,
+                code::NOT_APPLICABLE,
+                "The guide offers no such button right now: that step is done or comes later.",
+            )),
         }
     }
 
@@ -413,13 +462,22 @@ impl UnluminousApp {
         let view = self.pair_dialog.view;
         let copied = self.pair_dialog.copied.clone();
         let said = match verb {
-            "details" => format!("Details is {}.", if view.details_open { "open" } else { "closed" }),
-            "guide" | "open" => format!("Pair a Phone shows {}.", if view.guide { "the Tailscale guide" } else { "the code" }),
+            "details" => {
+                format!("Details is {}.", if view.details_open { "open" } else { "closed" })
+            }
+            "guide" | "open" => format!(
+                "Pair a Phone shows {}.",
+                if view.guide { "the Tailscale guide" } else { "the code" }
+            ),
             "copy-command" => "The Tailscale command is on the clipboard.".to_owned(),
-            "guide-step" => "The button was pressed. The board has been asked; `pair network` shows the result.".to_owned(),
+            "guide-step" => {
+                "The button was pressed. The board has been asked; `pair network` shows the result."
+                    .to_owned()
+            }
             _ => "A new offer is being made for the next phone.".to_owned(),
         };
-        let result = json!({ "detailsOpen": view.details_open, "guide": view.guide, "copied": copied });
+        let result =
+            json!({ "detailsOpen": view.details_open, "guide": view.guide, "copied": copied });
         ok(request, said, result)
     }
 

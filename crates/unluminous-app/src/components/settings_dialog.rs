@@ -455,7 +455,8 @@ fn draw_the_page(
             (outcome, page.drawn.height)
         }
         Page::TasksBoard => {
-            let page = crate::components::board_page::show(ui, area, &mut state.board, context.board);
+            let page =
+                crate::components::board_page::show(ui, area, &mut state.board, context.board);
             let outcome = match page.ask {
                 Some(ask) => PageOutcome::TasksBoard(ask),
                 None => PageOutcome::Nothing,

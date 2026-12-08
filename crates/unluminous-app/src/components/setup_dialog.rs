@@ -23,9 +23,9 @@ use unluminous_cli::setup::State;
 use crate::app::setup::{Plan, Row};
 use crate::components::modal;
 use crate::components::phone_setup::{self, PhoneAsk, PhoneForm};
-use crate::services::board_setup::BoardFacts;
 use crate::components::realm::dialog;
 use crate::components::settings_kit::{self as kit, Column};
+use crate::services::board_setup::BoardFacts;
 
 /// The modal's id, which is what `modal move`, `modal size` and `modal zoom` name it by.
 pub const ID: &str = "unluminous-setup";
@@ -173,9 +173,15 @@ pub fn show(
 }
 
 /// The track that picks the group of steps.
+///
+/// The card has no title, and a card's layers are named after its title, so it is drawn in an id scope of its own:
+/// without one it shared its layers with the untitled card of steps under it, and on Windows the track drew no
+/// pills and left fragments of the other card's shadows where it should have been (`task-3331`).
 fn groups(ui: &mut egui::Ui, column: &mut Column, group: Group, outcome: &mut Outcome) {
-    kit::card(ui, column, "", None, |card| {
-        outcome.pick_group = group_track(card, group);
+    ui.push_id("setup-groups", |ui| {
+        kit::card(ui, column, "", None, |card| {
+            outcome.pick_group = group_track(card, group);
+        });
     });
 }
 

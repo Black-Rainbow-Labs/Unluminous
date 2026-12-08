@@ -711,7 +711,15 @@ impl Designer {
     /// Start a sync of the designs folder with the Tasks board when one is due. A window with no settings folder,
     /// which is a test's window, has no board to sync with.
     fn sync_with_the_board(&mut self) {
-        let Some(settings) = self.folder.as_deref().and_then(Path::parent).and_then(Path::parent).map(Path::to_path_buf) else { return };
+        let Some(settings) = self
+            .folder
+            .as_deref()
+            .and_then(Path::parent)
+            .and_then(Path::parent)
+            .map(Path::to_path_buf)
+        else {
+            return;
+        };
         let Some(project) = self.project.clone() else { return };
         let designs = self.config.folder.clone();
         self.board_sync.when_due(&settings, &project, &designs);

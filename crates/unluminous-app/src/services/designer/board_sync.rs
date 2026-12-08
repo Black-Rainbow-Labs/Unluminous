@@ -61,7 +61,12 @@ pub enum Step {
 /// @param remote - the board's hash, when the board has it
 /// @param copied - the hash this last copied, when it copied one
 /// @param local_newer - whether the file changed after the board's copy did
-pub fn decide(local: Option<&str>, remote: Option<&str>, copied: Option<&str>, local_newer: bool) -> Step {
+pub fn decide(
+    local: Option<&str>,
+    remote: Option<&str>,
+    copied: Option<&str>,
+    local_newer: bool,
+) -> Step {
     match (local, remote, copied) {
         (None, None, _) => Step::Forget,
         (Some(_), None, None) => Step::SendNew,
@@ -88,7 +93,8 @@ pub fn notes_text(notes: &Value) -> String {
     fn ordered(value: &Value) -> Value {
         match value {
             Value::Object(map) => {
-                let sorted: BTreeMap<&String, Value> = map.iter().map(|(key, value)| (key, ordered(value))).collect();
+                let sorted: BTreeMap<&String, Value> =
+                    map.iter().map(|(key, value)| (key, ordered(value))).collect();
                 Value::Object(sorted.into_iter().map(|(key, value)| (key.clone(), value)).collect())
             }
             Value::Array(items) => Value::Array(items.iter().map(ordered).collect()),
@@ -117,9 +123,19 @@ impl SyncState {
     /// The state in its file, or an empty one when there is none or it does not read.
     /// @param file - the state file
     fn read(file: &Path) -> Self {
-        let value: Value = std::fs::read_to_string(file).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or(Value::Null);
+        let value: Value = std::fs::read_to_string(file)
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or(Value::Null);
         let text = |name: &str| value[name].as_str().unwrap_or_default().to_owned();
-        let copied = value["copied"].as_object().map(|all| all.iter().filter_map(|(key, hash)| Some((key.clone(), hash.as_str()?.to_owned()))).collect()).unwrap_or_default();
+        let copied = value["copied"]
+            .as_object()
+            .map(|all| {
+                all.iter()
+                    .filter_map(|(key, hash)| Some((key.clone(), hash.as_str()?.to_owned())))
+                    .collect()
+            })
+            .unwrap_or_default();
         Self { board: text("board"), project: text("project"), copied }
     }
 
@@ -152,12 +168,22 @@ impl Place<'_> {
 /// @param client - the board
 /// @param folder - the project folder
 pub fn project_id_for(client: &TasksClient, folder: &Path) -> String {
-    let name = folder.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    let name =
+        folder.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
     let projects = client.agent_projects().unwrap_or_default();
     let canonical = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
     let dir = |project: &tasks_client::AgentProject| project.dir.clone().unwrap_or_default();
-    let same_folder = projects.iter().find(|project| std::fs::canonicalize(dir(project)).is_ok_and(|dir| dir == canonical));
-    let base = |dir: &str| dir.replace('\\', "/").trim_end_matches('/').rsplit('/').next().unwrap_or_default().to_owned();
+    let same_folder = projects
+        .iter()
+        .find(|project| std::fs::canonicalize(dir(project)).is_ok_and(|dir| dir == canonical));
+    let base = |dir: &str| {
+        dir.replace('\\', "/")
+            .trim_end_matches('/')
+            .rsplit('/')
+            .next()
+            .unwrap_or_default()
+            .to_owned()
+    };
     let same_name = || projects.iter().find(|project| base(&dir(project)) == name);
     same_folder.or_else(same_name).map_or(name, |project| project.id.clone())
 }
@@ -169,7 +195,11 @@ pub fn sync_once(client: &TasksClient, place: &Place<'_>) -> Result<SyncCounts, 
     let state_file = place.project.join(STATE_FILE);
     let mut state = SyncState::read(&state_file);
     if state.board != client.base_url() || state.project != place.id {
-        state = SyncState { board: client.base_url().to_owned(), project: place.id.to_owned(), copied: BTreeMap::new() };
+        state = SyncState {
+            board: client.base_url().to_owned(),
+            project: place.id.to_owned(),
+            copied: BTreeMap::new(),
+        };
     }
     let mut counts = SyncCounts::default();
     sync_designs(client, place, &mut state, &mut counts)?;
@@ -177,21 +207,28 @@ pub fn sync_once(client: &TasksClient, place: &Place<'_>) -> Result<SyncCounts, 
     sync_assets(client, place, &mut state, &mut counts)?;
     let text = state.text();
     if let Some(parent) = state_file.parent() {
-        std::fs::create_dir_all(parent).map_err(|why| format!("could not make {}: {why}", parent.display()))?;
+        std::fs::create_dir_all(parent)
+            .map_err(|why| format!("could not make {}: {why}", parent.display()))?;
     }
-    store::write_atomically(&state_file, text.as_bytes()).map_err(|why| format!("could not write {}: {why}", state_file.display()))?;
+    store::write_atomically(&state_file, text.as_bytes())
+        .map_err(|why| format!("could not write {}: {why}", state_file.display()))?;
     Ok(counts)
 }
 
 /// The board's designs in a project, by path.
 fn records(client: &TasksClient, id: &str) -> Result<BTreeMap<String, DesignRecord>, String> {
-    let listed = client.design_records(Some(id)).map_err(|why| format!("the board's designs could not be read: {why}"))?;
+    let listed = client
+        .design_records(Some(id))
+        .map_err(|why| format!("the board's designs could not be read: {why}"))?;
     Ok(listed.into_iter().map(|record| (record.path.clone(), record)).collect())
 }
 
 /// Whether a file changed after an ISO time.
 fn file_is_newer(file: &Path, iso: &str) -> bool {
-    let file_at = std::fs::metadata(file).ok().and_then(|meta| meta.modified().ok()).unwrap_or(SystemTime::UNIX_EPOCH);
+    let file_at = std::fs::metadata(file)
+        .ok()
+        .and_then(|meta| meta.modified().ok())
+        .unwrap_or(SystemTime::UNIX_EPOCH);
     let file_secs = file_at.duration_since(UNIX_EPOCH).map_or(0, |gap| gap.as_secs() as i64);
     file_secs > iso_seconds(iso)
 }
@@ -199,8 +236,13 @@ fn file_is_newer(file: &Path, iso: &str) -> bool {
 /// Seconds since 1970 from the board's UTC time, `2026-12-08T15:42:19.047Z`, or 0 when it does not read.
 /// @param iso - the time
 pub fn iso_seconds(iso: &str) -> i64 {
-    let number = |from: usize, to: usize| iso.get(from..to).and_then(|text| text.parse::<i64>().ok());
-    let (Some(year), Some(month), Some(day), Some(hour), Some(minute), Some(second)) = (number(0, 4), number(5, 7), number(8, 10), number(11, 13), number(14, 16), number(17, 19)) else { return 0 };
+    let number =
+        |from: usize, to: usize| iso.get(from..to).and_then(|text| text.parse::<i64>().ok());
+    let (Some(year), Some(month), Some(day), Some(hour), Some(minute), Some(second)) =
+        (number(0, 4), number(5, 7), number(8, 10), number(11, 13), number(14, 16), number(17, 19))
+    else {
+        return 0;
+    };
     // Days from 1970-01-01 to the date, by Howard Hinnant's days_from_civil.
     let year = if month <= 2 { year - 1 } else { year };
     let era = year.div_euclid(400);
@@ -217,9 +259,17 @@ fn file_hash(file: &Path) -> Option<String> {
 }
 
 /// Sync every design file with its record.
-fn sync_designs(client: &TasksClient, place: &Place<'_>, state: &mut SyncState, counts: &mut SyncCounts) -> Result<(), String> {
+fn sync_designs(
+    client: &TasksClient,
+    place: &Place<'_>,
+    state: &mut SyncState,
+    counts: &mut SyncCounts,
+) -> Result<(), String> {
     let remote = records(client, place.id)?;
-    let local: Vec<String> = library::list(place.project, place.designs).iter().map(|design| slashed(design.strip_prefix(place.designs).unwrap_or(design))).collect();
+    let local: Vec<String> = library::list(place.project, place.designs)
+        .iter()
+        .map(|design| slashed(design.strip_prefix(place.designs).unwrap_or(design)))
+        .collect();
     let all: BTreeSet<String> = local.into_iter().chain(remote.keys().cloned()).collect();
     for inside in all {
         let key = format!("design:{inside}");
@@ -227,7 +277,12 @@ fn sync_designs(client: &TasksClient, place: &Place<'_>, state: &mut SyncState, 
         let local = file_hash(&file);
         let record = remote.get(&inside);
         let newer = record.is_some_and(|record| file_is_newer(&file, &record.updated_at));
-        let step = decide(local.as_deref(), record.map(|record| record.body_hash.as_str()), state.copied.get(&key).map(String::as_str), newer);
+        let step = decide(
+            local.as_deref(),
+            record.map(|record| record.body_hash.as_str()),
+            state.copied.get(&key).map(String::as_str),
+            newer,
+        );
         let copied = apply_design(client, place, &inside, &file, record, step, counts)?;
         match copied.or(local) {
             Some(hash) if file.exists() => state.copied.insert(key, hash),
@@ -238,20 +293,43 @@ fn sync_designs(client: &TasksClient, place: &Place<'_>, state: &mut SyncState, 
 }
 
 /// Do one design's step. Answers the hash the file and the board now share, when it is not the file's own.
-fn apply_design(client: &TasksClient, place: &Place<'_>, inside: &str, file: &Path, record: Option<&DesignRecord>, step: Step, counts: &mut SyncCounts) -> Result<Option<String>, String> {
-    let read = || std::fs::read_to_string(file).map_err(|why| format!("could not read {}: {why}", file.display()));
-    let failed = |what: &str, why: tasks_client::ClientError| format!("{inside} could not be {what} the board: {why}");
+fn apply_design(
+    client: &TasksClient,
+    place: &Place<'_>,
+    inside: &str,
+    file: &Path,
+    record: Option<&DesignRecord>,
+    step: Step,
+    counts: &mut SyncCounts,
+) -> Result<Option<String>, String> {
+    let read = || {
+        std::fs::read_to_string(file)
+            .map_err(|why| format!("could not read {}: {why}", file.display()))
+    };
+    let failed = |what: &str, why: tasks_client::ClientError| {
+        format!("{inside} could not be {what} the board: {why}")
+    };
     match step {
         Step::Remember | Step::Forget => Ok(None),
         Step::SendNew => {
-            let body = DesignRecordCreate { project: place.id.into(), path: inside.into(), html: read()?, words: Some("made in Unluminous".into()), ..DesignRecordCreate::default() };
+            let body = DesignRecordCreate {
+                project: place.id.into(),
+                path: inside.into(),
+                html: read()?,
+                words: Some("made in Unluminous".into()),
+                ..DesignRecordCreate::default()
+            };
             client.create_design_record(&body).map_err(|why| failed("sent to", why))?;
             counts.designs_sent += 1;
             Ok(None)
         }
         Step::SendChange => {
             let id = record.map(|record| record.id).unwrap_or_default();
-            let change = DesignRecordChange { html: Some(read()?), words: Some("changed in Unluminous".into()), ..DesignRecordChange::default() };
+            let change = DesignRecordChange {
+                html: Some(read()?),
+                words: Some("changed in Unluminous".into()),
+                ..DesignRecordChange::default()
+            };
             client.save_design_record(id, &change).map_err(|why| failed("sent to", why))?;
             counts.designs_sent += 1;
             Ok(None)
@@ -260,9 +338,19 @@ fn apply_design(client: &TasksClient, place: &Place<'_>, inside: &str, file: &Pa
             let id = record.map(|record| record.id).unwrap_or_default();
             let board = client.design_record(id).map_err(|why| failed("read from", why))?;
             if step == Step::KeepFileThenWrite {
-                let kept = DesignRecordChange { html: Some(read()?), words: Some("the working copy in Unluminous before the board's newer revision".into()), ..DesignRecordChange::default() };
+                let kept = DesignRecordChange {
+                    html: Some(read()?),
+                    words: Some(
+                        "the working copy in Unluminous before the board's newer revision".into(),
+                    ),
+                    ..DesignRecordChange::default()
+                };
                 client.save_design_record(id, &kept).map_err(|why| failed("sent to", why))?;
-                let back = DesignRecordChange { html: board.html.clone(), words: Some("the board's newer revision".into()), ..DesignRecordChange::default() };
+                let back = DesignRecordChange {
+                    html: board.html.clone(),
+                    words: Some("the board's newer revision".into()),
+                    ..DesignRecordChange::default()
+                };
                 client.save_design_record(id, &back).map_err(|why| failed("sent to", why))?;
             }
             write_file(file, board.html.unwrap_or_default().as_bytes())?;
@@ -271,7 +359,10 @@ fn apply_design(client: &TasksClient, place: &Place<'_>, inside: &str, file: &Pa
         }
         Step::TrashFile => {
             trash(place.project, file)?;
-            trash(place.project, &place.project.join(library::comments_path(&place.designs.join(inside))))?;
+            trash(
+                place.project,
+                &place.project.join(library::comments_path(&place.designs.join(inside))),
+            )?;
             counts.designs_trashed += 1;
             Ok(None)
         }
@@ -279,24 +370,50 @@ fn apply_design(client: &TasksClient, place: &Place<'_>, inside: &str, file: &Pa
 }
 
 /// Sync each design's notes file with the board's notes.
-fn sync_notes(client: &TasksClient, place: &Place<'_>, state: &mut SyncState, counts: &mut SyncCounts) -> Result<(), String> {
+fn sync_notes(
+    client: &TasksClient,
+    place: &Place<'_>,
+    state: &mut SyncState,
+    counts: &mut SyncCounts,
+) -> Result<(), String> {
     for (inside, record) in records(client, place.id)? {
         let key = format!("notes:{inside}");
         let file = place.project.join(library::comments_path(&place.designs.join(&inside)));
-        let local_notes = std::fs::read_to_string(&file).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()).filter(|notes| !notes_are_empty(notes));
+        let local_notes = std::fs::read_to_string(&file)
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .filter(|notes| !notes_are_empty(notes));
         let local = local_notes.as_ref().map(|notes| hash(notes_text(notes).as_bytes()));
-        let file_name = Path::new(&inside).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-        let empty = hash(notes_text(&serde_json::json!({ "version": 1, "design": file_name, "next": 1, "notes": [] })).as_bytes());
+        let file_name = Path::new(&inside)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let empty = hash(
+            notes_text(
+                &serde_json::json!({ "version": 1, "design": file_name, "next": 1, "notes": [] }),
+            )
+            .as_bytes(),
+        );
         let remote = (record.notes_hash != empty).then(|| record.notes_hash.clone());
-        let step = decide(local.as_deref(), remote.as_deref(), state.copied.get(&key).map(String::as_str), file_is_newer(&file, &record.updated_at));
+        let step = decide(
+            local.as_deref(),
+            remote.as_deref(),
+            state.copied.get(&key).map(String::as_str),
+            file_is_newer(&file, &record.updated_at),
+        );
         match step {
             Step::SendNew | Step::SendChange => {
-                let change = DesignRecordChange { notes: local_notes, ..DesignRecordChange::default() };
-                client.save_design_record(record.id, &change).map_err(|why| format!("the notes on {inside} could not be sent to the board: {why}"))?;
+                let change =
+                    DesignRecordChange { notes: local_notes, ..DesignRecordChange::default() };
+                client.save_design_record(record.id, &change).map_err(|why| {
+                    format!("the notes on {inside} could not be sent to the board: {why}")
+                })?;
                 counts.notes_sent += 1;
             }
             Step::WriteFile | Step::KeepFileThenWrite => {
-                let board = client.design_record(record.id).map_err(|why| format!("the notes on {inside} could not be read from the board: {why}"))?;
+                let board = client.design_record(record.id).map_err(|why| {
+                    format!("the notes on {inside} could not be read from the board: {why}")
+                })?;
                 write_file(&file, notes_text(&board.notes.unwrap_or(Value::Null)).as_bytes())?;
                 counts.notes_written += 1;
             }
@@ -305,7 +422,9 @@ fn sync_notes(client: &TasksClient, place: &Place<'_>, state: &mut SyncState, co
         }
         match (step, remote, local) {
             (Step::TrashFile | Step::Forget, _, _) => state.copied.remove(&key),
-            (Step::WriteFile | Step::KeepFileThenWrite, Some(remote), _) => state.copied.insert(key, remote),
+            (Step::WriteFile | Step::KeepFileThenWrite, Some(remote), _) => {
+                state.copied.insert(key, remote)
+            }
             (_, _, Some(local)) => state.copied.insert(key, local),
             _ => state.copied.remove(&key),
         };
@@ -315,19 +434,35 @@ fn sync_notes(client: &TasksClient, place: &Place<'_>, state: &mut SyncState, co
 
 /// Sync the files under the designs folder that are not designs or notes with the board's assets. An asset is never
 /// deleted by a sync.
-fn sync_assets(client: &TasksClient, place: &Place<'_>, state: &mut SyncState, counts: &mut SyncCounts) -> Result<(), String> {
-    let assets = client.design_assets(place.id).map_err(|why| format!("the board's assets could not be read: {why}"))?;
-    let remote: BTreeMap<String, String> = assets.into_iter().map(|asset| (asset.path, asset.hash)).collect();
+fn sync_assets(
+    client: &TasksClient,
+    place: &Place<'_>,
+    state: &mut SyncState,
+    counts: &mut SyncCounts,
+) -> Result<(), String> {
+    let assets = client
+        .design_assets(place.id)
+        .map_err(|why| format!("the board's assets could not be read: {why}"))?;
+    let remote: BTreeMap<String, String> =
+        assets.into_iter().map(|asset| (asset.path, asset.hash)).collect();
     let root = library::designs_root(place.project, place.designs);
-    let all: BTreeSet<String> = asset_files(&root).into_iter().chain(remote.keys().cloned()).collect();
+    let all: BTreeSet<String> =
+        asset_files(&root).into_iter().chain(remote.keys().cloned()).collect();
     for inside in all {
         let key = format!("asset:{inside}");
         let file = root.join(&inside);
         let local = file_hash(&file);
-        match decide(local.as_deref(), remote.get(&inside).map(String::as_str), state.copied.get(&key).map(String::as_str), true) {
+        match decide(
+            local.as_deref(),
+            remote.get(&inside).map(String::as_str),
+            state.copied.get(&key).map(String::as_str),
+            true,
+        ) {
             Step::Remember => {}
             Step::WriteFile => {
-                let bytes = client.design_asset(place.id, &inside).map_err(|why| format!("{inside} could not be read from the board: {why}"))?;
+                let bytes = client
+                    .design_asset(place.id, &inside)
+                    .map_err(|why| format!("{inside} could not be read from the board: {why}"))?;
                 write_file(&file, &bytes)?;
                 counts.assets_written += 1;
             }
@@ -339,8 +474,11 @@ fn sync_assets(client: &TasksClient, place: &Place<'_>, state: &mut SyncState, c
                 if std::fs::metadata(&file).map_or(0, |meta| meta.len()) > LARGEST_ASSET {
                     continue;
                 }
-                let bytes = std::fs::read(&file).map_err(|why| format!("could not read {}: {why}", file.display()))?;
-                client.put_design_asset(place.id, &inside, &bytes).map_err(|why| format!("{inside} could not be sent to the board: {why}"))?;
+                let bytes = std::fs::read(&file)
+                    .map_err(|why| format!("could not read {}: {why}", file.display()))?;
+                client
+                    .put_design_asset(place.id, &inside, &bytes)
+                    .map_err(|why| format!("{inside} could not be sent to the board: {why}"))?;
                 counts.assets_sent += 1;
             }
         }
@@ -367,7 +505,10 @@ pub fn asset_files(root: &Path) -> Vec<String> {
                 Ok(kind) if kind.is_dir() && depth < 8 => look(root, &path, depth + 1, found),
                 Ok(kind) if kind.is_file() => {
                     let lower = name.to_lowercase();
-                    if !(lower.ends_with(".html") || lower.ends_with(".htm") || lower.ends_with(".comments.json")) {
+                    if !(lower.ends_with(".html")
+                        || lower.ends_with(".htm")
+                        || lower.ends_with(".comments.json"))
+                    {
                         found.push(slashed(path.strip_prefix(root).unwrap_or(&path)));
                     }
                 }
@@ -384,9 +525,11 @@ pub fn asset_files(root: &Path) -> Vec<String> {
 /// Write a file, making its folder first.
 fn write_file(file: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(parent) = file.parent() {
-        std::fs::create_dir_all(parent).map_err(|why| format!("could not make {}: {why}", parent.display()))?;
+        std::fs::create_dir_all(parent)
+            .map_err(|why| format!("could not make {}: {why}", parent.display()))?;
     }
-    store::write_atomically(file, bytes).map_err(|why| format!("could not write {}: {why}", file.display()))
+    store::write_atomically(file, bytes)
+        .map_err(|why| format!("could not write {}: {why}", file.display()))
 }
 
 /// Move a file into the project's trash, `.unluminous/designs/trash/<seconds>-<file name>`, when it is there.
@@ -398,9 +541,11 @@ fn trash(project: &Path, file: &Path) -> Result<(), String> {
     let seconds = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |gap| gap.as_secs());
     let to = project.join(".unluminous/designs/trash").join(format!("{seconds}-{name}"));
     if let Some(parent) = to.parent() {
-        std::fs::create_dir_all(parent).map_err(|why| format!("could not make {}: {why}", parent.display()))?;
+        std::fs::create_dir_all(parent)
+            .map_err(|why| format!("could not make {}: {why}", parent.display()))?;
     }
-    std::fs::rename(file, &to).map_err(|why| format!("could not move {} into the trash: {why}", file.display()))
+    std::fs::rename(file, &to)
+        .map_err(|why| format!("could not move {} into the trash: {why}", file.display()))
 }
 
 /// The Designer's sync with the board, run on a thread of its own so the window never waits for the network.
@@ -418,21 +563,28 @@ impl BoardSync {
     /// @param project - the project folder
     /// @param designs - the designs folder, relative to the project
     pub fn when_due(&mut self, settings: &Path, project: &Path, designs: &Path) {
-        if self.running.load(Ordering::SeqCst) || self.started.is_some_and(|at| at.elapsed() < SYNC_EVERY) {
+        if self.running.load(Ordering::SeqCst)
+            || self.started.is_some_and(|at| at.elapsed() < SYNC_EVERY)
+        {
             return;
         }
         self.started = Some(Instant::now());
         self.running.store(true, Ordering::SeqCst);
         let (running, last) = (self.running.clone(), self.last.clone());
-        let (settings, project, designs) = (settings.to_path_buf(), project.to_path_buf(), designs.to_path_buf());
+        let (settings, project, designs) =
+            (settings.to_path_buf(), project.to_path_buf(), designs.to_path_buf());
         std::thread::spawn(move || {
-            let answer = crate::services::agent_tasks::designs_board_client(&settings).and_then(|client| {
-                let id = project_id_for(&client, &project);
-                sync_once(&client, &Place { project: &project, designs: &designs, id: &id })
-            });
+            let answer =
+                crate::services::agent_tasks::designs_board_client(&settings).and_then(|client| {
+                    let id = project_id_for(&client, &project);
+                    sync_once(&client, &Place { project: &project, designs: &designs, id: &id })
+                });
             if let Ok(counts) = &answer {
                 if *counts != SyncCounts::default() {
-                    eprintln!("unluminous: designs synced with the board for {}: {counts:?}", project.display());
+                    eprintln!(
+                        "unluminous: designs synced with the board for {}: {counts:?}",
+                        project.display()
+                    );
                 }
             }
             *last.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(answer);

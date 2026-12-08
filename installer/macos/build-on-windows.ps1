@@ -113,6 +113,23 @@ $programs = @(
 
 $appleTargets = @('aarch64-apple-darwin', 'x86_64-apple-darwin')
 
+# `task-3331`. The Tasks board's two programs, which `installer/macos/build.sh` puts in Contents/MacOS beside the
+# editor (`task-3325`) so the "Phone and tablet" steps of Set Up Unluminous can register them with launchd. They
+# are built from the sibling checkout `agent-tasks-service`; a release cut on this PC would otherwise ship a
+# bundle whose setup dialog says the board is not part of this build. Empty when no checkout is found.
+$boardPrograms = @('tasks-api', 'pty-daemon')
+$boardRepo = @($env:AGENT_TASKS_SERVICE, (Join-Path $repo '..\agent-tasks-service')) |
+    Where-Object { $_ -and (Test-Path -LiteralPath (Join-Path $_ 'Cargo.toml')) } | Select-Object -First 1
+if (-not $boardRepo) {
+    # A ticket worktree is under the main checkout's .claude\worktrees, so the sibling is beside the main checkout.
+    $commonDir = & git -C $repo rev-parse --path-format=absolute --git-common-dir 2>$null
+    if ($LASTEXITCODE -eq 0 -and $commonDir) {
+        $candidate = Join-Path (Split-Path -Parent $commonDir) '..\agent-tasks-service'
+        if (Test-Path -LiteralPath (Join-Path $candidate 'Cargo.toml')) { $boardRepo = $candidate }
+    }
+}
+$boardBuilt = $false
+
 function Invoke-Rcodesign {
     <#
     .SYNOPSIS
@@ -344,6 +361,55 @@ function Wait-UntilCompiling {
     }
 }
 
+function Build-BoardForApple {
+    <#
+    .SYNOPSIS
+        Builds the Tasks board's two programs for both Apple architectures from agent-tasks-service.
+
+    .DESCRIPTION
+        `task-3331`. One architecture after the other, each into a target directory of its own beside the
+        editor's, because the board is a small build next to the editor and needs no SDK: it uses rustls with
+        ring and links no framework. Its output goes to `_agent_output/release-logs/zigbuild-board-<triple>.log`.
+    #>
+    $logs = Join-Path $repo '_agent_output\release-logs'
+    New-Item -ItemType Directory -Force -Path $logs | Out-Null
+    foreach ($target in $appleTargets) {
+        $log = Join-Path $logs "zigbuild-board-$target.log"
+        Write-Host "==> the Tasks board for $target, log $log"
+        $env:CARGO_TARGET_DIR = Get-AppleBoardTargetDir $target
+        # Room for the code signature load command, which a Mach-O linked by zig for x86-64 otherwise lacks;
+        # Start-AppleBuild says why.
+        $rustflags = "CARGO_TARGET_$($target.ToUpperInvariant().Replace('-', '_'))_RUSTFLAGS"
+        Set-Item -Path "Env:$rustflags" -Value '-C link-arg=-Wl,-headerpad_max_install_names'
+        $keptSdk = $env:SDKROOT
+        if ($sdkRoot) { $env:SDKROOT = $sdkRoot }
+        $keptPath = $env:PATH
+        $env:PATH = "$zigDir;$env:PATH"
+        try {
+            & $cargoZigbuild zigbuild --manifest-path (Join-Path $boardRepo 'Cargo.toml') --release --target $target `
+                -p tasks-api --bin tasks-api -p pty-daemon --bin pty-daemon *> $log
+            if ($LASTEXITCODE -ne 0) {
+                Get-Content -LiteralPath $log | Select-Object -Last 30 | ForEach-Object { Write-Host "  $_" }
+                throw "building the Tasks board for $target failed (log: $log)"
+            }
+        } finally {
+            $env:PATH = $keptPath
+            Remove-Item Env:CARGO_TARGET_DIR -ErrorAction SilentlyContinue
+            Remove-Item "Env:$rustflags" -ErrorAction SilentlyContinue
+            $env:SDKROOT = $keptSdk
+        }
+    }
+}
+
+function Get-AppleBoardTargetDir {
+    <#
+    .SYNOPSIS
+        The target directory the Tasks board builds into for one Apple architecture.
+    #>
+    param([string] $Target)
+    return (Join-Path (Get-CargoTargetDir) "mac-board-$Target")
+}
+
 function New-UniversalBinary {
     <#
     .SYNOPSIS
@@ -360,10 +426,16 @@ function New-UniversalBinary {
 
     .PARAMETER Into
         The directory to write it to.
-    #>
-    param([string] $Name, [string] $Into)
 
-    $slices = $appleTargets | ForEach-Object { Join-Path (Get-AppleTargetDir $_) "$_/release/$Name" }
+    .PARAMETER Board
+        The program is one of the Tasks board's, built by Build-BoardForApple.
+    #>
+    param([string] $Name, [string] $Into, [switch] $Board)
+
+    $slices = $appleTargets | ForEach-Object {
+        $dir = if ($Board) { Get-AppleBoardTargetDir $_ } else { Get-AppleTargetDir $_ }
+        Join-Path $dir "$_/release/$Name"
+    }
     foreach ($slice in $slices) {
         if (-not (Test-Path -LiteralPath $slice)) { throw "the build did not produce $slice" }
     }
@@ -407,6 +479,11 @@ function New-AppBundle {
 
     foreach ($program in $programs) {
         New-UniversalBinary -Name $program.Bin -Into $macos | Out-Null
+    }
+    if ($boardBuilt) {
+        foreach ($name in $boardPrograms) {
+            New-UniversalBinary -Name $name -Into $macos -Board | Out-Null
+        }
     }
 
     Copy-Item -LiteralPath (Join-Path $repo 'installer/icon/unluminous.icns') `
@@ -577,6 +654,15 @@ function Invoke-BundleSigning {
             '--binary-identifier', 'unluminous-cli', '--code-signature-flags', 'runtime',
             '--entitlements-xml-file', $entitlements,
             (Join-Path $app 'Contents/MacOS/unluminous-cli')))
+    # `task-3331`. The Tasks board's programs are nested Mach-O files too, signed with the same entitlements
+    # `build.sh` gives them.
+    $board = if ($boardBuilt) { $boardPrograms } else { @() }
+    foreach ($name in $board) {
+        Invoke-Rcodesign -Quiet -Arguments (@('sign') + $Session.Arguments + @(
+                '--binary-identifier', $name, '--code-signature-flags', 'runtime',
+                '--entitlements-xml-file', $entitlements,
+                (Join-Path $app "Contents/MacOS/$name")))
+    }
     Invoke-Rcodesign -Quiet -Arguments (@('sign') + $Session.Arguments + @(
             '--code-signature-flags', 'runtime', '--entitlements-xml-file', $entitlements, $app))
 
@@ -600,6 +686,9 @@ function Invoke-BundleSigning {
     # binary is verified rather than the directory holding them.
     foreach ($program in $programs) {
         Invoke-Rcodesign -Quiet -Arguments @('verify', (Join-Path $app "Contents/MacOS/$($program.Bin)"))
+    }
+    foreach ($name in $board) {
+        Invoke-Rcodesign -Quiet -Arguments @('verify', (Join-Path $app "Contents/MacOS/$name"))
     }
     Invoke-Rcodesign -Quiet -Arguments @('verify', (Join-Path $app 'Contents/Frameworks/libonnxruntime.dylib'))
 }
@@ -802,6 +891,17 @@ if ($sdkRoot) { Write-Host "  SDK: $sdkRoot" }
 
 if (-not $SkipBuild) {
     Build-AppleTargets -Targets $appleTargets -SdkRoot $sdkRoot
+}
+if (-not $CliOnly) {
+    if (-not $boardRepo) {
+        Write-Warning 'The Tasks board was not built: no agent-tasks-service checkout was found beside this repository. The bundle is built without it.'
+    } elseif (-not $SkipBuild) {
+        Build-BoardForApple
+        $boardBuilt = $true
+    } else {
+        # With -SkipBuild the board is shipped when an earlier run left both architectures of both programs.
+        $boardBuilt = -not ($appleTargets | Where-Object { $t = $_; $boardPrograms | Where-Object { -not (Test-Path -LiteralPath (Join-Path (Get-AppleBoardTargetDir $t) "$t/release/$_")) } })
+    }
 }
 
 # `task-2306`. The speech model and the universal ONNX Runtime library the bundle ships, fetched once a

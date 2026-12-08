@@ -315,11 +315,48 @@ $ConptyDir = Join-Path $env:LOCALAPPDATA 'Unluminous\package\conpty-windows'
 & pwsh -NoProfile -File (Join-Path $Repo 'tools\fetch-conpty.ps1') -Destination $ConptyDir
 if ($LASTEXITCODE -ne 0) { throw 'Fetching the pseudoconsole failed.' }
 
+# `task-3331`. The Tasks board: `tasks-api.exe` and `pty-daemon.exe` ship beside unluminous.exe, so the "Phone and
+# tablet" steps of Set Up Unluminous can register the board as a scheduled task that runs them from the install
+# folder (`services::board_service`), as `installer/macos/build.sh` does for the Mac. They are built from the
+# sibling checkout `agent-tasks-service`, into a target folder of their own in the local application data:
+# `agent-tasks-service\target\release\tasks-api.exe` is the program a board run by the Service Manager may be
+# running, and Windows cannot replace a running program. When no checkout is found the installer is built
+# without them and Set Up Unluminous says the board is not part of this build.
+Write-Step 'Building tasks-api.exe and pty-daemon.exe for the Tasks board'
+$BoardDir = $null
+$boardCandidates = @($env:AGENT_TASKS_SERVICE, (Join-Path $Repo '..\agent-tasks-service'))
+# A ticket worktree is under the main checkout's .claude\worktrees, so the sibling is beside the main checkout.
+$commonDir = & git -C $Repo rev-parse --path-format=absolute --git-common-dir 2>$null
+if ($LASTEXITCODE -eq 0 -and $commonDir) { $boardCandidates += (Join-Path (Split-Path -Parent $commonDir) '..\agent-tasks-service') }
+$boardRepo = $boardCandidates | Where-Object { $_ -and (Test-Path (Join-Path $_ 'Cargo.toml')) } | Select-Object -First 1
+if ($boardRepo) {
+    $boardRepo = (Resolve-Path $boardRepo).Path
+    $boardTarget = Join-Path $env:LOCALAPPDATA 'Unluminous\package\board-target'
+    $keptCc = $env:CC; $keptCxx = $env:CXX
+    if ($env:CC -and -not $env:INCLUDE) { $env:CC = $null; $env:CXX = $null }
+    try {
+        & cargo build --release --manifest-path (Join-Path $boardRepo 'Cargo.toml') --target-dir $boardTarget -p tasks-api --bin tasks-api -p pty-daemon --bin pty-daemon
+        if ($LASTEXITCODE -ne 0) { throw "Building the Tasks board from $boardRepo failed." }
+    } finally {
+        $env:CC = $keptCc
+        $env:CXX = $keptCxx
+    }
+    $BoardDir = Join-Path $boardTarget 'release'
+    foreach ($program in @('tasks-api.exe', 'pty-daemon.exe')) {
+        if (-not (Test-Path (Join-Path $BoardDir $program))) { throw "The Tasks board build has no $program in $BoardDir." }
+    }
+    Write-Host "  from $boardRepo"
+} else {
+    Write-Warning 'The Tasks board was not built: no agent-tasks-service checkout was found beside this repository.'
+    Write-Warning 'Clone it beside this repository, or set AGENT_TASKS_SERVICE to its folder. The installer is built without the board.'
+}
+
 # **The binaries first, then the installer.** An installer is signed as one file, and what it holds
 # is signed separately or not at all -- so a person who runs `unluminous.exe` from the install folder
 # would meet the warning the signed installer just took away.
 Write-Step 'Signing'
 Add-Signature @($exe, $cli)
+if ($BoardDir) { Add-Signature @((Join-Path $BoardDir 'tasks-api.exe'), (Join-Path $BoardDir 'pty-daemon.exe')) }
 
 Write-Step 'Compiling the installer'
 New-Item -ItemType Directory -Force -Path $Dist | Out-Null
@@ -330,6 +367,7 @@ $compilerArguments = @(
     "/DConptyDir=$ConptyDir",
     "/DOutputDir=$Dist"
 )
+if ($BoardDir) { $compilerArguments += "/DBoardDir=$BoardDir" }
 $uninstallerSigning = Get-UninstallerSignCommand
 if ($uninstallerSigning) {
     # `/S<name>=<command>` is how Inno is given a signing program, and `/DSignCommand` is what turns

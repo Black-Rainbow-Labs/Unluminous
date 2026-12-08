@@ -23,6 +23,10 @@
 ; PATH task below puts both of them on the path together.
 #define CliName        "unluminous-cli.exe"
 #define ProgId         "Unluminous.Document"
+; `task-3331`. The Tasks board's scheduled task and firewall rule, by the names `services::board_service` gives
+; them (`TASK_NAME` and `RULE_NAME`). Change both places together.
+#define BoardTask      "\Unluminous\Tasks board"
+#define BoardRule      "Unluminous Tasks board (phones)"
 
 ; Both of these are passed in by build.ps1. The fallbacks are here so that the script can be compiled
 ; by hand, from this folder, after a `cargo build --release`.
@@ -142,6 +146,13 @@ Source: "{#VoiceDir}\runtime\onnxruntime.dll"; DestDir: "{app}\voice\runtime"; F
 ; into Windows removes. `termoil-pty` loads conpty.dll from the folder unluminous.exe is in.
 Source: "{#ConptyDir}\conpty.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#ConptyDir}\OpenConsole.exe"; DestDir: "{app}"; Flags: ignoreversion
+; `task-3331`. The Tasks board, which the "Phone and tablet" steps of Set Up Unluminous register as a scheduled
+; task running `unluminous.exe --board-service`, which starts these two from this folder. build.ps1 passes
+; BoardDir when it built them from agent-tasks-service; without it the installer has no board.
+#ifdef BoardDir
+Source: "{#BoardDir}\tasks-api.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#BoardDir}\pty-daemon.exe"; DestDir: "{app}"; Flags: ignoreversion
+#endif
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#ExeName}"
@@ -224,12 +235,22 @@ Filename: "{app}\{#ExeName}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flag
 Type: filesandordirs; Name: "{localappdata}\Unluminous\voice"
 ; `task-2295`. Copies of `unluminous-cli` that setup moved aside because an agent's server was running them.
 Type: files; Name: "{app}\{#CliName}.*.old"
+; `task-3331`. And of the Tasks board's two programs.
+Type: files; Name: "{app}\tasks-api.exe.*.old"
+Type: files; Name: "{app}\pty-daemon.exe.*.old"
 
 [UninstallRun]
 ; Take Unluminous out of every agent `setup` connected, so no agent is left starting a program that is
 ; not there. Only an entry that starts this install's `unluminous-cli` is taken out. It runs before the
 ; files go, because it is that program that does it.
 Filename: "{app}\{#CliName}"; Parameters: "setup --remove --no-path"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveAgentEntries"
+; `task-3331`. Stop the Tasks board's scheduled task, which ends `tasks-api.exe` and `pty-daemon.exe` with it,
+; and take the task out, so nothing starts a program that is not there at the next sign in. The board's data in
+; %LOCALAPPDATA%\Unluminous\board, its accounts and tickets, is left, as the settings are.
+Filename: "{sys}\schtasks.exe"; Parameters: "/End /TN ""{#BoardTask}"""; Flags: runhidden waituntilterminated; RunOnceId: "EndBoardTask"
+Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN ""{#BoardTask}"" /F"; Flags: runhidden waituntilterminated; RunOnceId: "DeleteBoardTask"
+; The firewall rule needs an administrator to take out, which only an install for all users has.
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""{#BoardRule}"""; Flags: runhidden waituntilterminated; RunOnceId: "DeleteBoardRule"; Check: IsAdminInstallMode
 
 [Code]
 { The PATH entry.
@@ -343,7 +364,8 @@ procedure DeleteOldCommandLines(const Folder: String);
 var
   Found: TFindRec;
 begin
-  if FindFirst(Folder + '\{#CliName}.*.old', Found) then
+  // Every program moved aside: the command line, and since `task-3331` the Tasks board's two programs.
+  if FindFirst(Folder + '\*.exe.*.old', Found) then
   try
     repeat
       DeleteFile(Folder + '\' + Found.Name);
@@ -353,30 +375,71 @@ begin
   end;
 end;
 
+procedure MoveAsideIfRunning(const Path: String);
+var
+  Aside: String;
+begin
+  if FileExists(Path) and not DeleteFile(Path) then
+  begin
+    Aside := Path + '.' + GetDateTimeString('yyyymmddhhnnss', #0, #0) + '.old';
+    if RenameFile(Path, Aside) then
+      Log('Moved the running ' + Path + ' to ' + Aside)
+    else
+      Log('Could not move ' + Path + ' out of the way; the Restart Manager will be asked to close it');
+  end;
+end;
+
+{ The Tasks board's scheduled task, stopped for the length of an upgrade.
+
+  `task-3331`. The task runs `unluminous.exe --board-service`, which has no window, so the Restart Manager
+  cannot close it and the new `unluminous.exe` could not be written over it. Ending the task ends the launcher,
+  and its job object ends `tasks-api.exe` and `pty-daemon.exe` with it. A computer with no such task answers
+  an error that does not matter. The task is started again once the new files are in, so the board runs the new
+  version without waiting for the next sign in. }
+var
+  BoardTaskWasEnded: Boolean;
+
+procedure EndTheBoardTask();
+var
+  Code: Integer;
+begin
+  BoardTaskWasEnded := Exec(ExpandConstant('{sys}\schtasks.exe'), '/End /TN "{#BoardTask}"', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
+  if BoardTaskWasEnded then
+  begin
+    Log('Ended the Tasks board scheduled task for the upgrade');
+    // The launcher's job object ends the board's programs as the launcher ends; give them a moment to go.
+    Sleep(1500);
+  end;
+end;
+
+procedure StartTheBoardTaskAgain();
+var
+  Code: Integer;
+begin
+  if BoardTaskWasEnded then
+    Exec(ExpandConstant('{sys}\schtasks.exe'), '/Run /TN "{#BoardTask}"', '', SW_HIDE, ewNoWait, Code);
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Folder: String;
-  Cli: String;
-  Aside: String;
 begin
   Result := '';
   Folder := ExpandConstant('{app}');
   DeleteOldCommandLines(Folder);
-  Cli := Folder + '\{#CliName}';
-  if FileExists(Cli) and not DeleteFile(Cli) then
-  begin
-    Aside := Cli + '.' + GetDateTimeString('yyyymmddhhnnss', #0, #0) + '.old';
-    if RenameFile(Cli, Aside) then
-      Log('Moved the running ' + Cli + ' to ' + Aside)
-    else
-      Log('Could not move ' + Cli + ' out of the way; the Restart Manager will be asked to close it');
-  end;
+  MoveAsideIfRunning(Folder + '\{#CliName}');
+  EndTheBoardTask();
+  // Anything still holding the board's programs, such as one started by hand, keeps running its old copy.
+  MoveAsideIfRunning(Folder + '\tasks-api.exe');
+  MoveAsideIfRunning(Folder + '\pty-daemon.exe');
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if (CurStep = ssPostInstall) and WizardIsTaskSelected('addtopath') then
     AddApplicationToPath();
+  if CurStep = ssPostInstall then
+    StartTheBoardTaskAgain();
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);

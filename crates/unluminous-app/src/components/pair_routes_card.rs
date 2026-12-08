@@ -14,9 +14,7 @@ use crate::components::pair_dialog::{
 };
 use crate::components::settings_kit::{self as kit, Column};
 use crate::services::pairing::{self as pairing, Device, PairingState};
-use crate::services::pairing_routes::{
-    self as routes, Inputs, RouteLine, RouteState, GuideButton,
-};
+use crate::services::pairing_routes::{self as routes, GuideButton, Inputs, RouteLine, RouteState};
 
 /// The row height of one route.
 const ROUTE_ROW: f32 = 54.0;
@@ -60,7 +58,8 @@ pub(crate) fn announce(rux: &mut Rux<'_>, rect: Rect, said: &str) {
     let id = rux.ui.id().with(("pair-said", said, rect.min.y.to_bits(), rect.min.x.to_bits()));
     let response = rux.ui.interact(rect, id, Sense::hover());
     let named = said.to_owned();
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, named.clone()));
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, named.clone()));
 }
 
 /// The line that says what the phone will be able to do, green for home and away and amber for home only.
@@ -78,7 +77,11 @@ fn readiness_card(ui: &mut egui::Ui, column: &mut Column, state: &PairingState) 
             let height = galley.size().y;
             let at = Pos2::new(column.left + 20.0, column.pen);
             rux.painter().galley(at, galley, tint);
-            announce(rux, Rect::from_min_size(at, Vec2::new(column.width() - 20.0, height)), &ready.lead);
+            announce(
+                rux,
+                Rect::from_min_size(at, Vec2::new(column.width() - 20.0, height)),
+                &ready.lead,
+            );
             let mut pen = column.pen + height;
             if let Some(detail) = &ready.detail {
                 let at = Pos2::new(column.left + 20.0, pen + 4.0);
@@ -109,7 +112,11 @@ fn route_row(rux: &mut Rux<'_>, rect: Rect, line: &RouteLine) {
     let galley = rux.elided(Style::sans(12.0), &line.sentence, theme.ink.i500, room);
     rux.painter().galley(Pos2::new(rect.left(), rect.top() + 28.0), galley, theme.ink.i500);
     let said = format!("{}: {} ({})", line.route.label(), line.sentence, line.state.label());
-    announce(rux, Rect::from_min_max(rect.min, Pos2::new(rect.right(), rect.bottom() - 4.0)), &said);
+    announce(
+        rux,
+        Rect::from_min_max(rect.min, Pos2::new(rect.right(), rect.bottom() - 4.0)),
+        &said,
+    );
 }
 
 /// The chip at the right end of a row, in the color of the state. Answers its rectangle.
@@ -134,7 +141,12 @@ fn chip(rux: &mut Rux<'_>, row: Rect, state: RouteState) -> Rect {
 }
 
 /// `Details`: a row that opens and closes the addresses, this computer's own test and the switch.
-fn details_card(ui: &mut egui::Ui, column: &mut Column, showing: &Showing<'_>, outcome: &mut Outcome) {
+fn details_card(
+    ui: &mut egui::Ui,
+    column: &mut Column,
+    showing: &Showing<'_>,
+    outcome: &mut Outcome,
+) {
     let state = showing.state;
     let open = showing.view.details_open;
     let mut switch_rect = None;
@@ -148,7 +160,8 @@ fn details_card(ui: &mut egui::Ui, column: &mut Column, showing: &Showing<'_>, o
                 Pos2::new(rect.right() - width, rect.top()),
                 Vec2::new(width, kit::BUTTON),
             );
-            let galley = rux.elided(Style::sans(12.0), said, theme.ink.i500, rect.width() - width - 14.0);
+            let galley =
+                rux.elided(Style::sans(12.0), said, theme.ink.i500, rect.width() - width - 14.0);
             let at = Pos2::new(rect.left(), rect.center().y - galley.size().y / 2.0);
             rux.painter().galley(at, galley, theme.ink.i500);
             if kit::button_named(rux, button, label, "Details", kit::Kind::Chip) {
@@ -170,13 +183,15 @@ fn guide_row_card(ui: &mut egui::Ui, column: &mut Column, outcome: &mut Outcome)
     kit::card(ui, column, "Tailscale guide for this computer", None, |card| {
         card.custom(kit::BUTTON, |rux, rect| {
             let theme = rux.theme();
-            let said = "Steps to install, sign in and pass the board's port through, checked as you go";
+            let said =
+                "Steps to install, sign in and pass the board's port through, checked as you go";
             let width = kit::button_width(rux, "Open the guide", false);
             let button = Rect::from_min_size(
                 Pos2::new(rect.right() - width, rect.top()),
                 Vec2::new(width, kit::BUTTON),
             );
-            let galley = rux.elided(Style::sans(12.0), said, theme.ink.i500, rect.width() - width - 14.0);
+            let galley =
+                rux.elided(Style::sans(12.0), said, theme.ink.i500, rect.width() - width - 14.0);
             let at = Pos2::new(rect.left(), rect.center().y - galley.size().y / 2.0);
             rux.painter().galley(at, galley, theme.ink.i500);
             let name = "Tailscale guide for this computer";
@@ -202,7 +217,8 @@ pub(crate) fn confirmed_cards(
 ) {
     let device = state.paired_device().cloned().unwrap_or_default();
     phone_test_card(ui, column, state, &device);
-    let report = state.network.as_ref().map(|network| network.tailscale.clone()).unwrap_or_default();
+    let report =
+        state.network.as_ref().map(|network| network.tailscale.clone()).unwrap_or_default();
     let results = device.last_test.as_ref().map(|test| test.results.clone()).unwrap_or_default();
     if routes::needs_the_serve_fix(&report, &results) {
         fix_card(ui, column, state, &report, outcome);
@@ -313,11 +329,19 @@ fn fix_card(
             }
             let mut pen = y + kit::BUTTON;
             if let Some(output) = &output {
-                pen = said_block(rux, Pos2::new(column.left, pen + 8.0), column.width(), output, Ink::Quiet);
+                pen = said_block(
+                    rux,
+                    Pos2::new(column.left, pen + 8.0),
+                    column.width(),
+                    output,
+                    Ink::Quiet,
+                );
             }
             ((), pen)
         });
-        card.help("The phone tests again as soon as the fix is done, and its guide moves on by itself.");
+        card.help(
+            "The phone tests again as soon as the fix is done, and its guide moves on by itself.",
+        );
     });
 }
 

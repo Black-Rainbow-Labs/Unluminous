@@ -30,8 +30,8 @@ mod supervisor;
 mod terminal;
 
 pub use board_store::BoardStore;
-pub use service::designs_board_client;
 pub use configuration::{BoardSource, Configuration, View};
+pub use service::designs_board_client;
 pub use supervisor::{default_skill, SkillEditor, SkillLayout, SupervisorView, DEFAULT_SKILL};
 pub use terminal::TicketTerminal;
 use terminal::{AGENT_SESSION_MARKERS, PROMPT_CEILING};

@@ -221,10 +221,9 @@ fn running_tailscale(report: &Tailscale, has_a_phone: bool) -> (String, RouteSta
     }
     match has_a_phone {
         true => (format!("Connected as {name} · a phone is on the tailnet"), RouteState::Ready),
-        false => (
-            format!("Connected as {name} · no phone on the tailnet yet"),
-            RouteState::Waiting,
-        ),
+        false => {
+            (format!("Connected as {name} · no phone on the tailnet yet"), RouteState::Waiting)
+        }
     }
 }
 
@@ -386,7 +385,9 @@ fn result_of(route: Route, probes: &[&Probe]) -> Option<RouteResult> {
     if probes.is_empty() {
         return None;
     }
-    if let Some(best) = probes.iter().filter(|probe| probe.ok).min_by_key(|p| p.ms.unwrap_or(u64::MAX)) {
+    if let Some(best) =
+        probes.iter().filter(|probe| probe.ok).min_by_key(|p| p.ms.unwrap_or(u64::MAX))
+    {
         return Some(RouteResult { route, ok: true, text: best.sentence_short() });
     }
     Some(RouteResult { route, ok: false, text: failure_text(route, probes[0]) })
@@ -593,11 +594,25 @@ mod tests {
     }
 
     fn inputs<'a>(network: &'a Network, devices: &'a [Device], hosts: &'a [String]) -> Inputs<'a> {
-        Inputs { network: Some(network), listen: Some(Listen::All), tests: &[], devices, public_hosts: hosts }
+        Inputs {
+            network: Some(network),
+            listen: Some(Listen::All),
+            tests: &[],
+            devices,
+            public_hosts: hosts,
+        }
     }
 
     fn probe(kind: &str, ok: bool, reason: &str) -> Probe {
-        Probe { kind: kind.into(), host: "x".into(), port: 8196, ok, ms: ok.then_some(12), reason: reason.into(), ..Probe::default() }
+        Probe {
+            kind: kind.into(),
+            host: "x".into(),
+            port: 8196,
+            ok,
+            ms: ok.then_some(12),
+            reason: reason.into(),
+            ..Probe::default()
+        }
     }
 
     fn device_with(results: Vec<Probe>) -> Device {
@@ -646,7 +661,10 @@ mod tests {
     #[test]
     fn a_phone_on_the_tailnet_or_a_passing_phone_test_makes_it_home_and_away() {
         let online = network(TailscaleState::Running, true, Some(true));
-        assert_eq!(readiness(&inputs(&online, &[], &[])).lead, "The phone will work at home and away");
+        assert_eq!(
+            readiness(&inputs(&online, &[], &[])).lead,
+            "The phone will work at home and away"
+        );
         let none = network(TailscaleState::Running, true, None);
         let proved = [device_with(vec![probe("tailscale-ip", true, "ok")])];
         let ready = readiness(&inputs(&none, &proved, &[]));
@@ -676,7 +694,10 @@ mod tests {
         let net = network(TailscaleState::NotInstalled, false, None);
         let hosts = vec!["tasks.example.com".to_owned()];
         let line = &route_lines(&inputs(&net, &[], &hosts))[2];
-        assert_eq!((line.state, line.sentence.as_str()), (RouteState::Ready, "tasks.example.com · password sign in"));
+        assert_eq!(
+            (line.state, line.sentence.as_str()),
+            (RouteState::Ready, "tasks.example.com · password sign in")
+        );
         assert_eq!(route_lines(&inputs(&net, &[], &[]))[2].state, RouteState::NotSetUp);
     }
 
@@ -690,7 +711,10 @@ mod tests {
         ];
         let grouped = route_results(&results);
         assert_eq!(grouped.len(), 2);
-        assert_eq!((grouped[0].route, grouped[0].ok, grouped[0].text.as_str()), (Route::HomeWifi, true, "12 ms"));
+        assert_eq!(
+            (grouped[0].route, grouped[0].ok, grouped[0].text.as_str()),
+            (Route::HomeWifi, true, "12 ms")
+        );
         assert_eq!(grouped[1].text, "Phone is on the tailnet; port 8196 refused");
     }
 
@@ -712,7 +736,8 @@ mod tests {
     #[test]
     fn a_chip_says_what_failed_in_words_for_the_phone_it_is_about() {
         let ipad = Device { model: "iPad14,6".into(), ..Device::default() };
-        let failed = RouteResult { route: Route::Tailscale, ok: false, text: "name-not-found".into() };
+        let failed =
+            RouteResult { route: Route::Tailscale, ok: false, text: "name-not-found".into() };
         assert_eq!(chip_text(&ipad, &failed), "\u{2717} Tailscale not on the iPad");
         let passed = RouteResult { route: Route::HomeWifi, ok: true, text: "9 ms".into() };
         assert_eq!(chip_text(&ipad, &passed), "\u{2713} Home Wi-Fi");
@@ -723,7 +748,10 @@ mod tests {
         let away = network(TailscaleState::Running, true, Some(true));
         let said = summary(&inputs(&away, &[], &["tasks.example.com".to_owned()]));
         assert_eq!(said.title, "Phones can reach this computer at home and away");
-        assert_eq!(said.detail, "Home Wi-Fi and Tailscale are ready. The internet board is ready for password sign in.");
+        assert_eq!(
+            said.detail,
+            "Home Wi-Fi and Tailscale are ready. The internet board is ready for password sign in."
+        );
         let home = network(TailscaleState::NotInstalled, false, None);
         let said = summary(&inputs(&home, &[], &[]));
         assert_eq!(said.title, "Phones can reach this computer at home only");
@@ -742,10 +770,12 @@ mod tests {
         assert!(steps.iter().all(|s| s.done && s.button.is_none()));
         assert_eq!(steps[1].detail, "Connected as pc.tail1234.ts.net (100.75.142.76)");
         assert_eq!(steps[2].detail, "tailscale serve is running for port 8196");
-        let missing = guide_steps(&network(TailscaleState::NotInstalled, false, None).tailscale, 8196);
+        let missing =
+            guide_steps(&network(TailscaleState::NotInstalled, false, None).tailscale, 8196);
         assert_eq!(missing[0].button, Some(GuideButton::Download));
         assert_eq!(missing[1].button, None);
-        let stopped = guide_steps(&network(TailscaleState::NeedsLogin, false, None).tailscale, 8196);
+        let stopped =
+            guide_steps(&network(TailscaleState::NeedsLogin, false, None).tailscale, 8196);
         assert_eq!(stopped[1].button, Some(GuideButton::CheckAgain));
     }
 }

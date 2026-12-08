@@ -19,7 +19,7 @@ use egui_kittest::Harness;
 use serde_json::json;
 use unluminous_app::app::actions::Action;
 use unluminous_app::components::setup_dialog::Group;
-use unluminous_app::services::board_setup::{Away, Outside, Step};
+use unluminous_app::services::board_setup::{Away, Firewall, Outside, Step};
 use unluminous_app::services::pairing::Source;
 use unluminous_app::settings::Page;
 use unluminous_app::UnluminousApp;
@@ -27,7 +27,8 @@ use unluminous_app::UnluminousApp;
 /// Write a picture of the window to `_agent_output/task-3325/<name>.png`.
 fn save(harness: &mut Harness<'static, UnluminousApp>, name: &str) {
     steady(harness);
-    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../_agent_output/task-3325");
+    let folder =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../_agent_output/task-3325");
     std::fs::create_dir_all(&folder).expect("the picture folder");
     let image = harness.render().expect("the window renders");
     image.save(folder.join(format!("{name}.png"))).expect("the picture is written");
@@ -81,7 +82,10 @@ fn open_at(harness: &mut Harness<'static, UnluminousApp>, step: Step) {
     steady(harness);
     wait_until(harness, "the board's answers", |app| {
         let facts = &app.board_setup.facts;
-        facts.asked && facts.accounts.is_some() && app.pairing.network.is_some() && app.pairing.status.is_some()
+        facts.asked
+            && facts.accounts.is_some()
+            && app.pairing.network.is_some()
+            && app.pairing.status.is_some()
     });
     harness.state_mut().board_setup.form.step = step;
     steady(harness);
@@ -101,7 +105,8 @@ fn s1_a_running_board_shows_every_row_done() {
 #[test]
 fn s1_a_board_that_is_not_running_offers_to_start_it_and_a_press_changes_nothing_here() {
     let mut harness = harness("");
-    let nowhere = std::env::temp_dir().join(format!("unluminous-no-board-s1-{}.conf", std::process::id()));
+    let nowhere =
+        std::env::temp_dir().join(format!("unluminous-no-board-s1-{}.conf", std::process::id()));
     harness.state_mut().pairing.use_source(Source { folder: None, file: Some(nowhere) });
     harness.state_mut().open_the_phone_setup(Some(Step::Board));
     wait_until(&mut harness, "the missing board", |app| app.board_setup.facts.asked);
@@ -129,7 +134,9 @@ fn s2_the_account_form_sends_the_first_account_as_the_owner_and_then_says_who_is
     steady(&mut harness);
     save(&mut harness, "s2-account-form");
     harness.get_by_label("Make Account").click();
-    wait_until(&mut harness, "the account request", |_| !board.requests("POST", "/auth/users").is_empty());
+    wait_until(&mut harness, "the account request", |_| {
+        !board.requests("POST", "/auth/users").is_empty()
+    });
     let sent = &board.requests("POST", "/auth/users")[0];
     assert_eq!(sent.header("x-skip-token"), Some(TOKEN));
     let body: serde_json::Value = serde_json::from_str(&sent.body).expect("a JSON body");
@@ -153,17 +160,38 @@ fn s3_the_reachable_switch_sets_the_boards_listen_setting() {
                 "deviceCount": 0, "liveOffers": 0 }),
     );
     open_at(&mut harness, Step::Network);
-    harness.get_by_label("Firewall: done");
+    // A Mac asks once and there is nothing to check. On Windows a test's window never reads the real firewall
+    // (`task-3331`), so the state is set here: blocked offers the button, allowed is done.
+    if cfg!(windows) {
+        harness.state_mut().board_setup.facts.firewall = Firewall::Blocked;
+        steady(&mut harness);
+        // On the row and as the footer's primary button.
+        assert_eq!(harness.query_all_by_label("Allow in Windows Firewall").count(), 2);
+        harness.state_mut().board_setup.facts.firewall = Firewall::Open;
+        steady(&mut harness);
+        harness.get_by_label("Windows Firewall: done");
+        assert!(harness.query_by_label("Allow in Windows Firewall").is_none());
+        harness.get_by_label("Continue");
+    } else {
+        harness.get_by_label("Firewall: done");
+    }
     save(&mut harness, "s3-home-network");
     harness.get_by_label("Reachable on this network").click();
-    wait_until(&mut harness, "the listen request", |_| !board.requests("PUT", "/pair/settings").is_empty());
+    wait_until(&mut harness, "the listen request", |_| {
+        !board.requests("PUT", "/pair/settings").is_empty()
+    });
     assert!(board.requests("PUT", "/pair/settings")[0].body.contains("\"all\""));
 }
 
 #[test]
 fn s4_tailscale_shows_a_button_on_the_row_that_is_not_done_and_fix_tailscale_calls_the_board() {
     let (board, mut harness) = board_and_window("s4");
-    board.answer("POST", "/pair/tailscale/serve", 200, json!({ "ok": true, "output": "" , "command": "tailscale serve"}));
+    board.answer(
+        "POST",
+        "/pair/tailscale/serve",
+        200,
+        json!({ "ok": true, "output": "" , "command": "tailscale serve"}),
+    );
     open_at(&mut harness, Step::Away);
     harness.get_by_label("Tailscale installed on this computer: done");
     harness.get_by_label("Passing the board's phone port through Tailscale: to do");
@@ -172,7 +200,9 @@ fn s4_tailscale_shows_a_button_on_the_row_that_is_not_done_and_fix_tailscale_cal
     save(&mut harness, "s4-away-tailscale-scrolled");
     harness.get_by_label("Fix Tailscale").click();
     steady(&mut harness);
-    wait_until(&mut harness, "the serve request", |_| !board.requests("POST", "/pair/tailscale/serve").is_empty());
+    wait_until(&mut harness, "the serve request", |_| {
+        !board.requests("POST", "/pair/tailscale/serve").is_empty()
+    });
 }
 
 #[test]
@@ -185,7 +215,10 @@ fn s4_tailscale_that_is_not_installed_offers_the_download_page() {
     open_at(&mut harness, Step::Away);
     harness.get_by_label("Open the Download Page").click();
     steady(&mut harness);
-    assert_eq!(harness.state().board_setup.done, vec!["open https://tailscale.com/download".to_owned()]);
+    assert_eq!(
+        harness.state().board_setup.done,
+        vec!["open https://tailscale.com/download".to_owned()]
+    );
 }
 
 #[test]
@@ -200,7 +233,9 @@ fn s5_the_internet_address_is_saved_on_the_board_and_checked_from_outside() {
     }
     steady(&mut harness);
     harness.get_by_label("Check Again").click();
-    wait_until(&mut harness, "the hosts request", |_| !board.requests("PUT", "/pair/public-hosts").is_empty());
+    wait_until(&mut harness, "the hosts request", |_| {
+        !board.requests("PUT", "/pair/public-hosts").is_empty()
+    });
     assert!(board.requests("PUT", "/pair/public-hosts")[0].body.contains("tasks.example.com"));
     wait_until(&mut harness, "the outside check", |app| app.board_setup.facts.outside.is_some());
     harness.get_by_label("Checked from outside: failed");
@@ -213,8 +248,13 @@ fn s5_the_internet_address_is_saved_on_the_board_and_checked_from_outside() {
 fn s6_ready_opens_the_pair_a_phone_dialog() {
     let (board, mut harness) = board_and_window("s6");
     board.answer("GET", "/auth/users", 200, alex());
-    board.answer("GET", "/pair/status", 200, json!({ "listen": "all", "port": 8196, "boardId": "b1", "name": "Scripted Mac",
-        "fingerprint": "CCCC", "deviceCount": 0, "liveOffers": 1 }));
+    board.answer(
+        "GET",
+        "/pair/status",
+        200,
+        json!({ "listen": "all", "port": 8196, "boardId": "b1", "name": "Scripted Mac",
+        "fingerprint": "CCCC", "deviceCount": 0, "liveOffers": 1 }),
+    );
     open_at(&mut harness, Step::Ready);
     harness.get_by_label("Ready for your phone settings");
     save(&mut harness, "s6-ready");
@@ -227,7 +267,8 @@ fn s6_ready_opens_the_pair_a_phone_dialog() {
 #[test]
 fn pair_a_phone_opens_the_setup_group_when_there_is_no_board_or_no_account() {
     let mut harness = harness("");
-    let nowhere = std::env::temp_dir().join(format!("unluminous-no-board-menu-{}.conf", std::process::id()));
+    let nowhere =
+        std::env::temp_dir().join(format!("unluminous-no-board-menu-{}.conf", std::process::id()));
     harness.state_mut().pairing.use_source(Source { folder: None, file: Some(nowhere) });
     choose(&mut harness, Action::PairPhone);
     assert!(harness.state().setup.showing);
@@ -245,7 +286,10 @@ fn pair_a_phone_goes_straight_to_pairing_when_the_board_has_an_account() {
     let (board, mut harness) = board_and_window("menu-ready");
     board.answer("GET", "/auth/users", 200, alex());
     choose(&mut harness, Action::PairPhone);
-    assert!(harness.state().pair_dialog.showing, "a board with an account goes straight to pairing");
+    assert!(
+        harness.state().pair_dialog.showing,
+        "a board with an account goes straight to pairing"
+    );
     assert!(!harness.state().setup.showing);
 }
 
@@ -282,7 +326,9 @@ fn s7_the_tasks_board_page_lists_the_board_its_accounts_and_sessions() {
     assert_eq!(harness.state().board_setup.done, vec!["restart the board".to_owned()]);
     board.answer("DELETE", "/auth/sessions/s1", 204, serde_json::Value::Null);
     harness.get_by_label("Revoke Alex's iPhone").click();
-    wait_until(&mut harness, "the revoke request", |_| !board.requests("DELETE", "/auth/sessions/s1").is_empty());
+    wait_until(&mut harness, "the revoke request", |_| {
+        !board.requests("DELETE", "/auth/sessions/s1").is_empty()
+    });
     board.answer("POST", "/auth/users", 200, alex()[0].clone());
     harness.get_by_label("Change Password for alex").click();
     steady(&mut harness);
@@ -293,8 +339,11 @@ fn s7_the_tasks_board_page_lists_the_board_its_accounts_and_sessions() {
     }
     steady(&mut harness);
     harness.get_by_label("Save Password").click();
-    wait_until(&mut harness, "the new password", |_| !board.requests("POST", "/auth/users").is_empty());
-    let body: serde_json::Value = serde_json::from_str(&board.requests("POST", "/auth/users")[0].body).expect("JSON");
+    wait_until(&mut harness, "the new password", |_| {
+        !board.requests("POST", "/auth/users").is_empty()
+    });
+    let body: serde_json::Value =
+        serde_json::from_str(&board.requests("POST", "/auth/users")[0].body).expect("JSON");
     assert_eq!(body["username"], "alex");
     assert!(body.get("currentPassword").is_none(), "no old password is sent");
 }
@@ -311,9 +360,13 @@ fn the_board_commands_reach_the_same_code_as_the_buttons() {
     assert_eq!(opened["showing"], true);
     assert_eq!(opened["step"], "Home network");
     did(&mut harness, "board account alex harbor-Notes-42");
-    wait_until(&mut harness, "the account request", |_| !board.requests("POST", "/auth/users").is_empty());
+    wait_until(&mut harness, "the account request", |_| {
+        !board.requests("POST", "/auth/users").is_empty()
+    });
     did(&mut harness, "board reachable on");
-    wait_until(&mut harness, "the listen request", |_| !board.requests("PUT", "/pair/settings").is_empty());
+    wait_until(&mut harness, "the listen request", |_| {
+        !board.requests("PUT", "/pair/settings").is_empty()
+    });
     did(&mut harness, "board away internet");
     assert_eq!(harness.state().board_setup_away(), Away::Internet);
     let said = refused(&mut harness, "board away nowhere");
@@ -330,9 +383,13 @@ fn the_board_commands_reach_the_same_code_as_the_buttons() {
         ]
     );
     did(&mut harness, "board revoke s1");
-    wait_until(&mut harness, "the revoke request", |_| !board.requests("DELETE", "/auth/sessions/s1").is_empty());
+    wait_until(&mut harness, "the revoke request", |_| {
+        !board.requests("DELETE", "/auth/sessions/s1").is_empty()
+    });
     did(&mut harness, "board address tasks.example.com");
-    wait_until(&mut harness, "the hosts request", |_| !board.requests("PUT", "/pair/public-hosts").is_empty());
+    wait_until(&mut harness, "the hosts request", |_| {
+        !board.requests("PUT", "/pair/public-hosts").is_empty()
+    });
     did(&mut harness, "board pair");
     assert!(harness.state().pair_dialog.showing);
 }

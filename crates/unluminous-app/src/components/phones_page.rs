@@ -65,7 +65,8 @@ pub fn last_seen_line(device: &Device, now_ms: i64, facts: &PhonesFacts) -> Stri
     match (&device.last_seen_at, &device.last_seen_via) {
         (Some(at), Some(via)) => {
             let route = routes::route_of_via(via, &facts.addresses, &facts.public_hosts);
-            let through = route.map(|route| route.label().to_owned()).unwrap_or_else(|| via.clone());
+            let through =
+                route.map(|route| route.label().to_owned()).unwrap_or_else(|| via.clone());
             format!("seen {} through {through}", pairing::ago(at, now_ms))
         }
         (Some(at), None) => format!("seen {}", pairing::ago(at, now_ms)),
@@ -206,7 +207,12 @@ fn device_card(
 /// One chip for each route the phone's own test covered: a check and `Home Wi-Fi`, or a cross and `Tailscale not
 /// on the iPad`. The check and the cross are drawn with strokes, because the interface font has no glyph for
 /// them; the chip is named with the written marks (`\u{2713}`, `\u{2717}`) for tests and screen readers.
-fn route_chips(rux: &mut rux::Rux<'_>, rect: Rect, device: &Device, results: &[routes::RouteResult]) {
+fn route_chips(
+    rux: &mut rux::Rux<'_>,
+    rect: Rect,
+    device: &Device,
+    results: &[routes::RouteResult],
+) {
     let theme = rux.theme();
     let chat = theme.chat;
     let mut x = rect.left();

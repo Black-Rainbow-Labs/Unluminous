@@ -125,7 +125,18 @@ fn board_terminal_or_continue() {
     }
 }
 
+/// `unluminous --board-service`: what the Tasks board's scheduled task runs on Windows (`task-3331`). It opens no
+/// window and keeps `tasks-api.exe` and `pty-daemon.exe` running until it is ended. Read before anything else,
+/// for the reason `--board-terminal` is.
+fn board_service_or_continue() {
+    #[cfg(windows)]
+    if std::env::args().nth(1).as_deref() == Some(unluminous_app::services::board_service::SWITCH) {
+        std::process::exit(unluminous_app::services::board_service::run());
+    }
+}
+
 fn main() -> eframe::Result {
+    board_service_or_continue();
     board_terminal_or_continue();
     let arguments = settings_or_stop();
     unluminous_app::services::frame_trace::mark("arguments");

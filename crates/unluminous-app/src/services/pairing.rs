@@ -1138,7 +1138,9 @@ impl PairingState {
             (Method::Post, "/pair/tailscale/serve") => self.apply_serve(&answer.body),
             (Method::Post, "/pair/offers") => self.apply_offer(&answer.body),
             (Method::Get, "/pair/devices") => self.devices = devices_from_json(&answer.body),
-            (Method::Get, "/pair/public-hosts") => self.public_hosts = strings(&answer.body, "hosts"),
+            (Method::Get, "/pair/public-hosts") => {
+                self.public_hosts = strings(&answer.body, "hosts")
+            }
             (Method::Get, "/pair/desktop-request") => self.apply_desktop_request(&answer.body),
             (Method::Get, offer) if offer.starts_with("/pair/offers/") => {
                 self.apply_offer_status(tag, offer, &answer.body)

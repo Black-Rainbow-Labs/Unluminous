@@ -2801,6 +2801,32 @@ its own custom layout (same behavior as if they were open in different windows).
   Tab`, `Next Project Tab` and `Previous Project Tab` (`Ctrl`/`Cmd`+`Alt`+`PageDown`/`PageUp`) are the agent's half.
   `tests/project_tabs.rs` is the tests.
 
+## The Tasks board on Windows (`task-3331`, the Windows half of `task-3325`)
+
+`services::board_service` is the Windows half of the "Phone and tablet" steps; `services::board_setup` hands over to
+it. Five rules:
+
+- **The scheduled task runs `unluminous.exe --board-service`, never `tasks-api.exe` itself.** The launcher has no
+  window, starts `pty-daemon.exe` and `tasks-api.exe` from beside itself with the launch agents' environment and
+  `CREATE_NO_WINDOW`, appends their output to logs in `%LOCALAPPDATA%\Unluminous\board`, starts a stopped one again,
+  and puts both in a job object that ends them when the launcher ends. A task running `tasks-api.exe` would show a
+  console at every sign in, and Task Scheduler cannot give an action an environment.
+- **It never fights another board.** A program whose port already answers is not started (this PC's own board runs
+  under the Service Manager on 8096 and 8097), and a second launcher exits through a named mutex.
+  `UNLUMINOUS_BOARD_SERVICE_PORTS=board,daemon,device` and `UNLUMINOUS_BOARD_SERVICE_DATA` point a launcher at other
+  ports and another folder, which is how it is checked on this PC.
+- **The task is registered from XML** (a logon trigger for the current user, `InteractiveToken`, `LeastPrivilege`),
+  because `schtasks /SC ONLOGON` is refused to a standard user. No prompt. Its definition is kept as
+  `scheduled-task.xml` in the data folder, which is what "registered" reads.
+- **The firewall rule is the one prompt.** One `cmd.exe` through `ShellExecuteExW` with `runas` deletes and adds
+  `Unluminous Tasks board (phones)`, inbound TCP 8196, private profile only, on the board link's thread. Then the
+  dialog connects to its own home network address on 8196 and says what answered. The state is read on a thread
+  (`netsh` and the registry), kept 15 seconds, and only in the released binary.
+- **The installers ship the board.** `installer/windows/build.ps1` and `installer/macos/build-on-windows.ps1` build
+  `tasks-api` and `pty-daemon` from the sibling `agent-tasks-service` into target folders of their own (never its
+  `target\release`, which the Service Manager's board runs). Setup ends the task before it writes files, because the
+  launcher is `unluminous.exe` with no window, and starts it again afterwards; uninstall ends and deletes it.
+
 ## What `task-3297` changed, and the rules it left
 
 - **A ticket can be given to an `acp` endpoint** (Umbra on the Mac), as `Assignee::Acp`. Board schema 6 rebuilds

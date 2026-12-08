@@ -17,8 +17,10 @@
 //!   [`tailscale_checks`] and the other builders work the rows out from [`BoardFacts`], so the dialog's words and
 //!   ticks can be tested without drawing anything.
 //!
-//! **The Windows parts are stubs.** [`register_windows_scheduled_task`] and [`add_windows_firewall_rule`] are
-//! named, compiled only on Windows and answer that they are not built yet. A Windows ticket fills them in.
+//! **On Windows** (`task-3331`) the programs are `tasks-api.exe` and `pty-daemon.exe` beside `unluminous.exe`, the
+//! data folder is `%LOCALAPPDATA%\Unluminous\board`, a scheduled task stands in for the launch agents, and
+//! `Allow in Windows Firewall` adds a rule through one permission prompt. `services::board_service` is all of
+//! that, and the functions here hand over to it.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -28,7 +30,9 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::services::pairing::{self, Answer, Call, Listen, Method, Source, Tailscale, TailscaleState};
+use crate::services::pairing::{
+    self, Answer, Call, Listen, Method, Source, Tailscale, TailscaleState,
+};
 
 /// The port the board answers on, on this computer.
 pub const BOARD_PORT: u16 = 8096;
@@ -55,22 +59,38 @@ pub struct BoardPrograms {
 }
 
 /// The board's programs beside `exe`, in `Contents/MacOS` (where `installer/macos/build.sh` puts them) or in
-/// `Contents/Resources`. `None` when either is missing.
+/// `Contents/Resources`, or on Windows beside `unluminous.exe` with their `.exe` names. `None` when either is
+/// missing.
 /// @param exe - the path of the running `unluminous` program
 pub fn programs_beside(exe: &Path) -> Option<BoardPrograms> {
     let folder = exe.parent()?;
     let places = [folder.to_path_buf(), folder.parent()?.join("Resources")];
+    let suffix = std::env::consts::EXE_SUFFIX;
     places.iter().find_map(|place| {
-        let tasks_api = place.join("tasks-api");
-        let pty_daemon = place.join("pty-daemon");
-        (tasks_api.is_file() && pty_daemon.is_file()).then_some(BoardPrograms { tasks_api, pty_daemon })
+        let tasks_api = place.join(format!("tasks-api{suffix}"));
+        let pty_daemon = place.join(format!("pty-daemon{suffix}"));
+        (tasks_api.is_file() && pty_daemon.is_file())
+            .then_some(BoardPrograms { tasks_api, pty_daemon })
     })
 }
 
-/// The folder the board keeps its database and logs in: never under `~/Documents`.
+/// The folder the board keeps its database and logs in: never under `~/Documents`. On Windows it is
+/// `%LOCALAPPDATA%\Unluminous\board`, which is `AppData\Local` in the home folder when the variable is not set.
 /// @param home - the person's home folder
 pub fn data_folder(home: &Path) -> PathBuf {
-    home.join("Library").join("Application Support").join("Unluminous").join("board")
+    match cfg!(windows) {
+        true => std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join("AppData").join("Local"))
+            .join("Unluminous")
+            .join("board"),
+        false => home.join("Library").join("Application Support").join("Unluminous").join("board"),
+    }
+}
+
+/// [`data_folder`] for the person signed in now.
+pub fn board_data_folder() -> PathBuf {
+    data_folder(&home_folder().unwrap_or_default())
 }
 
 /// The folder launchd job files go in.
@@ -152,9 +172,15 @@ pub fn launch_agent_plist(job: &LaunchJob) -> String {
     ));
     text.push_str("\t<key>EnvironmentVariables</key>\n\t<dict>\n");
     for (name, value) in &job.environment {
-        text.push_str(&format!("\t\t<key>{}</key>\n\t\t<string>{}</string>\n", xml(name), xml(value)));
+        text.push_str(&format!(
+            "\t\t<key>{}</key>\n\t\t<string>{}</string>\n",
+            xml(name),
+            xml(value)
+        ));
     }
-    text.push_str("\t</dict>\n\t<key>RunAtLoad</key>\n\t<true/>\n\t<key>KeepAlive</key>\n\t<true/>\n");
+    text.push_str(
+        "\t</dict>\n\t<key>RunAtLoad</key>\n\t<true/>\n\t<key>KeepAlive</key>\n\t<true/>\n",
+    );
     let log = xml(&job.log.display().to_string());
     text.push_str(&format!(
         "\t<key>StandardOutPath</key>\n\t<string>{log}</string>\n\t<key>StandardErrorPath</key>\n\t<string>{log}</string>\n"
@@ -166,9 +192,15 @@ pub fn launch_agent_plist(job: &LaunchJob) -> String {
 /// Write the two launch agent files and make the data folder. Runs nothing. Answers the files written.
 /// @param home - the person's home folder
 /// @param programs - the programs inside the bundle
+/// On Windows only the data folder is made, because the scheduled task is written and registered in one step
+/// by [`register_launch_agents`].
 pub fn write_launch_agents(home: &Path, programs: &BoardPrograms) -> Result<Vec<PathBuf>, String> {
     let data = data_folder(home);
-    std::fs::create_dir_all(&data).map_err(|why| format!("Could not make {}: {why}", data.display()))?;
+    std::fs::create_dir_all(&data)
+        .map_err(|why| format!("Could not make {}: {why}", data.display()))?;
+    if cfg!(windows) {
+        return Ok(Vec::new());
+    }
     std::fs::create_dir_all(launch_agents_folder(home))
         .map_err(|why| format!("Could not make the LaunchAgents folder: {why}"))?;
     let files = [
@@ -177,16 +209,25 @@ pub fn write_launch_agents(home: &Path, programs: &BoardPrograms) -> Result<Vec<
     ];
     let mut written = Vec::new();
     for (path, text) in files {
-        std::fs::write(&path, text).map_err(|why| format!("Could not write {}: {why}", path.display()))?;
+        std::fs::write(&path, text)
+            .map_err(|why| format!("Could not write {}: {why}", path.display()))?;
         written.push(path);
     }
     Ok(written)
 }
 
-/// Whether the board's launch agent file exists, which is what the row `Starting when you sign in` checks.
+/// Whether the board's launch agent file exists, which is what the row `Starting when you sign in` checks. On
+/// Windows, whether the scheduled task was registered.
 /// @param home - the person's home folder
 pub fn launch_agent_written(home: &Path) -> bool {
-    launch_agent_path(home).is_file()
+    #[cfg(windows)]
+    {
+        crate::services::board_service::is_registered(&data_folder(home))
+    }
+    #[cfg(not(windows))]
+    {
+        launch_agent_path(home).is_file()
+    }
 }
 
 /// The person's home folder.
@@ -204,7 +245,11 @@ pub fn register_launch_agents(files: &[PathBuf]) -> Result<String, String> {
         let domain = format!("gui/{}", user_id()?);
         for file in files {
             // A job that is already loaded answers an error that does not matter: it is loaded.
-            let _ = std::process::Command::new("launchctl").arg("bootout").arg(&domain).arg(file).output();
+            let _ = std::process::Command::new("launchctl")
+                .arg("bootout")
+                .arg(&domain)
+                .arg(file)
+                .output();
             let done = std::process::Command::new("launchctl")
                 .arg("bootstrap")
                 .arg(&domain)
@@ -212,7 +257,10 @@ pub fn register_launch_agents(files: &[PathBuf]) -> Result<String, String> {
                 .output()
                 .map_err(|why| format!("Could not run launchctl: {why}"))?;
             if !done.status.success() {
-                return Err(format!("launchctl said: {}", String::from_utf8_lossy(&done.stderr).trim()));
+                return Err(format!(
+                    "launchctl said: {}",
+                    String::from_utf8_lossy(&done.stderr).trim()
+                ));
             }
         }
         Ok("The board starts now and every time you sign in.".to_owned())
@@ -240,10 +288,16 @@ pub fn restart_the_board() -> Result<String, String> {
             .map_err(|why| format!("Could not run launchctl: {why}"))?;
         match done.status.success() {
             true => Ok("The board is restarting.".to_owned()),
-            false => Err(format!("launchctl said: {}", String::from_utf8_lossy(&done.stderr).trim())),
+            false => {
+                Err(format!("launchctl said: {}", String::from_utf8_lossy(&done.stderr).trim()))
+            }
         }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        crate::services::board_service::restart()
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         Err("Restarting the board from here is not built for this system yet.".to_owned())
     }
@@ -259,25 +313,51 @@ fn user_id() -> Result<String, String> {
     Ok(String::from_utf8_lossy(&done.stdout).trim().to_owned())
 }
 
-/// WINDOWS STUB. Registers the board as a scheduled task that runs at sign in, with one permission prompt.
-/// A Windows ticket fills this in; the programs are `tasks-api.exe` and `pty-daemon.exe` beside `unluminous.exe`.
+/// Register the board as a scheduled task that runs `unluminous.exe --board-service` when the person signs in,
+/// as them, with no administrator and no prompt, and start it now. The task's program starts `tasks-api.exe`
+/// and `pty-daemon.exe` from beside `unluminous.exe` with the launch agents' environment and its data in
+/// `%LOCALAPPDATA%\Unluminous\board`. **Runs `schtasks`**, so only a button press calls it.
 #[cfg(windows)]
 pub fn register_windows_scheduled_task() -> Result<String, String> {
-    Err("Registering the board as a Windows scheduled task is not built yet.".to_owned())
+    let launcher =
+        std::env::current_exe().map_err(|why| format!("Could not find unluminous.exe: {why}"))?;
+    crate::services::board_service::register(&launcher, &board_data_folder())
 }
 
-/// WINDOWS STUB. Adds the Windows Firewall rule that lets phones on private networks reach [`DEVICE_PORT`],
-/// elevated through one prompt. A Windows ticket fills this in.
+/// Add the Windows Firewall rule that lets phones on private networks reach [`DEVICE_PORT`]:
+/// `netsh advfirewall firewall add rule`, inbound TCP, private profile only, elevated through exactly one UAC
+/// prompt. **Shows the prompt and waits for it**, so it is called on a thread and only from the button.
 #[cfg(windows)]
 pub fn add_windows_firewall_rule() -> Result<String, String> {
-    Err("Adding the Windows Firewall rule is not built yet.".to_owned())
+    crate::services::board_service::add_the_firewall_rule()
 }
 
-/// WINDOWS STUB. Whether Windows Firewall blocks [`DEVICE_PORT`] on this computer. A Windows ticket fills
-/// this in; until then the answer is [`Firewall::Unknown`].
+/// Whether Windows Firewall lets a phone on a private network reach [`DEVICE_PORT`]: `Open`, `Blocked`, or
+/// `Unknown` until the first reading, which is made on a thread.
 #[cfg(windows)]
 pub fn windows_firewall_state() -> Firewall {
-    Firewall::Unknown
+    crate::services::board_service::firewall_state()
+}
+
+/// Connect to this computer's own home network addresses on [`DEVICE_PORT`], which is what a phone on the same
+/// Wi-Fi does. Answers the address that answered, or why none did. The check `Allow in Windows Firewall` makes
+/// after the rule is added.
+/// @param addresses - the addresses the board is found at, such as `192.168.1.20` or `pc.local`
+pub fn reach_the_device_port(addresses: &[String]) -> Result<String, String> {
+    use std::net::{TcpStream, ToSocketAddrs};
+    let mut last = format!("No home network address is known for this computer, so port {DEVICE_PORT} was not checked.");
+    for host in addresses {
+        let found = (host.as_str(), DEVICE_PORT)
+            .to_socket_addrs()
+            .map(|all| all.filter(|a| a.is_ipv4()).collect::<Vec<_>>());
+        for address in found.unwrap_or_default() {
+            match TcpStream::connect_timeout(&address, Duration::from_secs(3)) {
+                Ok(_) => return Ok(format!("Reached the board at {address} from this computer.")),
+                Err(why) => last = format!("Could not reach the board at {address}: {why}"),
+            }
+        }
+    }
+    Err(last)
 }
 
 /// Allow phones through this computer's firewall. On a Mac nothing is done: macOS asks once, when the board
@@ -355,7 +435,10 @@ pub fn strength_sentence(password: &str) -> String {
     match password_strength(password) {
         Strength::Empty => "Use at least 12 characters.".to_owned(),
         Strength::Weak => "Weak. Use at least 12 characters.".to_owned(),
-        Strength::Fair => "Fair. Twelve characters or more with a mix of letters and numbers is better.".to_owned(),
+        Strength::Fair => {
+            "Fair. Twelve characters or more with a mix of letters and numbers is better."
+                .to_owned()
+        }
         Strength::Strong => "Strong. At least 12 characters.".to_owned(),
     }
 }
@@ -571,6 +654,8 @@ pub struct BoardFacts {
     pub public_hosts: Vec<String>,
     pub outside: Option<Outside>,
     pub firewall: Firewall,
+    /// What the check after `Allow in Windows Firewall` found, such as `Reached the board at ...`.
+    pub firewall_note: Option<String>,
     pub now_ms: i64,
     /// What is being done now, such as `Starting the board...`.
     pub working: Option<String>,
@@ -628,12 +713,17 @@ pub fn board_checks(facts: &BoardFacts) -> Vec<Check> {
         ),
     };
     let running = match (facts.running, &working) {
-        (true, _) => {
-            Check::new("running", "Running", format!("Answering on this computer, port {BOARD_PORT}"), Mark::Done)
-        }
+        (true, _) => Check::new(
+            "running",
+            "Running",
+            format!("Answering on this computer, port {BOARD_PORT}"),
+            Mark::Done,
+        ),
         (false, Some(said)) => Check::new("running", "Running", said.clone(), Mark::Working),
-        (false, None) => Check::new("running", "Running", "Not answering on this computer", Mark::Todo)
-            .button("Start the Board"),
+        (false, None) => {
+            Check::new("running", "Running", "Not answering on this computer", Mark::Todo)
+                .button("Start the Board")
+        }
     };
     let signin = match (facts.registered, facts.programs.is_some(), facts.running) {
         (true, _, _) => Check::new("signin", "Starting when you sign in", "Registered as a background service", Mark::Done),
@@ -657,21 +747,38 @@ pub fn board_checks(facts: &BoardFacts) -> Vec<Check> {
 pub fn tailscale_checks(facts: &BoardFacts) -> Vec<Check> {
     let report = facts.tailscale.clone().unwrap_or_default();
     let installed = match report.state {
-        TailscaleState::NotInstalled => {
-            Check::new("ts-install", "Tailscale installed on this computer", "Tailscale was not found", Mark::Todo)
-                .button("Open the Download Page")
-        }
+        TailscaleState::NotInstalled => Check::new(
+            "ts-install",
+            "Tailscale installed on this computer",
+            "Tailscale was not found",
+            Mark::Todo,
+        )
+        .button("Open the Download Page"),
         _ => Check::new(
             "ts-install",
             "Tailscale installed on this computer",
-            report.version.as_ref().map(|v| format!("Found Tailscale {v}")).unwrap_or_else(|| "Found Tailscale".to_owned()),
+            report
+                .version
+                .as_ref()
+                .map(|v| format!("Found Tailscale {v}"))
+                .unwrap_or_else(|| "Found Tailscale".to_owned()),
             Mark::Done,
         ),
     };
     let signed_in = match report.state {
-        TailscaleState::Running => Check::new("ts-signin", "Signed in", signed_in_sentence(&report), Mark::Done),
-        TailscaleState::NotInstalled => Check::new("ts-signin", "Signed in", "Install Tailscale first", Mark::Todo),
-        _ => Check::new("ts-signin", "Signed in", "Tailscale is installed but not connected", Mark::Todo).button("Sign In"),
+        TailscaleState::Running => {
+            Check::new("ts-signin", "Signed in", signed_in_sentence(&report), Mark::Done)
+        }
+        TailscaleState::NotInstalled => {
+            Check::new("ts-signin", "Signed in", "Install Tailscale first", Mark::Todo)
+        }
+        _ => Check::new(
+            "ts-signin",
+            "Signed in",
+            "Tailscale is installed but not connected",
+            Mark::Todo,
+        )
+        .button("Sign In"),
     };
     let passed = match (report.state, report.serve.needed, report.serve.configured) {
         (TailscaleState::Running, true, false) => Check::new(
@@ -715,16 +822,32 @@ pub fn internet_checks(facts: &BoardFacts, address: &str) -> Vec<Check> {
             format!("On {address} it refuses account changes and the agents' routes"),
             Mark::Done,
         ),
-        false => Check::new("net-name", "The board knows its public name", "Press Check Again to tell the board", Mark::Todo),
+        false => Check::new(
+            "net-name",
+            "The board knows its public name",
+            "Press Check Again to tell the board",
+            Mark::Todo,
+        ),
     };
     let outside = match (&facts.outside, known) {
-        (Some(Outside::Answered(200)), true) => {
-            Check::new("net-outside", "Checked from outside", outside_sentence(address, facts.outside.as_ref()), Mark::Done)
-        }
-        (Some(_), _) => {
-            Check::new("net-outside", "Checked from outside", outside_sentence(address, facts.outside.as_ref()), Mark::Failed)
-        }
-        (None, _) => Check::new("net-outside", "Checked from outside", outside_sentence(address, None), Mark::Todo),
+        (Some(Outside::Answered(200)), true) => Check::new(
+            "net-outside",
+            "Checked from outside",
+            outside_sentence(address, facts.outside.as_ref()),
+            Mark::Done,
+        ),
+        (Some(_), _) => Check::new(
+            "net-outside",
+            "Checked from outside",
+            outside_sentence(address, facts.outside.as_ref()),
+            Mark::Failed,
+        ),
+        (None, _) => Check::new(
+            "net-outside",
+            "Checked from outside",
+            outside_sentence(address, None),
+            Mark::Todo,
+        ),
     };
     vec![knows, outside]
 }
@@ -787,7 +910,9 @@ pub fn step_done(step: Step, facts: &BoardFacts, away: Away, address: &str) -> b
         Step::Away => match away {
             Away::HomeOnly => true,
             Away::Tailscale => tailscale_checks(facts).iter().all(|check| check.mark == Mark::Done),
-            Away::Internet => internet_checks(facts, address).iter().all(|check| check.mark == Mark::Done),
+            Away::Internet => {
+                internet_checks(facts, address).iter().all(|check| check.mark == Mark::Done)
+            }
         },
         Step::Ready => false,
     }
@@ -798,7 +923,11 @@ pub fn step_done(step: Step, facts: &BoardFacts, away: Away, address: &str) -> b
 /// @param away - what was chosen for away from home
 /// @param address - the internet address typed
 pub fn first_step_left(facts: &BoardFacts, away: Away, address: &str) -> Step {
-    Step::ALL[..4].iter().copied().find(|step| !step_done(*step, facts, away, address)).unwrap_or(Step::Ready)
+    Step::ALL[..4]
+        .iter()
+        .copied()
+        .find(|step| !step_done(*step, facts, away, address))
+        .unwrap_or(Step::Ready)
 }
 
 /// Whether `Pair a Phone...` should open the setup group instead: the board is not running, or it has no
@@ -813,7 +942,11 @@ pub fn needs_the_phone_setup(facts: &BoardFacts) -> bool {
 /// @param facts - what is known
 /// @param away - what was chosen for away from home
 pub fn ready_sentence(facts: &BoardFacts, away: Away) -> String {
-    let mut parts = vec![if facts.running { "Board running".to_owned() } else { "Board not running".to_owned() }];
+    let mut parts = vec![if facts.running {
+        "Board running".to_owned()
+    } else {
+        "Board not running".to_owned()
+    }];
     if let Some(account) = facts.accounts.as_ref().and_then(|accounts| accounts.first()) {
         parts.push(format!("account {}", account.username));
     }
@@ -821,7 +954,9 @@ pub fn ready_sentence(facts: &BoardFacts, away: Away) -> String {
         parts.push("Home Wi-Fi".to_owned());
     }
     match away {
-        Away::Tailscale if tailscale_checks(facts).iter().all(|c| c.mark == Mark::Done) => parts.push("Tailscale".to_owned()),
+        Away::Tailscale if tailscale_checks(facts).iter().all(|c| c.mark == Mark::Done) => {
+            parts.push("Tailscale".to_owned())
+        }
         Away::Internet => parts.extend(facts.public_hosts.first().cloned()),
         _ => {}
     }
@@ -842,6 +977,7 @@ pub enum Purpose {
     Revoke,
     SaveHosts,
     Outside(String),
+    Firewall,
 }
 
 /// What came back for a [`Purpose`].
@@ -849,6 +985,8 @@ pub enum Purpose {
 pub enum Reply {
     Board(Result<Answer, String>),
     Outside(Outside),
+    /// The firewall rule was added and the device port reached, or why not.
+    Firewall(Result<String, String>),
 }
 
 /// Calls to the board, each on a thread of its own, with the answers collected by [`Link::poll`].
@@ -914,6 +1052,17 @@ impl Link {
         self.spawn(Purpose::Outside(address.clone()), move || Reply::Outside(check(&address)));
     }
 
+    /// Add the firewall rule, which shows a permission prompt and waits for it, then connect to `addresses` on
+    /// [`DEVICE_PORT`] to prove a phone at home can reach the board.
+    /// @param addresses - this computer's home network addresses
+    pub fn allow_the_firewall(&mut self, addresses: Vec<String>) {
+        self.spawn(Purpose::Firewall, move || {
+            Reply::Firewall(allow_in_the_firewall().and_then(|added| {
+                reach_the_device_port(&addresses).map(|reached| format!("{added} {reached}"))
+            }))
+        });
+    }
+
     fn spawn(&mut self, purpose: Purpose, work: impl FnOnce() -> Reply + Send + 'static) {
         *self.pending.entry(purpose.clone()).or_default() += 1;
         let (sender, wake) = (self.sender.clone(), self.wake.clone());
@@ -949,10 +1098,12 @@ impl Link {
 fn call_the_board(source: &Source, call: &Call) -> Result<Answer, String> {
     match pairing::find_board(source) {
         Ok(board) => pairing::request(&board, call),
-        Err(problem) => match source.file.is_none() && source.folder.is_some() && call.path == "/health" {
-            true => direct_health().ok_or(problem),
-            false => Err(problem),
-        },
+        Err(problem) => {
+            match source.file.is_none() && source.folder.is_some() && call.path == "/health" {
+                true => direct_health().ok_or(problem),
+                false => Err(problem),
+            }
+        }
     }
 }
 
@@ -966,7 +1117,8 @@ pub fn probe(source: &Source, call: Call) -> Result<Answer, String> {
 
 /// `GET /health` on 127.0.0.1:8096 with no token. A board that answers is running.
 fn direct_health() -> Option<Answer> {
-    let board = pairing::Board { pid: 0, port: BOARD_PORT, token: String::new(), name: String::new() };
+    let board =
+        pairing::Board { pid: 0, port: BOARD_PORT, token: String::new(), name: String::new() };
     pairing::request(&board, &Call::of(Method::Get, "/health")).ok().filter(Answer::is_ok)
 }
 
@@ -999,13 +1151,17 @@ mod tests {
         }
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn the_plist_runs_the_program_inside_the_bundle_with_its_data_in_application_support() {
         let data = data_folder(Path::new("/Users/alex"));
         let text = launch_agent_plist(&board_job(&programs(), &data));
         assert!(text.contains("<string>com.unluminous.tasks-board</string>"));
-        assert!(text.contains("<string>/Applications/Unluminous.app/Contents/MacOS/tasks-api</string>"));
-        assert!(text.contains("/Users/alex/Library/Application Support/Unluminous/board/agent-tasks.rdb"));
+        assert!(
+            text.contains("<string>/Applications/Unluminous.app/Contents/MacOS/tasks-api</string>")
+        );
+        assert!(text
+            .contains("/Users/alex/Library/Application Support/Unluminous/board/agent-tasks.rdb"));
         assert!(!text.contains("Documents"), "launchd cannot read ~/Documents");
         assert!(text.contains("<key>RunAtLoad</key>\n\t<true/>"));
         assert!(text.contains("<key>AGENT_TASKS_PORT</key>\n\t\t<string>8096</string>"));
@@ -1020,9 +1176,11 @@ mod tests {
         assert!(text.contains("/Users/a&amp;b/board"));
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn writing_the_agents_makes_two_files_and_runs_nothing() {
-        let home = std::env::temp_dir().join(format!("unluminous-board-home-{}", std::process::id()));
+        let home =
+            std::env::temp_dir().join(format!("unluminous-board-home-{}", std::process::id()));
         let files = write_launch_agents(&home, &programs()).expect("written");
         assert_eq!(files.len(), 2);
         assert!(launch_agent_written(&home));
@@ -1038,10 +1196,28 @@ mod tests {
         std::fs::create_dir_all(&macos).expect("a folder");
         let exe = macos.join("unluminous");
         assert_eq!(programs_beside(&exe), None);
-        std::fs::write(macos.join("tasks-api"), "x").expect("a file");
-        std::fs::write(macos.join("pty-daemon"), "x").expect("a file");
-        assert_eq!(programs_beside(&exe).map(|p| p.tasks_api), Some(macos.join("tasks-api")));
+        // On Windows the programs carry `.exe`, as the installer ships them (`task-3331`).
+        let named = |name: &str| format!("{name}{}", std::env::consts::EXE_SUFFIX);
+        std::fs::write(macos.join(named("tasks-api")), "x").expect("a file");
+        std::fs::write(macos.join(named("pty-daemon")), "x").expect("a file");
+        assert_eq!(
+            programs_beside(&exe).map(|p| p.tasks_api),
+            Some(macos.join(named("tasks-api")))
+        );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// On Windows the board's data is in `%LOCALAPPDATA%\Unluminous\board`, and the board counts as registered
+    /// only when the scheduled task's definition is kept there (`task-3331`).
+    #[cfg(windows)]
+    #[test]
+    fn on_windows_the_data_is_in_local_app_data() {
+        let home =
+            std::env::temp_dir().join(format!("unluminous-board-home-{}", std::process::id()));
+        let data = data_folder(&home);
+        assert!(data.ends_with(Path::new("Unluminous").join("board")));
+        assert!(!data.display().to_string().contains("Documents"));
+        assert!(!launch_agent_written(&home) || data.join("scheduled-task.xml").is_file());
     }
 
     #[test]
@@ -1064,7 +1240,10 @@ mod tests {
 
     #[test]
     fn an_address_is_reduced_to_its_host() {
-        assert_eq!(normalize_address(" https://Tasks.Example.com/x "), Ok("tasks.example.com".to_owned()));
+        assert_eq!(
+            normalize_address(" https://Tasks.Example.com/x "),
+            Ok("tasks.example.com".to_owned())
+        );
         assert!(normalize_address("tasks").is_err());
         assert!(normalize_address("a b.com").is_err());
     }
@@ -1105,7 +1284,10 @@ mod tests {
         facts.asked = true;
         assert!(needs_the_phone_setup(&facts), "no board");
         facts.running = true;
-        assert!(!needs_the_phone_setup(&facts), "a board that does not list accounts is not in the way");
+        assert!(
+            !needs_the_phone_setup(&facts),
+            "a board that does not list accounts is not in the way"
+        );
         facts.accounts = Some(Vec::new());
         assert!(needs_the_phone_setup(&facts), "no account");
         facts.accounts = Some(vec![Account { username: "alex".into(), ..Account::default() }]);
@@ -1114,8 +1296,12 @@ mod tests {
 
     #[test]
     fn the_outside_check_says_what_happened() {
-        assert!(outside_sentence("tasks.example.com", Some(&Outside::Failed("x".into()))).contains("did not answer"));
-        assert_eq!(outside_sentence("tasks.example.com", Some(&Outside::Answered(200))), "tasks.example.com answered from outside.");
+        assert!(outside_sentence("tasks.example.com", Some(&Outside::Failed("x".into())))
+            .contains("did not answer"));
+        assert_eq!(
+            outside_sentence("tasks.example.com", Some(&Outside::Answered(200))),
+            "tasks.example.com answered from outside."
+        );
     }
 
     #[test]
@@ -1129,7 +1315,11 @@ mod tests {
     fn the_tailscale_checks_name_the_button_each_open_row_needs() {
         let mut facts = BoardFacts::default();
         assert_eq!(tailscale_checks(&facts)[0].button, Some("Open the Download Page"));
-        let mut report = Tailscale { installed: true, state: TailscaleState::NeedsLogin, ..Tailscale::default() };
+        let mut report = Tailscale {
+            installed: true,
+            state: TailscaleState::NeedsLogin,
+            ..Tailscale::default()
+        };
         facts.tailscale = Some(report.clone());
         assert_eq!(tailscale_checks(&facts)[1].button, Some("Sign In"));
         report.state = TailscaleState::Running;

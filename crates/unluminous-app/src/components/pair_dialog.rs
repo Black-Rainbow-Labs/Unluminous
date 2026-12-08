@@ -241,9 +241,8 @@ pub fn show(ctx: &egui::Context, showing: &Showing<'_>) -> Outcome {
     let (_, escaped) = modal::show_unframed(ctx, ID, WIDTH, HEIGHT, |ui, area| {
         dialog::surface(ui, "pair", area);
         let inner = area.shrink2(Vec2::new(dialog::PAD_X, dialog::PAD_Y));
-        let closed = kit::layer(ui, "pair-heading", inner, |rux| {
-            dialog::heading(rux, inner, title)
-        });
+        let closed =
+            kit::layer(ui, "pair-heading", inner, |rux| dialog::heading(rux, inner, title));
         outcome.close |= closed;
         // The heading is named as well as drawn, so a test can say which dialog is showing.
         let named = ui.interact(
@@ -251,9 +250,7 @@ pub fn show(ctx: &egui::Context, showing: &Showing<'_>) -> Outcome {
             ui.id().with("pair-heading-name"),
             Sense::hover(),
         );
-        named.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::WidgetType::Label, true, title)
-        });
+        named.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, title));
         let below = inner.top() + dialog::CLOSE + 8.0;
         match &showing.state.presence {
             Presence::Missing(_) => no_board(ui, inner, below, &mut outcome),
@@ -346,8 +343,9 @@ fn footer(ui: &mut egui::Ui, inner: Rect, foot: f32, showing: &Showing<'_>, outc
         _ => &[],
     };
     let area = Rect::from_min_max(Pos2::new(inner.left(), foot), inner.max);
-    let pressed =
-        kit::layer(ui, "pair-footer", area, |rux| dialog::footer(rux, inner, others, (label, true)));
+    let pressed = kit::layer(ui, "pair-footer", area, |rux| {
+        dialog::footer(rux, inner, others, (label, true))
+    });
     let Some(index) = pressed else { return };
     match (showing.view.guide, index < others.len()) {
         (true, true) => outcome.open_download = true,
@@ -762,7 +760,9 @@ pub fn asking_sentence(claim: &pairing::Claim, state: &PairingState) -> String {
     let addresses = state.network.as_ref().map(|n| n.addresses.clone()).unwrap_or_default();
     let route = routes::route_of_via(&claim.via, &addresses, &state.public_hosts);
     match route {
-        Some(route) => format!("\"{}\" is asking to pair \u{b7} on {}", claim.device_name, route.label()),
+        Some(route) => {
+            format!("\"{}\" is asking to pair \u{b7} on {}", claim.device_name, route.label())
+        }
         None => format!("\"{}\" is asking to pair", claim.device_name),
     }
 }

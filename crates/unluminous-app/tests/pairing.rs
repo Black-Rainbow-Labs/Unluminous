@@ -679,7 +679,11 @@ fn desktop_network(serve_done: bool, phone_online: bool) -> Value {
 }
 
 /// A board for the setup screens: Tailscale signed in, one public host name, no phone paired.
-fn a_board_for_the_setup_screens(name: &str, serve_done: bool, phone_online: bool) -> ScriptedBoard {
+fn a_board_for_the_setup_screens(
+    name: &str,
+    serve_done: bool,
+    phone_online: bool,
+) -> ScriptedBoard {
     let board = ScriptedBoard::start(name);
     standard_answers(&board, "running");
     board.answer("GET", "/pair/network", 200, desktop_network(serve_done, phone_online));
@@ -877,7 +881,10 @@ fn d3_pair_another_phone_makes_a_new_offer_and_keeps_the_dialog_open() {
     wait_until(&mut harness, "the second offer", |app| app.pairing.offer_id() == Some("offer-2"));
     assert_eq!(harness.state().pairing.face(), Face::Scanning);
     assert!(harness.state().pair_dialog.showing);
-    assert!(board.requests("DELETE", "/pair/offers/offer-1").is_empty(), "a paired offer is not deleted");
+    assert!(
+        board.requests("DELETE", "/pair/offers/offer-1").is_empty(),
+        "a paired offer is not deleted"
+    );
 }
 
 #[test]
@@ -892,9 +899,13 @@ fn d4_the_tailscale_guide_checks_each_step_and_offers_a_button_for_the_one_not_d
     harness.get_by_label("2 of 3 done settings");
     harness.get_by_label("Install Tailscale: Found Tailscale 1.90.1 on this computer (done)");
     harness.get_by_label("Sign in: Connected as pc.tail1234.ts.net (100.75.142.76) (done)");
-    harness.get_by_label_contains("Pass the board's port through: Tailscale here runs in userspace mode");
+    harness.get_by_label_contains(
+        "Pass the board's port through: Tailscale here runs in userspace mode",
+    );
     harness.get_by_label("Now set up the phone settings");
-    harness.get_by_label("Unluminous on the phone has a guide: Settings \u{203A} Connection \u{203A} Tailscale");
+    harness.get_by_label(
+        "Unluminous on the phone has a guide: Settings \u{203A} Connection \u{203A} Tailscale",
+    );
     save_picture(&mut harness, "d4-tailscale-guide-two-of-three");
     board.answer(
         "POST",
@@ -918,7 +929,9 @@ fn d4_with_every_step_done_no_step_has_a_button() {
     harness.state_mut().pair_dialog.view.guide = true;
     steady(&mut harness);
     harness.get_by_label("3 of 3 done settings");
-    harness.get_by_label("Pass the board's port through: tailscale serve is running for port 8196 (done)");
+    harness.get_by_label(
+        "Pass the board's port through: tailscale serve is running for port 8196 (done)",
+    );
     assert!(harness.query_by_label("Fix Tailscale").is_none());
     harness.get_by_label("Open the Tailscale download page");
     save_picture(&mut harness, "d4-tailscale-guide-three-of-three");
@@ -966,11 +979,14 @@ fn d5_the_phones_page_says_home_and_away_and_shows_a_chip_for_each_route() {
         { "kind": "lan", "host": "192.168.0.48", "port": 8196, "ok": true, "ms": 9, "reason": "ok", "message": "" },
         { "kind": "tailscale-ip", "host": "100.75.142.76", "port": 8196, "ok": false, "ms": Value::Null, "reason": "no-route", "message": "" }
     ] });
-    let mut iphone = an_alex("iPhone 16 Pro", json!({ "at": iso_after(-100), "results": [
+    let mut iphone = an_alex(
+        "iPhone 16 Pro",
+        json!({ "at": iso_after(-100), "results": [
         { "kind": "lan", "host": "192.168.0.48", "port": 8196, "ok": true, "ms": 9, "reason": "ok", "message": "" },
         { "kind": "tailscale-ip", "host": "100.75.142.76", "port": 8196, "ok": true, "ms": 40, "reason": "ok", "message": "" },
         { "kind": "internet", "host": "tasks.example.com", "port": 443, "ok": true, "ms": 96, "reason": "ok", "message": "" }
-    ] }));
+    ] }),
+    );
     iphone["lastSeenVia"] = json!("100.75.142.76:8196");
     let mut ipad = a_device(4, "Alex's iPad");
     ipad["model"] = json!("iPad14,6");
@@ -980,7 +996,9 @@ fn d5_the_phones_page_says_home_and_away_and_shows_a_chip_for_each_route() {
     harness.set_size(egui::vec2(1180.0, 1300.0));
     did(&mut harness, "modal open settings --page phones");
     wait_until(&mut harness, "the devices and the network", |app| {
-        app.pairing.devices.len() == 2 && app.pairing.network.is_some() && !app.pairing.public_hosts.is_empty()
+        app.pairing.devices.len() == 2
+            && app.pairing.network.is_some()
+            && !app.pairing.public_hosts.is_empty()
     });
     steady(&mut harness);
     steady(&mut harness);
@@ -1000,7 +1018,11 @@ fn d5_the_phones_page_says_home_and_away_and_shows_a_chip_for_each_route() {
     };
     let now = app.pairing.now_ms();
     let seen = |index: usize| {
-        unluminous_app::components::phones_page::last_seen_line(&app.pairing.devices[index], now, &facts)
+        unluminous_app::components::phones_page::last_seen_line(
+            &app.pairing.devices[index],
+            now,
+            &facts,
+        )
     };
     assert_eq!(seen(0), "seen 2 minutes ago through Tailscale");
     assert_eq!(seen(1), "seen 2 minutes ago through Home Wi-Fi");
@@ -1030,7 +1052,11 @@ fn pair_details_opens_and_closes_details_like_the_button() {
     assert_eq!(opened["detailsOpen"], true);
     steady(&mut harness);
     harness.get_by_label("Include 192.168.0.48:8196");
-    assert_eq!(did(&mut harness, "pair details")["detailsOpen"], true, "opening twice leaves it open");
+    assert_eq!(
+        did(&mut harness, "pair details")["detailsOpen"],
+        true,
+        "opening twice leaves it open"
+    );
     assert_eq!(did(&mut harness, "pair details --close")["detailsOpen"], false);
     steady(&mut harness);
     assert!(harness.query_by_label("Include 192.168.0.48:8196").is_none());
@@ -1047,11 +1073,19 @@ fn pair_guide_and_its_step_buttons_do_what_the_buttons_do() {
     );
     let mut harness = pairing_harness(&board);
     open_the_setup_dialog(&mut harness);
-    assert_eq!(refused(&mut harness, "pair guide-step fix-tailscale"), "not-applicable", "guide closed");
+    assert_eq!(
+        refused(&mut harness, "pair guide-step fix-tailscale"),
+        "not-applicable",
+        "guide closed"
+    );
     assert_eq!(did(&mut harness, "pair guide")["guide"], true);
     steady(&mut harness);
     harness.get_by_label("2 of 3 done settings");
-    assert_eq!(refused(&mut harness, "pair guide-step download"), "not-applicable", "Tailscale is installed");
+    assert_eq!(
+        refused(&mut harness, "pair guide-step download"),
+        "not-applicable",
+        "Tailscale is installed"
+    );
     assert_eq!(refused(&mut harness, "pair guide-step nonsense"), "usage");
     assert_eq!(refused(&mut harness, "pair guide-step check-again"), "not-applicable", "signed in");
     did(&mut harness, "pair guide-step fix-tailscale");
@@ -1102,7 +1136,11 @@ fn pair_another_makes_a_new_offer_after_a_phone_is_paired_and_is_refused_before(
     did(&mut harness, "pair another");
     wait_until(&mut harness, "the second offer", |app| app.pairing.offer_id() == Some("offer-2"));
     assert!(board.requests("DELETE", "/pair/offers/offer-1").is_empty());
-    assert_eq!(refused(&mut harness, "pair another"), "not-applicable", "no phone is paired in the new offer");
+    assert_eq!(
+        refused(&mut harness, "pair another"),
+        "not-applicable",
+        "no phone is paired in the new offer"
+    );
 }
 
 #[test]
