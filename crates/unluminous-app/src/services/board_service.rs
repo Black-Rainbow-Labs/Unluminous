@@ -180,8 +180,17 @@ pub fn is_registered(data: &Path) -> bool {
 }
 
 /// Stop the task and start it again. The job object ends the programs with the launcher.
+///
+/// `/Run` is sent only once the old launcher has gone, which its mutex says: the task ignores a second instance, and
+/// a `/Run` sent straight after `/End` arrived while Task Scheduler still counted the old one as running, so nothing
+/// started. Waits at most five seconds.
 pub fn restart() -> Result<String, String> {
     let _ = schtasks(&["/End", "/TN", TASK_NAME]);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while a_launcher_is_running() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    std::thread::sleep(Duration::from_millis(300));
     schtasks(&["/Run", "/TN", TASK_NAME]).map(|_| "The board is restarting.".to_owned())
 }
 
@@ -314,6 +323,14 @@ fn look_after(kept: &mut Kept, folder: &Path, job_object: usize) {
     }
 }
 
+/// Whether a board this launcher did not start holds the board's port: the board, the last of `kept`, is not
+/// running here and its port answers. Then its terminal daemon is that board's business too, so neither program is
+/// started. On this PC the Service Manager's board holds 8096 while its own daemon on 8097 is stopped, and a daemon
+/// started here would take 8097 from it.
+fn another_board_answers(kept: &[Kept]) -> bool {
+    kept.last().is_some_and(|board| board.child.is_none() && port_answers(board.port))
+}
+
 /// `unluminous.exe --board-service`: keep the board's two programs running until this process is ended.
 /// Answers the exit status.
 pub fn run() -> i32 {
@@ -340,7 +357,18 @@ pub fn run() -> i32 {
             said_busy: false,
         })
         .collect();
+    let mut said_another_board = false;
     loop {
+        if another_board_answers(&kept) {
+            if !said_another_board {
+                let line = "another board already answers on the board's port, so neither program is started";
+                note(&kept[kept.len() - 1].job.log, line);
+                said_another_board = true;
+            }
+            std::thread::sleep(Duration::from_secs(30));
+            continue;
+        }
+        said_another_board = false;
         for program in &mut kept {
             look_after(program, &data, job_object);
         }
@@ -355,11 +383,30 @@ pub fn run() -> i32 {
     }
 }
 
+/// The launcher's mutex, which says one is running.
+const LAUNCHER_MUTEX: &str = "Local\\UnluminousTasksBoardService";
+
+/// Whether a launcher is running in this session: its mutex exists.
+fn a_launcher_is_running() -> bool {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
+    let name: Vec<u16> = LAUNCHER_MUTEX.encode_utf16().chain([0]).collect();
+    // SAFETY: the name is a terminated UTF-16 string that outlives the call; a handle opened here is closed here.
+    unsafe {
+        let handle = OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, 0, name.as_ptr());
+        if handle.is_null() {
+            return false;
+        }
+        CloseHandle(handle);
+        true
+    }
+}
+
 /// A named mutex held for the launcher's life, or `None` when another launcher already holds it.
 fn the_only_launcher() -> Option<usize> {
     use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
     use windows_sys::Win32::System::Threading::CreateMutexW;
-    let name: Vec<u16> = "Local\\UnluminousTasksBoardService".encode_utf16().chain([0]).collect();
+    let name: Vec<u16> = LAUNCHER_MUTEX.encode_utf16().chain([0]).collect();
     // SAFETY: the name is a terminated UTF-16 string that outlives the call.
     let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
     // SAFETY: asked straight after the call it describes.
