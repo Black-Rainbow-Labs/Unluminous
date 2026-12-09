@@ -39,6 +39,33 @@ impl TabRegions {
     }
 }
 
+/// The blocks a notebook's code cells could collapse, each cell read on its own with the notebook's
+/// language, and numbered in the lines of the whole document.
+///
+/// **A region never leaves its cell** (`task-3317`). The notebook used to be read as one file, by its
+/// `.ipynb` path, so a `#` line was a comment and a run of them went on through the next cell's
+/// `# %% [markdown]` marker and its heading. Collapsing that run hid the Markdown cell's paragraph, so
+/// its rendering, and the outputs of the cell above, were drawn over the cell below.
+///
+/// @param text - the notebook's document, its cells written as percent text
+/// @param reading - how a code cell is read, from the notebook's language
+pub(crate) fn regions_of_the_cells(text: &str, reading: folding::Reading<'_>) -> Vec<Region> {
+    let mut regions = Vec::new();
+    for span in unluminous_jupyter::text::spans(text) {
+        if span.kind != unluminous_jupyter::nbformat::CellKind::Code || span.body.is_empty() {
+            continue;
+        }
+        let Some(body) = text.get(span.body_bytes.clone()) else { continue };
+        let first = span.body.start;
+        regions.extend(folding::regions(body, reading).into_iter().map(|region| Region {
+            head: region.head + first,
+            body: region.body.start + first..region.body.end + first,
+            kind: region.kind,
+        }));
+    }
+    regions
+}
+
 impl UnluminousApp {
     /// Everything in the tab at `index` that could be collapsed, read from its live text and kept
     /// until that text changes.
@@ -58,7 +85,14 @@ impl UnluminousApp {
             // reason: both are one linear pass over the text on every change. It keeps its line
             // numbers and loses its arrows, which is what `colour_the_file` already does about
             // colours, and it says so in the same place.
-            let regions = if !too_large && file_kind::folding_applies(self.files.at(index).path()) {
+            let notebook = self.files.at(index).notebook.is_some();
+            let regions = if !too_large && notebook {
+                let path = self.files.at(index).path().map(|path| self.language_path(path));
+                let grammars = self.plugins.grammars();
+                let reading = file_kind::folding_reading(path.as_deref(), grammars);
+                let text = self.files.at(index).document.text().to_string();
+                regions_of_the_cells(&text, reading)
+            } else if !too_large && file_kind::folding_applies(self.files.at(index).path()) {
                 let grammars = self.plugins.grammars();
                 let path = self.files.at(index).path().map(Path::to_path_buf);
                 let reading = file_kind::folding_reading(path.as_deref(), grammars);

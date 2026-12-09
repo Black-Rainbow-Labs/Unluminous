@@ -892,3 +892,42 @@ fn the_kernel_picker_keeps_its_words_inside_itself() {
     assert!(kernel.width() < 260.0, "the button is too narrow for its words: {kernel:?}");
     harness.snapshot(shot("notebook_kernel_picker"));
 }
+
+/// `task-3317`: *"If i zoom into a lean notebook, then resize the panel, the letters start overlapping"*. The
+/// notebook was read for folding as one Python file, so the `#` lines at the end of a code cell and the next
+/// cell's `# %% [markdown]` marker were one run of comments, and collapsing it hid the Markdown cell. Its rendering
+/// and the outputs above it were then drawn over the cell below. A block is now read inside its own cell.
+#[test]
+fn a_block_that_can_be_collapsed_never_reaches_past_its_cell() {
+    let (_, mut harness) = a_window_on(
+        "unluminous-notebook-folds-in-cells",
+        &[
+            ("code", "def my_id(x):\n    return x\n\n# one\n# two"),
+            ("markdown", "## A heading\n\nSome words under it."),
+            ("code", "# three\n# four\nprint(1)"),
+        ],
+    );
+    let listed = did(&mut harness, "fold list --json");
+    let regions = listed["regions"].as_array().cloned().unwrap_or_default();
+    assert!(!regions.is_empty(), "the code cells have blocks: {listed}");
+    let spans = harness.state().files.active().notebook.as_ref().unwrap().spans.clone();
+    for region in &regions {
+        let head = region["line"].as_u64().unwrap() as usize - 1;
+        let last = region["lastLine"].as_u64().unwrap() as usize - 1;
+        let cell =
+            spans.iter().position(|span| span.body.contains(&head)).expect("head is in a cell");
+        assert!(
+            spans[cell].body.contains(&last),
+            "block {head}..{last} leaves cell {cell}: {listed}"
+        );
+    }
+    did(&mut harness, "fold collapse --all");
+    steady(&mut harness);
+    let tab = harness.state().files.active().notebook.as_ref().unwrap();
+    let heading = tab.spans[1].body.start;
+    let layout = &harness.state().files.active().cached.layout;
+    assert!(
+        layout.lines.iter().any(|line| line.paragraph == heading),
+        "the Markdown cell's paragraph is still laid out with everything collapsed"
+    );
+}
