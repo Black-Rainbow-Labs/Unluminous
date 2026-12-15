@@ -1858,7 +1858,17 @@ fn field_column(
             requests.extend(write(board, task, Field::Effort(chosen)));
         }
         if offers_a_machine(board, task) {
-            machine_choice(board, rux, selects, &mut requests, &mut pen, area.min.x, width, task, gap);
+            machine_choice(
+                board,
+                rux,
+                selects,
+                &mut requests,
+                &mut pen,
+                area.min.x,
+                width,
+                task,
+                gap,
+            );
         }
     }
 
@@ -2079,7 +2089,17 @@ fn offers_a_machine(board: &AgentTasks, task: &Task) -> bool {
 /// @param task - the ticket
 /// @param gap - the space between fields
 #[allow(clippy::too_many_arguments)]
-fn machine_choice(board: &mut AgentTasks, rux: &mut rux::Rux<'_>, selects: &mut std::collections::HashMap<&'static str, rux::components::SelectState>, requests: &mut Vec<Request>, pen: &mut f32, left: f32, width: f32, task: &Task, gap: f32) {
+fn machine_choice(
+    board: &mut AgentTasks,
+    rux: &mut rux::Rux<'_>,
+    selects: &mut std::collections::HashMap<&'static str, rux::components::SelectState>,
+    requests: &mut Vec<Request>,
+    pen: &mut f32,
+    left: f32,
+    width: f32,
+    task: &Task,
+    gap: f32,
+) {
     let theme = rux.theme();
     let machine = task.machine.clone().unwrap_or_default();
     let mut machines: Vec<(String, String)> = tasks_client::MACHINES
@@ -2089,9 +2109,14 @@ fn machine_choice(board: &mut AgentTasks, rux: &mut rux::Rux<'_>, selects: &mut 
     if !machine.is_empty() && !machines.iter().any(|(key, _)| *key == machine) {
         machines.push((machine.clone(), machine.clone()));
     }
-    let pc = tasks_client::MACHINES.iter().find(|known| known.key.is_none()).map_or("PC", |known| known.label);
+    let pc = tasks_client::MACHINES
+        .iter()
+        .find(|known| known.key.is_none())
+        .map_or("PC", |known| known.label);
     let lead = SelectLead::Mark(Icon::Cube, theme.ink.i400);
-    if let Some(chosen) = choice(rux, selects, pen, left, width, "Machine", lead, &machines, &machine, Some(pc), gap) {
+    if let Some(chosen) =
+        choice(rux, selects, pen, left, width, "Machine", lead, &machines, &machine, Some(pc), gap)
+    {
         requests.extend(write(board, task, Field::Machine(chosen)));
     }
 }
