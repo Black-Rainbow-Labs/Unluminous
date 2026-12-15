@@ -2940,9 +2940,9 @@ dependencies = [
 
 [[package]]
 name = "inillucent-base"
-version = "2.10.3"
+version = "2.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "94c205fe1dfa71d7a4d0f887b8a7a687bf56892e58ede9afca37771a4314ddc8"
+checksum = "4c245a48c155383ee76edeeadb3f165d3494c27476894b152c888f78bb3bea5b"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
@@ -2950,9 +2950,9 @@ dependencies = [
 
 [[package]]
 name = "inillucent-catalog"
-version = "2.10.3"
+version = "2.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6300aa05b65278649b9ba94857371f27201ae09d274eaee6a400bea7c3e2fac3"
+checksum = "3b7c9148a0e39e5e3d7ab918fd9e82d83b5a59590f203df3f7b203ee2ee0cecc"
 dependencies = [
  "inillucent-base",
  "inillucent-pool",
@@ -2964,9 +2964,9 @@ dependencies = [
 
 [[package]]
 name = "inillucent-core"
-version = "2.10.3"
+version = "2.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47bd1027c1f9d9b43fc0cb84a48bcbde5dbb6617a3c20d11f57a17195ce7fd04"
+checksum = "1397dc1c0c8e59d4797e53e06d4f2267691bce6f69392bdb10b983b514d0ca4c"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -2983,18 +2983,18 @@ dependencies = [
 
 [[package]]
 name = "inillucent-driver"
-version = "2.10.3"
+version = "2.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "26a2c64b07727e919345dcb1d804c241609e5d42802dd4b5adc7357c61ce8ef3"
+checksum = "a934cc9188025038398569c16bcafa669bdf1b626dc397df71ca3a842a71162c"
 dependencies = [
  "inillucent-engine",
 ]
 
 [[package]]
 name = "inillucent-engine"
-version = "2.10.3"
+version = "2.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c5228fee05244128d50b7e0f040fab9be4d814a414b66a409d7632d5570491b2"
+checksum = "900d47a80a728be5a1cc5a689a6a6b322b1eeb29098b6f196d91528fafb199ff"
 dependencies = [
  "inillucent-base",
  "inillucent-catalog",
@@ -3013,9 +3013,9 @@ dependencies = [
 
 [[package]]
 name = "inillucent-exec"
-version = "2.10.3"
+version = "2.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e1ced54db849d16a6e3ac8716d5edcdf156999c361610f67ec7dad14d134cbe6"
+checksum = "06d53dfb4985531137cb91c82b5d36de53d9084c74610541ed700ec84d6d8296"
 dependencies = [
  "inillucent-base",
  "inillucent-pool",
@@ -3027,9 +3027,9 @@ dependencies = [
 
 [[package]]
 name = "inillucent-ext"
-version = "2.10.3"
+version = "2.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c04aaf471ad3cca0893d47cb89c285e019442090511303224eef6316c907483e"
+checksum = "c500fdf3c33a5ecead43c5e6b702163adb8bdfe289f064a74e746f5471379271"
 dependencies = [
  "inillucent-base",
  "inillucent-catalog",
@@ -3040,9 +3040,9 @@ dependencies = [
 
 [[package]]
 name = "inillucent-pool"
-version = "2.10.3"
+version = "2.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4d1da20a4c0b7e849c776a0e094241fd34e3a76f0bcfec5ac342515861567793"
+checksum = "d7c6c884ac5df09d3eb960e2f762151bdb6064498cefe96d302d850a3eba1366"
 dependencies = [
  "inillucent-base",
  "inillucent-vfs",
@@ -3050,9 +3050,9 @@ dependencies = [
 
 [[package]]
 name = "inillucent-scalar"
-version = "2.10.3"
+version = "2.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "634d05747bb78848890c0b09802e388ea3dba4a881679a20fd45359967101f52"
+checksum = "fe34e78a477c6c8ce78733890f622e946b9a05b76563c3cfa28dc15502948297"
 dependencies = [
  "inillucent-base",
  "inillucent-sql",
@@ -3062,9 +3062,9 @@ dependencies = [
 
 [[package]]
 name = "inillucent-search"
-version = "2.10.3"
+version = "2.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "de90d6622e1c90622106beee22a8b42c086abd1ea0bb0631cdf754caf5e923ba"
+checksum = "ee34cda6178e4fc6b14a0b191dd318cd3ccb65a6c711c55db296014e3925a36e"
 dependencies = [
  "inillucent-base",
  "inillucent-core",
@@ -3074,9 +3074,9 @@ dependencies = [
 
 [[package]]
 name = "inillucent-sql"
-version = "2.10.3"
+version = "2.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d77ac154971682d58c3e1b2936432ccff578db6622d61701d67dc4bfc62c3faf"
+checksum = "50e9c8e9db706c17da8e09940143581c0bbf965f88e48b26763e50091e79f878"
 dependencies = [
  "inillucent-base",
  "inillucent-value",
@@ -3084,9 +3084,9 @@ dependencies = [
 
 [[package]]
 name = "inillucent-sqlite-reader"
-version = "2.10.3"
+version = "2.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a521f506e191e06288e13009a40a37875fdcd9b777cc2e8309f4d58492ef5dab"
+checksum = "d091b6b1f76da33aebb9f49ed21f9082505195390e49d240b3c3d02f6606d783"
 dependencies = [
  "inillucent-base",
  "inillucent-catalog",
@@ -3100,9 +3100,9 @@ dependencies = [
 
 [[package]]
 name = "inillucent-storage"
-version = "2.10.3"
+version = "2.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "82c6b2e722856156ec0d1bb722fadf02196de2b7b83b53067dd0755b7b05882b"
+checksum = "a19a438e2d9c8cf6049da0c755630d10446665833cfd5260cccc92816a62853f"
 dependencies = [
  "inillucent-base",
  "inillucent-value",
@@ -3111,9 +3111,9 @@ dependencies = [
 
 [[package]]
 name = "inillucent-transaction"
-version = "2.10.3"
+version = "2.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d92680661a8bb9ac58391158fd2c0fe7b32e1648e1a65b9c5534585c3925608c"
+checksum = "050a3cf9ee1a49c6260155d2cfef318411f693509684e3dc01ceeecd51c4b9d4"
 dependencies = [
  "inillucent-base",
  "inillucent-storage",
@@ -3122,9 +3122,9 @@ dependencies = [
 
 [[package]]
 name = "inillucent-tree"
-version = "2.10.3"
+version = "2.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f39ad87860dfa5b34877b8e1e7c3a93c0828c9a291fdc3de3b2d9d8fcd48c457"
+checksum = "d5a1b4ff5e3f87c867191c688e9f0720030ff6e8f237f343a8f981f2d5dd70d3"
 dependencies = [
  "inillucent-base",
  "inillucent-pool",
@@ -3134,9 +3134,9 @@ dependencies = [
 
 [[package]]
 name = "inillucent-txn"
-version = "2.10.3"
+version = "2.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0af8eb9225d1ef5b9bba6550784a6c90f55b458104ead27691ef202b1725ab01"
+checksum = "4674ed43a0314d538eb4495a8df97a56ade9e78e67747fc2fbba9e5dbe137e04"
 dependencies = [
  "inillucent-base",
  "inillucent-pool",
@@ -3148,18 +3148,18 @@ dependencies = [
 
 [[package]]
 name = "inillucent-value"
-version = "2.10.3"
+version = "2.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "011baf853a0a20660870b237093391aa7d1ce246599a4675a8f92c4bfd138237"
+checksum = "5135525000f4ffaa9ba93c54f0bba34b724f1fc9adef3f11d7467e8143845ee0"
 dependencies = [
  "inillucent-base",
 ]
 
 [[package]]
 name = "inillucent-vfs"
-version = "2.10.3"
+version = "2.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "339591c51f09a6688a7f1a66916bce9fe88e739d27b8bfa8d646d210ac5553d5"
+checksum = "2398571de4fa5c1176c856321d49fb7307f80ef86e91336fa064b3176bc4ac04"
 dependencies = [
  "inillucent-base",
  "libc",
@@ -3168,9 +3168,9 @@ dependencies = [
 
 [[package]]
 name = "inillucent-wal"
-version = "2.10.3"
+version = "2.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "498bba799fcfefdfc51b83e0dc2ac23b22d06105ae4c029ac9fede1d3986380e"
+checksum = "27bebf1c3179a39d98ffd9f24f2e8633c43d2a45daf90147fc3aef81772653fe"
 dependencies = [
  "inillucent-base",
  "inillucent-vfs",
@@ -7141,7 +7141,7 @@ checksum = "39ec24b3121d976906ece63c9daad25b85969647682eee313cb5779fdd69e14e"
 
 [[package]]
 name = "unluminous-app"
-version = "1.38.0"
+version = "1.39.0"
 dependencies = [
  "ab_glyph",
  "arboard",
@@ -7211,7 +7211,7 @@ dependencies = [
 
 [[package]]
 name = "unluminous-chat"
-version = "1.38.0"
+version = "1.39.0"
 dependencies = [
  "serde_json",
  "sha2",
@@ -7220,7 +7220,7 @@ dependencies = [
 
 [[package]]
 name = "unluminous-cli"
-version = "1.38.0"
+version = "1.39.0"
 dependencies = [
  "atrius-index",
  "blake3",
@@ -7231,7 +7231,7 @@ dependencies = [
 
 [[package]]
 name = "unluminous-core"
-version = "1.38.0"
+version = "1.39.0"
 dependencies = [
  "unicode-segmentation",
  "unicode-width",
@@ -7239,14 +7239,14 @@ dependencies = [
 
 [[package]]
 name = "unluminous-dap"
-version = "1.38.0"
+version = "1.39.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "unluminous-db"
-version = "1.38.0"
+version = "1.39.0"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.3.4",
@@ -7260,7 +7260,7 @@ dependencies = [
 
 [[package]]
 name = "unluminous-git"
-version = "1.38.0"
+version = "1.39.0"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
@@ -7268,14 +7268,14 @@ dependencies = [
 
 [[package]]
 name = "unluminous-jupyter"
-version = "1.38.0"
+version = "1.39.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "unluminous-lsp"
-version = "1.38.0"
+version = "1.39.0"
 dependencies = [
  "serde_json",
  "unluminous-core",
@@ -7284,7 +7284,7 @@ dependencies = [
 
 [[package]]
 name = "unluminous-sheet"
-version = "1.38.0"
+version = "1.39.0"
 dependencies = [
  "base64 0.22.1",
  "crc32fast",
@@ -7298,7 +7298,7 @@ dependencies = [
 
 [[package]]
 name = "unluminous-terminal"
-version = "1.38.0"
+version = "1.39.0"
 dependencies = [
  "ab_glyph_rasterizer",
  "kurbo 0.13.1",
@@ -7312,7 +7312,7 @@ dependencies = [
 
 [[package]]
 name = "unluminous-voice"
-version = "1.38.0"
+version = "1.39.0"
 dependencies = [
  "block2 0.6.2",
  "cpal",
@@ -7329,7 +7329,7 @@ dependencies = [
 
 [[package]]
 name = "unluminous-word"
-version = "1.38.0"
+version = "1.39.0"
 dependencies = [
  "ab_glyph",
  "aes",
