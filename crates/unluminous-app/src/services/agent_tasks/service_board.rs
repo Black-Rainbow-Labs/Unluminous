@@ -585,6 +585,7 @@ impl ServiceBoard {
             epic_id: edit.epic_id,
             effort: edit.effort.clone(),
             agent_project_id: edit.project.clone(),
+            machine: edit.machine.clone(),
             ..Default::default()
         };
         self.then_read_ticket(id, |client| {

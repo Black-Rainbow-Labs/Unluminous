@@ -1864,6 +1864,9 @@ impl AgentTasks {
                 };
                 edit.epic_id = Some(epic);
             }
+            Field::Machine(value) => {
+                edit.machine = Some(machine_named(value)?);
+            }
         }
         self.store()?.edit_task(id, &edit, &clock::now())?;
         self.refresh()
@@ -3269,6 +3272,35 @@ pub enum Field {
     Effort(String),
     Project(String),
     Epic(String),
+    /// The computer the agent runs on (ai-service task-3454), by machine id; empty is the PC.
+    Machine(String),
+}
+
+/// The machine id a Machine field value names (ai-service task-3454): `None` for the PC (an empty value), the id for
+/// one of `tasks_client::MACHINES`, and an error for anything else.
+/// @param value - what the Machine field chose
+pub fn machine_named(value: &str) -> Result<Option<String>, String> {
+    let machine = value.trim();
+    if machine.is_empty() {
+        return Ok(None);
+    }
+    match tasks_client::MACHINES.iter().any(|known| known.key == Some(machine)) {
+        true => Ok(Some(machine.to_owned())),
+        false => Err(format!("there is no `{machine}` machine")),
+    }
+}
+
+#[cfg(test)]
+mod machine_tests {
+    use super::machine_named;
+
+    #[test]
+    fn the_machine_field_names_the_pc_the_mac_and_old_mac_and_nothing_else() {
+        assert_eq!(machine_named(""), Ok(None));
+        assert_eq!(machine_named("macbook-pro"), Ok(Some("macbook-pro".to_owned())));
+        assert_eq!(machine_named(" old-mac "), Ok(Some("old-mac".to_owned())));
+        assert!(machine_named("toaster").is_err());
+    }
 }
 
 /// The effort levels a ticket may name.

@@ -1647,6 +1647,10 @@ fn fields(
     let fields = match task.assignee.is_an_agent() {
         true => 6.0,
         false => 4.0,
+    } + match offers_a_machine(board, task) {
+        // The Machine field (ai-service task-3454).
+        true => 1.0,
+        false => 0.0,
     };
     let start = match new {
         true => 0.0,
@@ -1853,6 +1857,9 @@ fn field_column(
         ) {
             requests.extend(write(board, task, Field::Effort(chosen)));
         }
+        if offers_a_machine(board, task) {
+            machine_choice(board, rux, selects, &mut requests, &mut pen, area.min.x, width, task, gap);
+        }
     }
 
     // On agent-tasks-service's board, the service's projects, which every client offers and which include every
@@ -2049,6 +2056,44 @@ pub(super) fn choice(
     outcome.chosen.and_then(|index| values.get(index).cloned()).filter(|value| {
         Some(value.as_str()) != selected.and_then(|at| values.get(at)).map(String::as_str)
     })
+}
+
+/// Whether the ticket gets a Machine field (ai-service task-3454): only on agent-tasks-service's board, which runs
+/// agents on other computers, and only for Claude, the one agent the other computers' terminal daemons run. The
+/// plugin's own board runs every agent on this computer.
+/// @param board - the board the ticket is on
+/// @param task - the ticket
+fn offers_a_machine(board: &AgentTasks, task: &Task) -> bool {
+    board.service_board().is_some() && task.assignee == Assignee::Claude
+}
+
+/// The Machine field: the PC, the MacBook Pro or old-mac, from the list the phone uses (`tasks_client::MACHINES`).
+/// A machine id the list does not know is kept as a row, so opening a ticket cannot quietly move it to the PC.
+/// @param board - the board the ticket is on
+/// @param rux - the frame's drawing context
+/// @param selects - the open state of each select
+/// @param requests - where a failed write is reported
+/// @param pen - the top of the next field, moved past this one
+/// @param left - the column's left edge
+/// @param width - the column's width
+/// @param task - the ticket
+/// @param gap - the space between fields
+#[allow(clippy::too_many_arguments)]
+fn machine_choice(board: &mut AgentTasks, rux: &mut rux::Rux<'_>, selects: &mut std::collections::HashMap<&'static str, rux::components::SelectState>, requests: &mut Vec<Request>, pen: &mut f32, left: f32, width: f32, task: &Task, gap: f32) {
+    let theme = rux.theme();
+    let machine = task.machine.clone().unwrap_or_default();
+    let mut machines: Vec<(String, String)> = tasks_client::MACHINES
+        .iter()
+        .filter_map(|known| known.key.map(|key| (key.to_owned(), known.label.to_owned())))
+        .collect();
+    if !machine.is_empty() && !machines.iter().any(|(key, _)| *key == machine) {
+        machines.push((machine.clone(), machine.clone()));
+    }
+    let pc = tasks_client::MACHINES.iter().find(|known| known.key.is_none()).map_or("PC", |known| known.label);
+    let lead = SelectLead::Mark(Icon::Cube, theme.ink.i400);
+    if let Some(chosen) = choice(rux, selects, pen, left, width, "Machine", lead, &machines, &machine, Some(pc), gap) {
+        requests.extend(write(board, task, Field::Machine(chosen)));
+    }
 }
 
 /// The value of the Project field's `Other folder...` row, which no folder can be named.

@@ -6468,7 +6468,7 @@ checksum = "61c41af27dd6d1e27b1b16b489db798443478cef1f06a660c96db617ba5de3b1"
 [[package]]
 name = "tasks-client"
 version = "0.1.0"
-source = "git+https://github.com/Black-Rainbow-Labs/unluminous-mobile.git?rev=923361b9939abe3de7253f982542afc0d05da359#923361b9939abe3de7253f982542afc0d05da359"
+source = "git+https://github.com/Black-Rainbow-Labs/unluminous-mobile.git?rev=beab0ebaa649a173e1dad9110c9df51fded01d17#beab0ebaa649a173e1dad9110c9df51fded01d17"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.3.4",

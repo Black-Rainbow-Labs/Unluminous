@@ -1611,6 +1611,10 @@ pub struct TaskEdit {
     pub effort: Option<Option<String>>,
     pub epic_id: Option<Option<i64>>,
     pub project: Option<Option<String>>,
+    /// The computer the ticket's agent runs on (ai-service task-3454): `None` in the inner option is the PC, otherwise a
+    /// machine id such as `macbook-pro` or `old-mac`. Only agent-tasks-service's board keeps it; the plugin's own board
+    /// runs every agent on this computer and leaves it alone.
+    pub machine: Option<Option<String>>,
     /// The JIRA issue this ticket is about, which the JIRA panel on the ticket sets.
     ///
     /// Nothing here talks to JIRA — the board has no HTTP client — so this is the key somebody typed rather than
