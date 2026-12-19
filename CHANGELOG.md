@@ -6,7 +6,12 @@ Written by `tools/changelog.mjs` from the git history, and rewritten by `tools/r
 `tools/release.sh` on every release, so it cannot fall behind. One line per ticket; the version
 bumps the release script makes are left out, because they are the boundaries rather than the work.
 
-## 1.39.0 — 2026-12-15
+## 1.40.0 — 2026-12-19
+
+- Rattle support: a rattle plugin for .rt files and an antt plugin for AnTT specs and proofs (`task-3624`)
+- Accept the plugins page with Rattle and AnTT listed, and the Inillucent tree with the 58 capabilities inillucent 2.11.0 reports (`task-3624`)
+
+## 1.39.0 — 2026-12-14
 
 - A notebook's foldable blocks are read one code cell at a time, with the notebook's language, so a block never reaches past its cell. The notebook was read as one Python file by its .ipynb path, so a run of # lines went on through the next cell's # %% [markdown] marker and heading, and collapsing it hid the Markdown cell: its rendering and the outputs above it were drawn over the cell below. Test: a_block_that_can_be_collapsed_never_reaches_past_its_cell (`task-3317`)
 
