@@ -21,9 +21,8 @@ already been written and one closed with `--discard` was discarded on purpose, s
 reading the file again either way. Ten are kept, the same file twice is one row, and none of it is
 written to disk — travel history rather than state.
 
-**Colours** come from the plugin that claims the extension. Twelve language plugins ship: JavaScript,
-TypeScript, Rust, Python, CSS, HTML, JSON, YAML, TOML, SQL, shell and Mermaid. A file over two
-megabytes is left as plain text with a line in the status bar saying so.
+**Colours** come from the plugin that claims the extension. Forty two language plugins ship: JavaScript, TypeScript, Rust, Python, CSS, HTML, JSON, JSON with Comments, YAML, TOML, XML, SQL, shell, PowerShell, Batch, Mermaid, Go, Java, Kotlin, C, C++, C#, Ruby, PHP, Lua, Swift, Scala, Zig, Groovy, Lean, Rattle, AnTT, Dockerfile, Makefile, CMake, HCL, Protocol Buffers, GraphQL, INI, Properties, `.env` and ignore files. A
+file over two megabytes is left as plain text with a line in the status bar saying so.
 
 ## Completion
 
@@ -304,6 +303,14 @@ project's modules and Mathlib import.
 
 **Lean files** are colored by the bundled Lean plugin and completed by `lake serve`, Lean's own
 language server, found on `PATH` or in `~/.elan/bin`. Errors and the goal view are not drawn yet.
+
+**Rattle files** (`.rt`), Anthropic's Rust-like language whose functions carry proved contracts, are colored
+by the bundled Rattle plugin (`task-3624`): Rust's words, the contract clauses (`requires`, `ensures`,
+`total_if`, `panics_only_if` and the rest), `ghost` items and the Unicode operators of a clause such as
+`≡` and `→`. Go to Definition, references, renaming, folding and `use` path completion work as they do for
+Rust. A crate's specifications and proofs, `.antt` files, are colored by the AnTT plugin, which reads a
+hyphenated name such as `max-needs` as one word. Neither has a language server, and no proof is checked
+in the window: the Rattle toolchain runs on x86-64 Linux only.
 
 **Completion in a notebook asks the kernel.** After `.` or `::` in a code cell the kernel is asked with
 nothing typed, and only its rows are offered there. `Tab` after a word, a `.` or a `:` asks for

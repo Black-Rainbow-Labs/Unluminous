@@ -286,6 +286,19 @@ pub const ALL: &[(&str, &str, Option<&[u8]>)] = &[
         include_str!("../../../plugins/lean/plugin.conf"),
         Some(include_bytes!("../../../plugins/lean/icon.png")),
     ),
+    // Rattle, `task-3624`: Anthropic's verified Rust-like language (`.rt`), and AnTT, the proof
+    // language its specifications and proofs are written in (`.antt`). Two plugins, because the two
+    // disagree on comments, on what a name is and on keywords.
+    (
+        "rattle",
+        include_str!("../../../plugins/rattle/plugin.conf"),
+        Some(include_bytes!("../../../plugins/rattle/icon.png")),
+    ),
+    (
+        "antt",
+        include_str!("../../../plugins/antt/plugin.conf"),
+        Some(include_bytes!("../../../plugins/antt/icon.png")),
+    ),
     // The first plugin that is neither a language nor a pane: five palettes and nothing else. It
     // puts its mark in front of no file — what a theme looks like is the six swatches the Theme
     // page draws — but the marketplace lists it beside the others and a row with nothing where
@@ -1063,6 +1076,8 @@ mod tests {
         "scala",
         "zig",
         "lean",
+        "rattle",
+        "antt",
     ];
 
     /// Which plugin the window gives each file to: the question that decides its colours and its icon.
@@ -1134,6 +1149,9 @@ mod tests {
             ("Main.scala", "scala"),
             ("build.zig", "zig"),
             ("Main.lean", "lean"),
+            ("lib.rt", "rattle"),
+            ("Lib.antt", "antt"),
+            ("dialect.rs", "rust"),
             ("docker-compose.yml", "yaml"),
             (".clang-format", "yaml"),
             ("Cargo.lock", "toml"),
@@ -1357,6 +1375,50 @@ mod tests {
                 "package main\nfunc main() { fmt.Println(\"hi\") }\n",
                 &[("package", Token::Keyword), ("func", Token::Keyword), ("\"hi\"", Token::String)],
             ),
+            // `task-3624`. A Rattle contract: the clause words, an attribute, `prove!` and the
+            // operators of the AnTT inside the braces.
+            (
+                "rattle",
+                "#[never_panics]\npub fn max(x: u8, y: u8) -> u8\n    requires { x ≤ y × y ≡ y }\n    ensures { result ≡ specs.larger x y }\n{\n    prove! { x < 256 };\n    if x < y { y } else { x }\n}\n// a note\nstruct Even { n: u8, ghost even: { n % 2 ≡ 0 } }\n",
+                &[
+                    ("never_panics", Token::Builtin),
+                    ("fn", Token::Keyword),
+                    ("requires", Token::Keyword),
+                    ("ensures", Token::Keyword),
+                    ("ghost", Token::Keyword),
+                    ("≡", Token::Operator),
+                    ("×", Token::Operator),
+                    ("≤", Token::Operator),
+                    ("specs", Token::Builtin),
+                    ("prove", Token::Builtin),
+                    ("u8", Token::Builtin),
+                    ("// a note", Token::Comment),
+                ],
+            ),
+            // AnTT: an import, a signature in Unicode, a hyphenated name read whole, a tactic and
+            // both kinds of comment.
+            (
+                "antt",
+                "-- a note\n{- a longer\n   note -}\nfrom Prim.Native.Nat use ℕ\nabbrev pub larger : ℕ → ℕ → ℕ\nlarger x y = cond (ltb x y) y x\npub max {𝓁} : needs.max-needs {𝓁}\nmax = record { returns = λ known. elim known.if-x-y.branch [ inl way ↦ grind_qf | inr way ↦ grind_qf ] }\n",
+                &[
+                    ("-- a note", Token::Comment),
+                    ("{- a longer\n   note -}", Token::Comment),
+                    ("from", Token::Keyword),
+                    ("use", Token::Keyword),
+                    ("abbrev", Token::Keyword),
+                    ("pub", Token::Keyword),
+                    ("ℕ", Token::Builtin),
+                    ("→", Token::Operator),
+                    ("max-needs", Token::Text),
+                    ("if-x-y", Token::Text),
+                    ("record", Token::Keyword),
+                    ("λ", Token::Keyword),
+                    ("elim", Token::Keyword),
+                    ("↦", Token::Operator),
+                    ("grind_qf", Token::Builtin),
+                    ("cond", Token::Builtin),
+                ],
+            ),
         ];
         for (id, source, expected) in cases {
             let plugin = plugins.get(id).unwrap_or_else(|| panic!("the {id} plugin"));
@@ -1405,6 +1467,12 @@ mod tests {
                 &["Query", "Filter", "Parts"],
             ),
             ("powershell", "function Get-Thing { }\nclass Box { }\n", &["Get-Thing", "Box"]),
+            (
+                "rattle",
+                "pub fn push(&mut self, value: T)\n    ensures { self.new ≡ self.old ++ [ value ] }\n{}\npub struct Even {\n    n: u8,\n    ghost even: { n % 2 ≡ 0 },\n}\n",
+                &["push", "Even", "even"],
+            ),
+            ("antt", "data Colour : Type 0 where\nrecord Point : Type 0 where\n", &["Colour", "Point"]),
         ];
         for (id, source, names) in cases {
             let plugin = plugins.get(id).unwrap_or_else(|| panic!("the {id} plugin"));

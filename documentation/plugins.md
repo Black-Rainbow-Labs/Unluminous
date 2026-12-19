@@ -39,7 +39,7 @@ network involved.
 
 | kind | |
 |---|---|
-| `language` (twelve) | JavaScript, TypeScript, Rust, Python, CSS, HTML, JSON, YAML, TOML, SQL, shell, Mermaid |
+| `language` (forty two) | JavaScript, TypeScript, Rust, Python, CSS, HTML, JSON, JSON with Comments, YAML, TOML, XML, SQL, shell, PowerShell, Batch, Mermaid, Go, Java, Kotlin, C, C++, C#, Ruby, PHP, Lua, Swift, Scala, Zig, Groovy, Lean, Rattle, AnTT, Dockerfile, Makefile, CMake, HCL, Protocol Buffers, GraphQL, INI, Properties, `.env` and ignore files |
 | `ui` (five) | Agent-Chat, Agent-Tasks, Database, Designer, Realm |
 | `theme` (one) | Themes Bundle 1, carrying five |
 

@@ -7759,6 +7759,20 @@ language keys are the code index's own manifests so Go to Definition reads them 
   "Plain text", which is also what keeps Bold and Italic off a `.gitignore`. Add a row there when a plugin
   claims something new. A new plugin's icon is a generic mark, never the project's logo.
 
+### Rattle and AnTT are two plugins (`task-3624`)
+
+`tasks/task-3624-rattle-support-tdd.md` is the design. Rattle (`github.com/anthropics/rattle`) is
+Anthropic's Rust-like language whose contracts are proved down to the executable. Three rules:
+
+- **`rattle` claims `.rt` and is the Rust manifest with Rattle's words added**: the clause words
+  (`requires`, `ensures`, `total_if`, `panics_only_if`, `canceled`, `always`, `spec`), `ghost`, and the
+  Unicode operators of a clause's AnTT as operators. A `.rs` file in a Rattle crate is the Rust dialect and
+  stays Rust. Keep a word that is an ordinary variable name (`result`, `total`, `new`, `old`) off its lists.
+- **`antt` claims `.antt`**, the specifications and proofs. `-` and `'` are word characters, because
+  `max-needs` is one AnTT name. Its keywords are the reserved words in AnTT's `docs/primer.md` §4.1.
+- **Neither has a language server, a run detector or a debugger**: the toolchain is a Linux binary built
+  from source with Bazel, and its executables have no line tables. Add them only when that changes.
+
 ## Designer: a design is an HTML file, and a note is a thread on one of its elements
 
 `task-2254` is the work and `tasks/task-2254-designer-plugin-prd.md` and `-tdd.md` are the design. The
