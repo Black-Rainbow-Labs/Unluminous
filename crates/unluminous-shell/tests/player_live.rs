@@ -281,6 +281,22 @@ fn wait_for_the_engine_to_go(folder: &Path) {
     }
 }
 
+/// Delete the folder, waiting for a file the engine still holds after its lock has gone.
+///
+/// A folder that cannot be taken away has a file in it that could not be read either, so what is left is searched again
+/// before every try. One that still cannot be taken away after twenty seconds fails the test.
+/// @param scratch - the folder
+/// @param web - the engine's folder in it
+fn take_the_folder_away(scratch: &Path, web: &Path) {
+    let until = Instant::now() + Duration::from_secs(20);
+    while let Err(problem) = std::fs::remove_dir_all(scratch) {
+        assert!(Instant::now() < until, "every file was free to be read: {problem}");
+        std::thread::sleep(Duration::from_millis(100));
+        let (left, _) = files_holding_the_clip(web);
+        assert!(left.is_empty(), "the clip was left on the disk: {left:?}");
+    }
+}
+
 fn main() {
     if !unluminous_webview::browser::SUPPORTED {
         println!("there is no web view on this platform, so nothing was played");
@@ -316,6 +332,5 @@ fn main() {
     assert!(read_after > 0, "the engine wrote its folder somewhere else");
     assert!(outcome.held.is_empty(), "on the disk while it played: {:?}", outcome.held);
     assert!(after.is_empty(), "the clip was left on the disk: {after:?}");
-    // Nothing holds a file any more, so a folder that cannot be taken away has a file in it that was not read.
-    std::fs::remove_dir_all(&scratch).expect("every file was free to be read");
+    take_the_folder_away(&scratch, &web);
 }

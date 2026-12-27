@@ -271,10 +271,11 @@ export function readRecords(repo, name) {
  * A binary that crashed is not retried test by test, because libtest did not say which test it was
  * in; it is run again whole. A test that passes alone is a flake, and is written to `flakes.jsonl`
  * with what it failed with, so `node tools/flakes.mjs` can name the tests that do it most.
- * @param options - `{ repo, crate, binaries, manifest, environment, log, commit, retryEnvironment }`
+ * @param options - `{ repo, crate, binaries, manifest, environment, log, commit, retryEnvironment, features }`, where `features`
+ *   is the arguments naming the features the first run had, without which a target that needs one is refused
  */
 export async function retryFailures(options) {
-  const { repo, crate, binaries, manifest, environment, log, commit, retryEnvironment = {} } = options;
+  const { repo, crate, binaries, manifest, environment, log, commit, retryEnvironment = {}, features = [] } = options;
   const stillFailing = [];
   const flaky = [];
   for (const binary of binaries) {
@@ -287,7 +288,7 @@ export async function retryFailures(options) {
       // run once more, whole. One that passes then is recorded as a flake with the line it died on, which
       // is what the next person looking at it needs (`task-2364`: `notebooks` aborted once in a
       // `windows-core` COM call, "misaligned pointer dereference", and did not again in six runs).
-      const args = ['test', '--manifest-path', manifest, '-p', crate, ...targetOf(binary), '--no-fail-fast'];
+      const args = ['test', '--manifest-path', manifest, '-p', crate, ...features, ...targetOf(binary), '--no-fail-fast'];
       console.log(`\n  ${crate} ${binary.source} ended without a result; running it again, whole.`);
       const again = await cargoWithOutput(args, { ...environment, ...retryEnvironment }, log);
       if (again.code === 0) {
@@ -306,7 +307,7 @@ export async function retryFailures(options) {
       continue;
     }
     if (binary.failed.length === 0) continue;
-    const args = ['test', '--manifest-path', manifest, '-p', crate, ...targetOf(binary), '--', '--exact', '--test-threads=1', ...binary.failed];
+    const args = ['test', '--manifest-path', manifest, '-p', crate, ...features, ...targetOf(binary), '--', '--exact', '--test-threads=1', ...binary.failed];
     console.log(`\n  Running ${binary.failed.length} failed test(s) of ${crate} ${binary.source} again, alone: ${binary.failed.join(', ')}`);
     const again = await cargoWithOutput(args, { ...environment, ...retryEnvironment }, log);
     const second = readLibtest(again.output).filter((b) => !b.doc);

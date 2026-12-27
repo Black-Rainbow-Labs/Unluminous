@@ -445,6 +445,7 @@ async function runLane(group, context) {
       const retried = await retryFailures({
         repo,
         crate: run.crate,
+        features: FEATURES[run.crate] ? ['--features', FEATURES[run.crate]] : [],
         binaries,
         manifest: path.join(repo, 'Cargo.toml'),
         environment: runEnvironment,
