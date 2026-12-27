@@ -1070,7 +1070,7 @@ fn main_column(
                     let agent = board.agent_of(task);
                     let said = match agents::chat_is_readable(agent) {
                     true => format!(
-                        "{} names no folder that is there, so its agent's conversation cannot be found. Its                          work is in the Terminal tab.",
+                        "{} names no folder that is there, so its agent's conversation cannot be found. Its work is in the Terminal tab.",
                         task.key
                     ),
                     false => agents::why_the_chat_is_empty(agent),

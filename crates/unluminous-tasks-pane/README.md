@@ -35,6 +35,20 @@ A secret is held in memory for as long as the connection is. Nothing here writes
 is never put on a command line. Where a session is kept between runs is the application's business: Unluminous uses the
 system's keychain.
 
+## Depending on it from another workspace
+
+By git revision, the same one as `unluminous-shell`, whose README has the two `[patch]` lines and the Cargo setting a
+private repository needs.
+
+```toml
+[workspace.dependencies]
+unluminous-shell = { git = "https://github.com/jasonmcaffee/unluminous.git", rev = "<commit>" }
+unluminous-tasks-pane = { git = "https://github.com/jasonmcaffee/unluminous.git", rev = "<commit>" }
+```
+
+The HTTP client is `tasks-client`, from the `unluminous-mobile` repository, pinned to a revision in this workspace's
+`Cargo.toml`. An application that also uses `tasks-client` itself has to name the same revision, or it builds two.
+
 ## An application that runs agents
 
 `host::TasksHost` is everything the pane asks about a ticket's agent: whether it is running, starting it, sending it a

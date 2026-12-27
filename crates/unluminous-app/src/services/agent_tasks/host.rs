@@ -145,7 +145,7 @@ impl TasksHost for AgentTasks {
     }
 
     fn how_to_choose_a_board(&self) -> String {
-        "Settings -> Agent-Tasks -> The board chooses another board or signs in,          and so do `plugins run agent-tasks board-source`, `board-url` and `sign-in`.".to_owned()
+        "Settings -> Agent-Tasks -> The board chooses another board or signs in, and so do `plugins run agent-tasks board-source`, `board-url` and `sign-in`.".to_owned()
     }
 
     fn keep_the_statuses(&mut self, statuses: Statuses) -> Result<(), String> {
