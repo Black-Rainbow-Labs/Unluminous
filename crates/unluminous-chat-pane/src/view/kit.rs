@@ -11,8 +11,8 @@
 
 use egui::Rect;
 
-use crate::services::agent_chat::PaneState;
-use crate::services::plugin_ui::Look;
+use crate::chat::PaneState;
+use unluminous_shell::services::pane::Look;
 
 /// How far a card's raised shadow reaches past it: `-7 -7 16, 8 8 18`.
 pub const CARD_REACH: f32 = 32.0;
@@ -26,10 +26,12 @@ pub fn state<'a>(
     look: &Look<'_>,
     still: bool,
 ) -> &'a rux::RuxState {
-    let state = kept.get_or_insert_with(|| crate::theme::rux_state(crate::theme::rux_theme()));
+    let state = kept.get_or_insert_with(|| {
+        unluminous_shell::theme::rux_state(unluminous_shell::theme::rux_theme())
+    });
     state.set_zoom(look.scale());
     state.set_still(still);
-    crate::theme::in_step(state);
+    unluminous_shell::theme::in_step(state);
     state
 }
 
@@ -60,5 +62,5 @@ pub fn end_frame(pane: &PaneState) {
 
 /// The pane's chat values, in the active theme.
 pub fn chat() -> rux::theme::Chat {
-    crate::theme::rux_theme().chat
+    unluminous_shell::theme::rux_theme().chat
 }

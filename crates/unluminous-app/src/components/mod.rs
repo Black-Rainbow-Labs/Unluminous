@@ -18,7 +18,7 @@
 pub mod about_dialog;
 pub mod activity_bar;
 /// The Agent-Chat pane: the panel, the conversation, the composer and its Settings page.
-pub mod agent_chat;
+pub use unluminous_chat_pane::view as agent_chat;
 /// The Agent-Tasks board, which is the first plugin that draws. Nothing in it decides anything: the
 /// lanes, the drag and the search are `services::agent_tasks`.
 pub mod agent_tasks;
@@ -37,7 +37,7 @@ pub mod database;
 pub mod debug_dialogs;
 pub mod debug_panel;
 pub mod designer;
-pub mod diagram_view;
+pub use unluminous_shell::components::diagram_view;
 pub use unluminous_shell::components::dock;
 pub mod editor_view;
 pub mod explorer;

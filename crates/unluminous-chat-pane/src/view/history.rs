@@ -22,10 +22,10 @@ use egui::{Pos2, Rect, Sense, Vec2};
 use rux::icon::{Icon, Mark};
 use rux::Style;
 
-use crate::components::realm::dialog;
-use crate::components::{modal, settings_kit as kit};
-use crate::services::agent_chat::store::Summary;
-use crate::services::agent_chat::HistoryDropdown;
+use crate::chat::store::Summary;
+use crate::chat::HistoryDropdown;
+use unluminous_shell::components::dialog_kit as dialog;
+use unluminous_shell::components::{modal, settings_kit as kit};
 
 /// How wide the card is, at most. It is the pane's width less [`MARGIN`] on each side up to this
 /// (`task-3297`: *"the conversation history dropdown should be longer and wider, never exceeding the container of agent
@@ -159,7 +159,7 @@ fn list_height(lines: &[Line]) -> f32 {
 
 /// The first second of today in the machine's own time zone, from the time now.
 pub fn start_of_today(now: u64) -> u64 {
-    let time = crate::services::clock::time_of_day();
+    let time = unluminous_shell::services::clock::time_of_day();
     let since = u64::from(time.hour) * 3_600 + u64::from(time.minute) * 60 + u64::from(time.second);
     now.saturating_sub(since)
 }

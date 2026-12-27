@@ -406,6 +406,26 @@ impl Provider {
         ]
     }
 
+    /// An endpoint that speaks the chat completions wire at `url` and wants no key.
+    /// @param name - what it is called, one word
+    /// @param url - the whole address, path included
+    /// @param model - the model to ask for, or empty when the server has one
+    pub fn chat_completions(name: &str, url: &str, model: &str) -> Provider {
+        Provider {
+            name: name.to_owned(),
+            wire: Wire::OpenAi,
+            command: String::new(),
+            url: url.to_owned(),
+            model: model.to_owned(),
+            key_env: String::new(),
+            key_entry: String::new(),
+            max_tokens: DEFAULT_MAX_TOKENS,
+            args: Vec::new(),
+            env: Vec::new(),
+            mode: String::new(),
+        }
+    }
+
     /// Whether this is one of the rows Unluminous ships, unchanged.
     ///
     /// Asked before a row is dropped for naming a program that is not on this machine, so that only a

@@ -97,7 +97,7 @@ pub fn replay(chat: &Conversation) -> String {
     kept.reverse();
     let left_out = lines.len() - kept.len();
     let mut out = String::from(
-        "This conversation began earlier in Unluminous's chat pane, in a session you no longer have. \
+        "This conversation began earlier in this chat pane, in a session you no longer have. \
          Here is what was said, oldest first, so you can carry it on. Answer the message after it.\n\n\
          <earlier-conversation>\n",
     );

@@ -4,6 +4,7 @@
 pub mod allocation_profile;
 pub mod allocation_trace;
 pub mod backdrop_blur;
+pub mod clock;
 pub mod color_glyphs;
 pub mod console;
 pub mod crash_log;
@@ -15,6 +16,7 @@ pub mod frame_trace;
 pub mod graphics_memory;
 pub mod instant;
 pub mod keychain;
+pub mod mermaid_scene;
 pub mod pane;
 pub mod picture;
 pub mod preview_images;

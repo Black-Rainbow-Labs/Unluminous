@@ -1,10 +1,22 @@
 //! A window of another application, built on this crate and the two built on it: a title bar with a menu, a page with
-//! the three themes on it, one modal and a toast, under a name of its own, and from its menu a player.
+//! the three themes on it, one modal and a toast, under a name of its own. From its menu, a player and a chat.
 //!
-//! `cargo run -p unluminous-shell --example blank_window` opens it, and `-- --player` opens it playing the clip.
-//! `tests/blank_window.rs` takes its picture and `tests/player_live.rs` plays the clip in it.
+//! `cargo run -p unluminous-shell --example blank_window` opens it. `-- --player` opens it playing the clip and
+//! `-- --chat` with the chat, which talks to a scripted model in this same program: ask it for a light theme and it
+//! calls the one tool it is offered. `tests/blank_window.rs` takes its picture and holds that conversation, and
+//! `tests/player_live.rs` plays the clip.
 
+use std::cell::RefCell;
 use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use serde_json::json;
+use unluminous_chat::{Conversation, Provider, Tool};
+use unluminous_chat_pane::chat::{AgentChat, Opening};
+use unluminous_chat_pane::frame::ChatFrame;
+use unluminous_chat_pane::host::{Host, Mention, Mentions, ToolProvider, ToolRequest, ToolStarted};
+use unluminous_shell::services::pane::Request;
 
 use unluminous_shell::components::title_bar::{self, MenuPlacement, RightEnd};
 use unluminous_shell::components::toast::{self, Kind, OfferAct, Pressed, Toasts};
@@ -22,6 +34,10 @@ use unluminous_shell::{eframe, rux};
 use unluminous_webview::media::{MediaServer, MediaSource};
 use unluminous_webview::player::PlayerOptions;
 use unluminous_webview::player_view::PlayerView;
+
+#[path = "support/scripted_model.rs"]
+pub mod scripted_model;
+use scripted_model::ScriptedModel;
 
 /// Four seconds of a test pattern at 25 frames a second with no sound, held in the program and never written to a
 /// disk. Made with `ffmpeg -f lavfi -i "testsrc2=size=320x180:rate=25:duration=4,noise=alls=6:allf=t:all_seed=38"
@@ -50,6 +66,7 @@ pub enum Action {
     OpenTheDialog,
     SayHello,
     ShowThePlayer,
+    ShowTheChat,
     Choose(usize),
     Quit,
 }
@@ -62,6 +79,64 @@ impl OfferAct for OpenIt {
     fn offer_title(&self) -> Option<&'static str> {
         Some("A question")
     }
+}
+
+/// The one tool the model is offered: this window's theme. A call is put on a list the window takes from on the same
+/// frame, because a tool has no window to change.
+struct ThemeTool {
+    names: Vec<String>,
+    asked: Rc<RefCell<Vec<Action>>>,
+}
+
+impl ToolProvider for ThemeTool {
+    fn offered(&self, _chat: &Conversation) -> Vec<Tool> {
+        vec![Tool {
+            name: "set_theme".to_owned(),
+            description: "Change the theme of the window the person is looking at.".to_owned(),
+            schema: json!({
+                "type": "object",
+                "properties": { "name": { "type": "string", "enum": ["dark", "light", "glass"] } },
+                "required": ["name"],
+            }),
+        }]
+    }
+
+    fn call(&self, call: ToolRequest<'_>) -> ToolStarted {
+        let wanted = call.arguments["name"].as_str().unwrap_or_default().to_lowercase();
+        let found = self.names.iter().position(|name| name.to_lowercase().ends_with(&wanted));
+        ToolStarted::Answered(match found {
+            Some(index) if call.name == "set_theme" && !wanted.is_empty() => {
+                self.asked.borrow_mut().push(Action::Choose(index));
+                Ok(json!({ "theme": self.names[index] }))
+            }
+            _ => Err(format!("there is no theme called `{wanted}`.")),
+        })
+    }
+}
+
+/// What `@` offers in the prompt: a sentence for each theme.
+struct ThemePrompts;
+
+impl Mentions for ThemePrompts {
+    fn matching(&self, typed: &str) -> Vec<Mention> {
+        ["dark", "light", "glass"]
+            .into_iter()
+            .filter(|name| name.starts_with(&typed.to_lowercase()))
+            .map(|name| Mention {
+                name: name.to_owned(),
+                detail: "Change the theme".to_owned(),
+                text: format!("Make the window {name}, please."),
+            })
+            .collect()
+    }
+}
+
+/// The chat, once it has been asked for.
+pub struct Chat {
+    pub pane: AgentChat,
+    pub frame: ChatFrame,
+    pub model: ScriptedModel,
+    asked: Rc<RefCell<Vec<Action>>>,
 }
 
 /// The application: which theme it is in, whether its dialog is open, and its notices.
@@ -78,6 +153,8 @@ pub struct BlankWindow {
     edge: Option<resize_edges::EdgeDrag>,
     /// The player, once it has been asked for.
     pub player: Option<PlayerView>,
+    /// The chat, once it has been asked for.
+    pub chat: Option<Chat>,
     /// Where the web view's engine keeps its files. An application that keeps nothing names a folder in memory.
     web_folder: PathBuf,
 }
@@ -105,6 +182,7 @@ impl BlankWindow {
             unlatch: windows_resize::Unlatch::default(),
             edge: None,
             player: None,
+            chat: None,
             web_folder,
         }
     }
@@ -125,6 +203,7 @@ impl BlankWindow {
                     Entry::with_shortcut("Open the Dialog", Action::OpenTheDialog, dialog),
                     Entry::item("Say Hello", Action::SayHello),
                     Entry::item("Show the Player", Action::ShowThePlayer),
+                    Entry::item("Show the Chat", Action::ShowTheChat),
                     Entry::Separator,
                     Entry::Submenu { name: "Theme".to_owned(), entries: themes.collect() },
                 ],
@@ -138,6 +217,11 @@ impl BlankWindow {
             Action::OpenTheDialog => self.dialog = true,
             Action::SayHello => self.toasts.say("Hello from another application.", Kind::Done),
             Action::ShowThePlayer => self.show_the_player(),
+            Action::ShowTheChat => {
+                if let Err(problem) = self.show_the_chat(ctx) {
+                    self.toasts.say(problem, Kind::Problem);
+                }
+            }
             Action::Choose(index) => {
                 self.chosen = index;
                 theme::activate(self.themes[index].clone());
@@ -161,6 +245,26 @@ impl BlankWindow {
         self.player = Some(player);
     }
 
+    /// Open a chat with the scripted model. It has one endpoint, which is an address, one tool, and no folder, so
+    /// nothing said in it is written to a disk.
+    fn show_the_chat(&mut self, ctx: &egui::Context) -> Result<(), String> {
+        let model = ScriptedModel::start().map_err(|problem| problem.to_string())?;
+        let asked = Rc::new(RefCell::new(Vec::new()));
+        let names = self.themes.iter().map(|theme| theme.name.clone()).collect();
+        let host = Host {
+            tools: Rc::new(ThemeTool { names, asked: asked.clone() }),
+            mentions: Rc::new(ThemePrompts),
+            ..Host::default()
+        };
+        let endpoint = Provider::chat_completions("scripted", &model.url, "script");
+        let mut pane = AgentChat::with_endpoints(host, vec![endpoint]);
+        let window = ctx.clone();
+        let wake: unluminous_chat_pane::host::Wake = Arc::new(move || window.request_repaint());
+        pane.open(Opening { wake: Some(wake), ..Opening::default() })?;
+        self.chat = Some(Chat { pane, frame: ChatFrame::new(), model, asked });
+        Ok(())
+    }
+
     /// Draw one frame. The order matters: egui gives a pointer to the last widget that asked for the point.
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
@@ -180,7 +284,14 @@ impl BlankWindow {
             self.unlatch.asked(ctx.input(|input| input.time));
         }
 
-        let page = Rect::from_min_max(Pos2::new(full.left(), bar.bottom()), full.max).shrink(28.0);
+        let mut page = Rect::from_min_max(Pos2::new(full.left(), bar.bottom()), full.max);
+        if self.chat.is_some() {
+            let beside;
+            (page, beside) =
+                page.split_left_right_at_x((page.right() - 400.0).max(page.center().x));
+            action = action.or(self.place_the_chat(ui, beside.shrink2(egui::vec2(0.0, 8.0))));
+        }
+        let page = page.shrink(28.0);
         action = action.or(self.page(ui, page));
         self.place_the_player(ui, page);
         self.show_the_dialog(&ctx);
@@ -226,6 +337,20 @@ impl BlankWindow {
             });
         });
         action
+    }
+
+    /// The chat down the right of the window. Answers what its tool asked for.
+    fn place_the_chat(&mut self, ui: &mut egui::Ui, area: Rect) -> Option<Action> {
+        let chat = self.chat.as_mut()?;
+        for request in chat.frame.show(ui, &mut chat.pane, area) {
+            match request {
+                Request::Message(text) => self.toasts.say(text, Kind::Done),
+                Request::Notice { text, kind } => self.toasts.say(text, kind),
+                _ => {}
+            }
+        }
+        let asked = chat.asked.borrow_mut().pop();
+        asked
     }
 
     /// The player, to the right of the cards when there is room and under them when there is not.
@@ -389,13 +514,16 @@ impl eframe::App for BlankWindow {
 fn main() -> eframe::Result {
     let given = |name: &str| std::env::args().any(|argument| argument == name);
     let mut options = WindowOptions::new(disk::settings_folder(&BLANK));
-    options.size = egui::vec2(900.0, 640.0);
+    let (player, chat) = (given("--player"), given("--chat"));
+    options.size = egui::vec2(if chat { 1200.0 } else { 900.0 }, 640.0);
     options.background = given("--background");
-    let player = given("--player");
     window::run(BLANK, options, move |cc| {
         let mut blank = BlankWindow::new(&cc.egui_ctx, disk::settings_folder(&BLANK).join("web"));
         if player {
             blank.run(Action::ShowThePlayer, &cc.egui_ctx);
+        }
+        if chat {
+            blank.run(Action::ShowTheChat, &cc.egui_ctx);
         }
         Box::new(blank)
     })

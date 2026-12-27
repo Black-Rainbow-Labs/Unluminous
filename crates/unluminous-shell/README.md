@@ -5,7 +5,11 @@ themes, the controls and dialogs, docking, a text renderer and a test harness. A
 be built on it.
 
 `cargo run -p unluminous-shell --example blank_window` opens the smallest application there is.
-`examples/blank_window.rs` is the whole of it and is the file to copy.
+`examples/blank_window.rs` is the whole of it and is the file to copy. `-- --player` opens it playing a video and
+`-- --chat` with a chat, which are the two crates built on this one:
+
+- `unluminous-webview`: web pages in the window, media served to them from memory, and a player.
+- `unluminous-chat-pane`: a conversation with a model.
 
 ## Depending on it from another workspace
 
@@ -24,7 +28,8 @@ egui-wgpu = { git = "https://github.com/jasonmcaffee/unluminous.git", rev = "<co
 wgpu-hal = { git = "https://github.com/jasonmcaffee/unluminous.git", rev = "<commit>" }
 ```
 
-Use the same revision in all three. The shell pins the versions of `egui-wgpu` and `wgpu-hal` that are patched, so a new
+`unluminous-webview`, `unluminous-chat-pane` and `unluminous-chat` are named the same way. Use the same revision in all
+of them. The shell pins the versions of `egui-wgpu` and `wgpu-hal` that are patched, so a new
 lock file picks those rather than a newer release the patch would not apply to. If Cargo prints `Patch ... was not used
 in the crate graph`, that has gone wrong and the build is not the one described here.
 

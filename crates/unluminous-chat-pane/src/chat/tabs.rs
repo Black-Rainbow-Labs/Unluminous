@@ -24,8 +24,8 @@ use std::path::PathBuf;
 use unluminous_chat::{Conversation, Message, Session};
 
 use super::{AgentChat, Attachment, Dictating, Outstanding, PaneState, SidePaneTicket};
-use crate::services::plugin_ui::{Answer, Request};
 use unluminous_chat::Client;
+use unluminous_shell::services::pane::{Answer, Request};
 
 /// The file the open tabs are written to, in the plugin's own folder.
 const TABS_FILE: &str = "tabs.json";
@@ -288,7 +288,7 @@ impl AgentChat {
         // The slot that was swapped in is empty, so the showing fields are a fresh conversation's.
         self.client.set_waker(self.wake.clone());
         let provider = self.chosen_provider().map(|one| one.name.clone()).unwrap_or_default();
-        let id = self.store.new_id();
+        let id = self.host.store.new_id();
         self.session = Session::new(Conversation::new(id, provider));
         index
     }
@@ -335,7 +335,7 @@ impl AgentChat {
             self.shown_tab = 0;
             self.client.set_waker(self.wake.clone());
             let provider = self.chosen_provider().map(|one| one.name.clone()).unwrap_or_default();
-            let id = self.store.new_id();
+            let id = self.host.store.new_id();
             self.session = Session::new(Conversation::new(id, provider));
             self.ui = PaneState { jump_to_bottom: true, ..PaneState::default() };
         } else {
@@ -415,7 +415,7 @@ impl AgentChat {
                     (None, None) => session.chat.display_name().to_owned(),
                 };
                 let busy = match ticket {
-                    Some(ticket) => ticket.chat.chat.session().is_busy(),
+                    Some(ticket) => ticket.conversation.chat().session().is_busy(),
                     None => session.is_busy(),
                 };
                 TabView {
@@ -554,7 +554,7 @@ impl AgentChat {
             .unwrap_or_default();
         all.insert(self.project_key(), now.to_json());
         let text = serde_json::to_string_pretty(&all).unwrap_or_default();
-        if crate::services::store::write_atomically(&file, text.as_bytes()).is_ok() {
+        if unluminous_shell::services::disk::write_atomically(&file, text.as_bytes()).is_ok() {
             self.tabs_written = Some(now);
         }
     }
@@ -610,7 +610,7 @@ impl AgentChat {
         };
         if waiting {
             return Err(format!(
-                "{} is waiting on a tool Unluminous is running; send it when the tool has answered.",
+                "{} is waiting on a tool that is still running; send it when the tool has answered.",
                 view.name
             ));
         }

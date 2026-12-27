@@ -11,10 +11,10 @@
 //! **The System box is several lines tall and can be made taller**, because a system prompt is a paragraph
 //! and a one line field showed a few words of it at a time.
 
-use crate::components::settings_kit::{self as kit, Column};
-use crate::services::agent_chat::AgentChat;
-use crate::services::folder_choice;
-use crate::services::plugin_ui::{Look, Request};
+use crate::chat::AgentChat;
+use unluminous_shell::components::settings_kit::{self as kit, Column};
+use unluminous_shell::services::folder_choice;
+use unluminous_shell::services::pane::{Look, Request};
 
 /// Draw the page inside the rectangle every page gets.
 pub fn show(chat: &mut AgentChat, ui: &mut egui::Ui, _look: &Look<'_>) -> Vec<Request> {
@@ -24,6 +24,7 @@ pub fn show(chat: &mut AgentChat, ui: &mut egui::Ui, _look: &Look<'_>) -> Vec<Re
 /// The page's three cards.
 fn cards(chat: &mut AgentChat, ui: &mut egui::Ui, column: &mut Column) -> Vec<Request> {
     let mut requests = Vec::new();
+    let name = chat.host().application.name();
     // **Asked once a frame at most, and cached for five seconds under that.** See `AgentChat::readiness`.
     let refusals = chat.readiness();
     let mut configuration = chat.configuration().clone();
@@ -97,7 +98,7 @@ fn cards(chat: &mut AgentChat, ui: &mut egui::Ui, column: &mut Column) -> Vec<Re
                                     changed = true;
                                 }
                                 folder_choice::Row::Other => requests.push(Request::PickFolder {
-                                    id: format!("{}settings", crate::services::agent_chat::PICK_FOLDER),
+                                    id: format!("{}settings", crate::chat::PICK_FOLDER),
                                     title: "The folder the agent starts in".to_owned(),
                                     start: configuration.folder.clone(),
                                 }),
@@ -129,13 +130,13 @@ fn cards(chat: &mut AgentChat, ui: &mut egui::Ui, column: &mut Column) -> Vec<Re
         ),
         false => kit::card(ui, column, "Answering", None, |card| {
             changed |= card.switch(
-                "Let the model use Unluminous's own commands",
-                Some(
-                    "On unless you turn it off. The model is offered Unluminous's whole command catalog as \
+                &format!("Let the model use {name}'s own commands"),
+                Some(&format!(
+                    "On unless you turn it off. The model is offered {name}'s whole command catalog as \
                      tools, so it can open a file, read the git status or run a search, through exactly the code \
                      a menu entry runs. The commands that run a program of the model's choosing are the switch \
                      below, and that one is off. The same switch is the first button in the composer.",
-                ),
+                )),
                 &mut configuration.tools,
             );
             changed |= card.switch(
@@ -155,7 +156,7 @@ fn cards(chat: &mut AgentChat, ui: &mut egui::Ui, column: &mut Column) -> Vec<Re
                         if let Ok(rounds) = limit.trim().parse::<u32>() {
                             if rounds > 0 {
                                 configuration.tool_limit =
-                                    rounds.min(crate::services::agent_chat::LARGEST_TOOL_LIMIT);
+                                    rounds.min(crate::chat::LARGEST_TOOL_LIMIT);
                                 changed = true;
                             }
                         }
@@ -169,10 +170,10 @@ fn cards(chat: &mut AgentChat, ui: &mut egui::Ui, column: &mut Column) -> Vec<Re
         let mut system = configuration.system.clone();
         if card.text_area(
             "System",
-            Some(
-                "Added after Unluminous's own line, which says which file is showing. The file's text is never \
-                 sent by Unluminous. Drag the bottom edge to make the box taller.",
-            ),
+            Some(&format!(
+                "Added after {name}'s own line, which says which file is showing. The file's text is never \
+                 sent by {name}. Drag the bottom edge to make the box taller.",
+            )),
             &mut system,
             "nothing",
         ) {

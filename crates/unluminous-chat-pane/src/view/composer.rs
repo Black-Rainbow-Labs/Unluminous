@@ -45,13 +45,31 @@
 
 use egui::{Color32, CornerRadius, Pos2, Rect, Vec2};
 
-use crate::services::vello_canvas::{Fill, Lift};
-use crate::theme::icon;
+use unluminous_shell::services::vello_canvas::{Fill, Lift};
+use unluminous_shell::theme::icon;
 
 use super::{kit, Act};
-use crate::components::controls::TextBoxes;
-use crate::services::agent_chat::Parts;
-use crate::services::plugin_ui::Look;
+use crate::chat::Parts;
+use unluminous_shell::components::controls::{self, TextBoxes};
+use unluminous_shell::services::pane::Look;
+
+/// Put a mention in the draft in place of the `@` word, with the caret after it, and close the list.
+fn put_a_mention_in(
+    parts: &mut Parts<'_>,
+    ctx: &egui::Context,
+    prompt: egui::Id,
+    taken: &crate::host::Mention,
+) {
+    let Some(open) = parts.state.mention.open.take() else { return };
+    let (draft, caret) = super::mention::put_in(parts.draft, open.at, open.caret, &taken.text);
+    *parts.draft = draft;
+    if let Some(mut text) = egui::TextEdit::load_state(ctx, prompt) {
+        let caret = egui::text::CCursor::new(caret);
+        text.cursor.set_char_range(Some(egui::text::CCursorRange::one(caret)));
+        text.store(ctx, prompt);
+    }
+    ctx.request_repaint();
+}
 
 /// A thumbnail of an attached picture, and the row it sits in.
 const THUMB: f32 = 38.0;
@@ -209,7 +227,7 @@ fn thumbnails(parts: &mut Parts<'_>, ui: &mut egui::Ui, look: &Look<'_>, area: R
     let mut left = area.left() + 2.0 * scale;
     // Copied out so the pictures can be uploaded into the state while the list is walked; both are
     // borrows of different fields, which is what makes this legal at all.
-    let attachments: &[crate::services::agent_chat::Attachment] = parts.attachments;
+    let attachments: &[crate::chat::Attachment] = parts.attachments;
     for attachment in attachments {
         let at = Rect::from_min_size(Pos2::new(left, area.top()), Vec2::splat(THUMB * scale));
         if at.right() > area.right() {
@@ -217,8 +235,9 @@ fn thumbnails(parts: &mut Parts<'_>, ui: &mut egui::Ui, look: &Look<'_>, area: R
         }
         let key = format!("attachment-{}", attachment.id);
         if !parts.state.pictures.contains_key(&key) {
-            if let Ok(image) = crate::services::picture::decode_bytes(&attachment.bytes) {
-                let texture = crate::services::picture::upload(
+            if let Ok(image) = unluminous_shell::services::picture::decode_bytes(&attachment.bytes)
+            {
+                let texture = unluminous_shell::services::picture::upload(
                     ui.ctx(),
                     key.clone(),
                     image,
@@ -259,7 +278,7 @@ fn thumbnails(parts: &mut Parts<'_>, ui: &mut egui::Ui, look: &Look<'_>, area: R
             Pos2::new(at.right() - 2.0 * scale, at.top() + 2.0 * scale),
             Vec2::splat(14.0 * scale),
         );
-        if crate::components::controls::icon_button_at(
+        if unluminous_shell::components::controls::icon_button_at(
             ui,
             cross,
             &format!("Take off {}", attachment.name),
@@ -274,7 +293,7 @@ fn thumbnails(parts: &mut Parts<'_>, ui: &mut egui::Ui, look: &Look<'_>, area: R
 }
 
 /// The prompt well: the field, and the disc that sends or stops.
-fn prompt(parts: Parts<'_>, ui: &mut egui::Ui, look: &Look<'_>, area: Rect) -> Vec<Act> {
+fn prompt(mut parts: Parts<'_>, ui: &mut egui::Ui, look: &Look<'_>, area: Rect) -> Vec<Act> {
     let scale = look.scale();
     let mut acts = Vec::new();
     // **Carved into the pane**, `--in`: the field somebody types into is the one thing pressed
@@ -362,7 +381,12 @@ fn prompt(parts: Parts<'_>, ui: &mut egui::Ui, look: &Look<'_>, area: Rect) -> V
             Pos2::new(field.left(), first),
             Pos2::new(field.right(), field.bottom().max(first + row)),
         );
-        crate::components::controls::claim_the_field(ui, field, prompt_id, "Prompt field");
+        unluminous_shell::components::controls::claim_the_field(
+            ui,
+            field,
+            prompt_id,
+            "Prompt field",
+        );
         let mut inside = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(words)
@@ -374,6 +398,12 @@ fn prompt(parts: Parts<'_>, ui: &mut egui::Ui, look: &Look<'_>, area: Rect) -> V
         // line the wrap estimate missed, drawing its words and its caret below the well and over the pane's
         // edge. In a scrolling area as tall as the field, a long draft scrolls and egui keeps the caret in view.
         inside.set_clip_rect(field.intersect(ui.clip_rect()));
+        // The `@` list takes its keys before the box reads the frame, and only while the box has the keyboard.
+        if ui.memory(|memory| memory.has_focus(prompt_id)) {
+            if let Some(taken) = parts.state.mention.take_the_keys(ui.ctx()) {
+                put_a_mention_in(&mut parts, ui.ctx(), prompt_id, &taken);
+            }
+        }
         let response = egui::ScrollArea::vertical()
             .id_salt("agent-chat-prompt-scroll")
             .max_height(words.height())
@@ -395,7 +425,7 @@ fn prompt(parts: Parts<'_>, ui: &mut egui::Ui, look: &Look<'_>, area: Rect) -> V
                         // to do it is gone: `task-1848` asked for it to go and for drag and drop and paste to be
                         // the routes. A control removed with nothing said in its place is a feature nobody finds.
                         // It says it only while nothing is attached, so it is a hint rather than a label.
-                        .hint_text(crate::components::controls::placeholder(
+                        .hint_text(controls::placeholder(
                             match (busy, parts.mirror.is_some()) {
                                 (true, _) => answering.as_str(),
                                 // A mirror's words go to an agent in a terminal.
@@ -441,6 +471,21 @@ fn prompt(parts: Parts<'_>, ui: &mut egui::Ui, look: &Look<'_>, area: Rect) -> V
         // system has given this window the keyboard. A paste that reaches this pane is already in this window,
         // and a window driven from the command line in the background is still pasted into (`task-2277`).
         parts.state.prompt_focused = ui.memory(|memory| memory.has_focus(prompt_id));
+        let caret = parts
+            .state
+            .prompt_focused
+            .then(|| egui::TextEdit::load_state(ui.ctx(), prompt_id))
+            .flatten()
+            .and_then(|text| text.cursor.char_range())
+            .map(|range| range.primary.index.0);
+        parts.state.mention.follow(parts.mentions, parts.draft, caret);
+        if let Some(taken) = super::mention::show(ui, &mut parts.state.mention, look, area) {
+            put_a_mention_in(&mut parts, ui.ctx(), prompt_id, &taken);
+            response.request_focus();
+        }
+        if parts.state.mention.open.is_some() {
+            super::mention::hold_the_keys(ui.ctx(), prompt_id);
+        }
         // **Enter sends and Shift+Enter is a new line**, which is what the page this copies does and
         // what everybody expects of a chat.
         //
@@ -501,7 +546,7 @@ fn prompt(parts: Parts<'_>, ui: &mut egui::Ui, look: &Look<'_>, area: Rect) -> V
 /// @param look - the pane's look
 /// @param mic - where the button goes
 fn microphone(
-    state: &mut crate::services::agent_chat::PaneState,
+    state: &mut crate::chat::PaneState,
     ui: &mut egui::Ui,
     look: &Look<'_>,
     mic: Rect,
@@ -542,7 +587,7 @@ fn microphone(
         (None, true) => "Stop dictating".to_owned(),
         (None, false) => "Dictate: speak and the words fill the prompt".to_owned(),
     };
-    use crate::components::controls::WithHint;
+    use unluminous_shell::components::controls::WithHint;
     let response = response.with_hint(hint);
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::WidgetType::Button, true, voice.dictating, "Dictate")
@@ -558,8 +603,8 @@ mod tests {
     /// for it at once rather than on the first letter typed after it.
     #[test]
     fn a_line_break_at_the_end_of_the_draft_is_a_line() {
-        let renderer = crate::services::text_renderer::TextRenderer::new();
-        let look = Look::of(&crate::settings::Settings::new(), &renderer);
+        let renderer = unluminous_shell::services::text_renderer::TextRenderer::new();
+        let look = Look::of(&crate::chat::testing::look_values(), &renderer);
         assert_eq!(prompt_lines("one line", &look, 600.0), 1);
         assert_eq!(prompt_lines("one line\n", &look, 600.0), 2);
         assert_eq!(prompt_lines("one\ntwo\nthree", &look, 600.0), 3);

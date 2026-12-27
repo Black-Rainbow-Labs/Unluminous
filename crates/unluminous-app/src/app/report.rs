@@ -166,8 +166,8 @@ impl UnluminousApp {
         for path in dropped {
             draft.attach(&path);
         }
-        let pasted =
-            ctx.input(|input| crate::components::agent_chat::is_a_paste_chord(&input.events));
+        let pasted = ctx
+            .input(|input| unluminous_shell::components::keyboard::is_a_paste_chord(&input.events));
         if pasted && !crate::app::text_box_has_the_keyboard(ctx) && self.report_reaches_out {
             match issue_report::picture_from_the_clipboard(&draft.folder) {
                 Ok(Some(path)) => draft.attach(&path),

@@ -30,10 +30,10 @@ use unluminous_chat::model::{Message, Part, Role, ToolCall};
 use unluminous_chat::rich::{self, Segment};
 
 use super::{kit, Act};
-use crate::services::agent_chat::PaneState;
-use crate::services::plugin_ui::Look;
-use crate::theme::crisp::CrispPainter;
-use crate::theme::icon;
+use crate::chat::PaneState;
+use unluminous_shell::services::pane::Look;
+use unluminous_shell::theme::crisp::CrispPainter;
+use unluminous_shell::theme::icon;
 
 /// A bubble's own padding: `padding: 12px 16px`. An answer has no bubble and no padding.
 const PAD_X: f32 = 16.0;
@@ -292,7 +292,7 @@ pub struct Shape {
 ///
 /// `queued` is a question that has been sent while an answer was still arriving and is waiting its
 /// turn — it is drawn as an ordinary bubble with one quiet line under it saying so. See
-/// [`crate::services::agent_chat::AgentChat::send`].
+/// [`crate::chat::AgentChat::send`].
 ///
 /// `with_tools` is false for a message whose tool calls the conversation draws as a run of their own,
 /// which is every message from the model since `task-2193` — see [`run_height`].
@@ -499,10 +499,18 @@ fn words(
         );
         // The pointer resting on the button keeps it up as surely as the pointer on the message
         // does - otherwise the two seconds would run out under a pointer that had just arrived.
-        if crate::components::controls::pointer_in(ui).is_some_and(|pointer| at.contains(pointer)) {
+        if unluminous_shell::components::controls::pointer_in(ui)
+            .is_some_and(|pointer| at.contains(pointer))
+        {
             state.copy_shown = Some((message.id, now));
         }
-        if crate::components::controls::icon_button_at(ui, at, "Copy message", icon::copy, scale) {
+        if unluminous_shell::components::controls::icon_button_at(
+            ui,
+            at,
+            "Copy message",
+            icon::copy,
+            scale,
+        ) {
             acts.push(Act::Copy(said.to_owned()));
         }
         // An idle window draws twice a second, so without this the button would linger for up to
@@ -566,7 +574,7 @@ fn speaker(state: &mut PaneState, ui: &mut egui::Ui, look: &Look<'_>, rect: Rect
     };
     let painter = painter_in(ui, rect);
     let style = rux::Style::sans(12.5 * scale).semibold();
-    let ink = crate::theme::rux_theme().ink.i900;
+    let ink = unluminous_shell::theme::rux_theme().ink.i900;
     let galley = rux::text::layout(&painter, style, name, ink);
     rux::text::draw_left_capitals(
         &painter,
@@ -682,7 +690,7 @@ fn answer_actions(
     if !words.is_empty() {
         let painter = painter_in(ui, rect);
         let style = rux::Style::sans(11.0 * scale);
-        let ink = crate::theme::rux_theme().ink.i400;
+        let ink = unluminous_shell::theme::rux_theme().ink.i400;
         let galley = rux::text::layout(&painter, style, &words, ink);
         rux::text::draw_left_capitals(
             &painter,
@@ -758,7 +766,8 @@ fn picture_height(state: &mut PaneState, key: &str, bytes: &[u8], width: f32) ->
         Some(size) => *size,
         None => {
             // A picture that will not even say how big it is shows its name instead, on one row.
-            let size = crate::services::picture::dimensions_of(bytes).unwrap_or((width, 20.0));
+            let size =
+                unluminous_shell::services::picture::dimensions_of(bytes).unwrap_or((width, 20.0));
             state.picture_sizes.insert(key.to_owned(), size);
             size
         }
@@ -791,9 +800,9 @@ fn picture(
     // `services::picture::upload`, which shrinks to the card's largest texture first — egui *panics*
     // when handed a bigger one, and a four thousand pixel screenshot is an ordinary thing to attach.
     if !state.pictures.contains_key(&key) {
-        match crate::services::picture::decode_bytes(bytes) {
+        match unluminous_shell::services::picture::decode_bytes(bytes) {
             Ok(image) => {
-                let texture = crate::services::picture::upload(
+                let texture = unluminous_shell::services::picture::upload(
                     ui.ctx(),
                     key.clone(),
                     image,
@@ -1553,8 +1562,8 @@ fn failure(
 }
 
 /// The colours markdown is rendered in here.
-pub(super) fn colours(look: &Look<'_>) -> crate::components::markdown_text::Colors {
-    crate::components::markdown_text::Colors {
+pub(super) fn colours(look: &Look<'_>) -> unluminous_shell::components::markdown_text::Colors {
+    unluminous_shell::components::markdown_text::Colors {
         // Brighter than the dim body text the first version used: in the reference the depth does the
         // separating and the words are the bright thing on the surface.
         text: look.palette.text,
@@ -1573,8 +1582,10 @@ pub(super) fn colours(look: &Look<'_>) -> crate::components::markdown_text::Colo
 ///
 /// Both are colours Unluminous already has. The panel is the well every field in the window is, and the
 /// chip is `CODE_CHIP`, which is what the Markdown preview already paints behind inline code.
-pub(super) fn code_colours(look: &Look<'_>) -> crate::components::markdown_text::CodeColors {
-    crate::components::markdown_text::CodeColors {
+pub(super) fn code_colours(
+    look: &Look<'_>,
+) -> unluminous_shell::components::markdown_text::CodeColors {
+    unluminous_shell::components::markdown_text::CodeColors {
         panel: look.palette.board_well,
         // No chip behind inline code since `task-2235`: the design sets it in the code font and the
         // strongest ink, on the pane, and nothing else.
@@ -1585,8 +1596,8 @@ pub(super) fn code_colours(look: &Look<'_>) -> crate::components::markdown_text:
 
 /// The same colours for markdown drawn inside a card's well, where the well is already the panel and a
 /// second one inside it would be a box in a box.
-fn in_a_well(look: &Look<'_>) -> crate::components::markdown_text::CodeColors {
-    crate::components::markdown_text::CodeColors {
+fn in_a_well(look: &Look<'_>) -> unluminous_shell::components::markdown_text::CodeColors {
+    unluminous_shell::components::markdown_text::CodeColors {
         panel: Color32::TRANSPARENT,
         ..code_colours(look)
     }
@@ -1604,9 +1615,9 @@ pub(super) struct Placed {
 /// The pane's selection and right click menu, lent to one block of words, with the message and the key that
 /// block is in.
 pub(super) struct Held<'a, 'k> {
-    pub selection: &'a mut Option<crate::services::agent_chat::Selected>,
+    pub selection: &'a mut Option<crate::chat::Selected>,
     pub selecting: &'a mut bool,
-    pub menu: &'a mut Option<crate::services::agent_chat::MessageMenu>,
+    pub menu: &'a mut Option<crate::chat::MessageMenu>,
     pub message: u64,
     pub key: std::borrow::Cow<'k, str>,
 }
@@ -1616,19 +1627,19 @@ pub(super) struct Held<'a, 'k> {
 /// Every block of words in a message goes through this: the answer, the thinking, a tool call's arguments
 /// and answer, and the failure (`task-2375`). A press puts the anchor down, a drag extends it, a double and a
 /// triple press take the word and the line, and a press with Shift held extends what was selected in the
-/// same block, which is [`crate::components::editor_view::read_pointer`]. The selection is the pane's one
-/// [`crate::services::agent_chat::Selected`], so a copy, the right click menu and `Ctrl`/`Cmd`+`C` work in
+/// same block, which is [`unluminous_shell::components::text_view::read_pointer`]. The selection is the pane's one
+/// [`crate::chat::Selected`], so a copy, the right click menu and `Ctrl`/`Cmd`+`C` work in
 /// every block the same way.
 pub(super) fn selectable(
     ui: &mut egui::Ui,
     id: egui::Id,
     place: Placed,
-    made: &crate::components::markdown_text::Rendered,
+    made: &unluminous_shell::components::markdown_text::Rendered,
     look: &Look<'_>,
-    code: Option<crate::components::markdown_text::CodeColors>,
+    code: Option<unluminous_shell::components::markdown_text::CodeColors>,
     held: &mut Held<'_, '_>,
 ) -> egui::Response {
-    use crate::components::editor_view;
+    use unluminous_shell::components::text_view as editor_view;
     // `click_and_drag` rather than `hover` for the reason the Markdown preview senses both - see
     // `UnluminousApp::show_markdown_preview`.
     let response = ui.interact(place.sensed, id, Sense::click_and_drag());
@@ -1645,12 +1656,12 @@ pub(super) fn selectable(
     // What is painted is the selection this frame's drag made rather than the one it started with,
     // which is `select_in_the_preview`'s own ordering.
     if let Some(selection) = picked.or(was) {
-        let colour = crate::theme::color::text_selection();
+        let colour = unluminous_shell::theme::color::text_selection();
         editor_view::paint_behind(ui, &made.layout, origin, selection.range(), colour, 2.0);
     }
     // `show_with` draws at `area.top() - scroll`, so the centring is a negative scroll: the code
     // panels behind the words move with them rather than being a second answer to one question.
-    crate::components::markdown_text::show_with(
+    unluminous_shell::components::markdown_text::show_with(
         ui,
         place.inside,
         made,
@@ -1659,7 +1670,7 @@ pub(super) fn selectable(
         code,
     );
     if let Some(range) = picked {
-        *held.selection = Some(crate::services::agent_chat::Selected {
+        *held.selection = Some(crate::chat::Selected {
             message: held.message,
             key: held.key.clone().into_owned(),
             range,
@@ -1679,14 +1690,15 @@ pub(super) fn selectable(
     // here and drawn by `components::agent_chat::message_menu` once everything else has been, because
     // a popup is a layer of its own and this one is opened from inside a scrolling area. **Not over a link**,
     // where the right click opened the link's own menu (`task-2263`).
-    let link_menu = crate::components::markdown_text::the_link_menu_opened_this_frame(ui.ctx());
+    let link_menu =
+        unluminous_shell::components::markdown_text::the_link_menu_opened_this_frame(ui.ctx());
     if response.secondary_clicked() && !link_menu {
         // **The window's own points, not the layer's.** A popup is an `egui::Area` and is placed in
         // screen space, so where it opens is asked of the context rather than of this `Ui` — which is
         // exactly the split `controls::field_menu` keeps, and the reason a menu opened inside a chat
         // node on a panned canvas lands under the pointer rather than somewhere else.
         if let Some(at) = ui.ctx().pointer_interact_pos() {
-            *held.menu = Some(crate::services::agent_chat::MessageMenu {
+            *held.menu = Some(crate::chat::MessageMenu {
                 at,
                 message: held.message,
                 key: held.key.clone().into_owned(),
@@ -1699,12 +1711,12 @@ pub(super) fn selectable(
 /// The rendered markdown for `key`, out of the pane's cache, made again only when the source or the width
 /// has changed. [`rendered`] for a caller that has the rest of the pane borrowed.
 fn rendered_in<'a>(
-    cache: &'a mut crate::components::markdown_text::Cache,
+    cache: &'a mut unluminous_shell::components::markdown_text::Cache,
     look: &Look<'_>,
     key: &str,
     source: &str,
     width: f32,
-) -> &'a crate::components::markdown_text::Rendered {
+) -> &'a unluminous_shell::components::markdown_text::Rendered {
     cache.rendered(
         key,
         source,
@@ -1724,7 +1736,7 @@ fn rendered<'a>(
     key: &str,
     source: &str,
     width: f32,
-) -> &'a crate::components::markdown_text::Rendered {
+) -> &'a unluminous_shell::components::markdown_text::Rendered {
     rendered_in(&mut state.rendered, look, key, source, width)
 }
 
@@ -1868,8 +1880,8 @@ fn read_cached(
 /// Deterministic for the reason `ModelSelect::new` gives: a screenshot of the pane must be the same
 /// picture on every machine.
 fn blocks_rux() -> rux::RuxState {
-    let theme = crate::theme::rux_theme();
-    crate::theme::rux_state(theme)
+    let theme = unluminous_shell::theme::rux_theme();
+    unluminous_shell::theme::rux_state(theme)
 }
 
 /// How tall one component is at `width`, in the pixels it will be drawn at.
@@ -1930,7 +1942,7 @@ fn measure_block(
     let rux_state = kept.get_or_insert_with(blocks_rux);
     rux_state.set_zoom(look.scale());
     rux_state.set_still(*still);
-    crate::theme::in_step(rux_state);
+    unluminous_shell::theme::in_step(rux_state);
     let chrome = rux::Chrome::recording();
     let scope = ui.id();
     let mut rux = rux::Rux { ui, state: rux_state, chrome: &chrome };
@@ -1978,7 +1990,7 @@ fn block_show(
     let rux_state = kept.get_or_insert_with(blocks_rux);
     rux_state.set_zoom(look.scale());
     rux_state.set_still(*still);
-    crate::theme::in_step(rux_state);
+    unluminous_shell::theme::in_step(rux_state);
     // Room round the card for its shadow, which the layer's canvas would otherwise cut off.
     let reach = kit::CARD_REACH * look.scale();
     let scope = ui.id();
@@ -2022,7 +2034,7 @@ fn block_show(
             one.text = super::blocks::picked_text(&kit.runs, &lines);
             // Over the words rather than behind them, because the component's own surfaces are painted in this
             // layer after anything a caller could put underneath, so the colour is the selection's, let through.
-            let colour = crate::theme::color::text_selection().gamma_multiply(0.55);
+            let colour = unluminous_shell::theme::color::text_selection().gamma_multiply(0.55);
             let painter = kit.rux.ui.painter().clone();
             for index in lines {
                 painter.rect_filled(kit.runs[index].0.expand(2.0), 3.0, colour);
@@ -2040,17 +2052,17 @@ fn pick_with_the_ground(
     rect: Rect,
     message: u64,
     key: &str,
-    picked: &mut Option<crate::services::agent_chat::Picked>,
-    selection: &mut Option<crate::services::agent_chat::Selected>,
+    picked: &mut Option<crate::chat::Picked>,
+    selection: &mut Option<crate::chat::Selected>,
     selecting: &mut bool,
-    menu: &mut Option<crate::services::agent_chat::MessageMenu>,
+    menu: &mut Option<crate::chat::MessageMenu>,
     ctx: &egui::Context,
 ) {
     let corner = rect.min.to_vec2();
     if ground.drag_started() {
         if let Some(at) = ground.interact_pointer_pos() {
             *selection = None;
-            *picked = Some(crate::services::agent_chat::Picked {
+            *picked = Some(crate::chat::Picked {
                 message,
                 key: key.to_owned(),
                 from: at.to_vec2() - corner,
@@ -2075,8 +2087,7 @@ fn pick_with_the_ground(
     }
     if ground.secondary_clicked() {
         if let Some(at) = ctx.pointer_interact_pos() {
-            *menu =
-                Some(crate::services::agent_chat::MessageMenu { at, message, key: key.to_owned() });
+            *menu = Some(crate::chat::MessageMenu { at, message, key: key.to_owned() });
         }
     }
 }
@@ -2094,7 +2105,7 @@ fn paint_the_pick(
     };
     let lines = super::blocks::picked_lines(runs, rect.min + one.from, rect.min + one.to);
     one.text = super::blocks::picked_text(runs, &lines);
-    let colour = crate::theme::color::text_selection().gamma_multiply(0.55);
+    let colour = unluminous_shell::theme::color::text_selection().gamma_multiply(0.55);
     for index in lines {
         ui.painter().rect_filled(runs[index].0.expand(2.0), 3.0, colour);
     }
@@ -2195,8 +2206,8 @@ mod tests {
     fn a_bubble_is_as_wide_as_what_is_in_it_up_to_its_share() {
         // A short question drawn at eighty per cent of the pane would not read as a short question,
         // and a long answer has to be allowed the width.
-        let settings = crate::settings::Settings::new();
-        let renderer = crate::services::text_renderer::TextRenderer::new();
+        let settings = crate::chat::testing::look_values();
+        let renderer = unluminous_shell::services::text_renderer::TextRenderer::new();
         let look = Look::of(&settings, &renderer);
         let short = measure(&look, "Why?", 400.0);
         let long = measure(&look, &"a word ".repeat(60), 400.0);
@@ -2218,12 +2229,12 @@ mod tests {
         // because the whole reason this shipped is that every existing test and all 363 screenshots
         // are taken at 16 pt, where `Look::scale` is 1 and a scaled and an unscaled point are the
         // same thing.
-        let renderer = crate::services::text_renderer::TextRenderer::new();
+        let renderer = unluminous_shell::services::text_renderer::TextRenderer::new();
         let mut answer = Message::new(1, Role::Assistant);
         answer.parts.push(Part::Text("7".to_string()));
 
         for font_size in [16.0_f32, 24.0, 34.0, 41.0, 64.0] {
-            let mut settings = crate::settings::Settings::new();
+            let mut settings = crate::chat::testing::look_values();
             settings.font_size = font_size;
             let look = Look::of(&settings, &renderer);
             let mut state = PaneState::default();
@@ -2273,8 +2284,8 @@ mod tests {
     /// the top of a box padded equally above and below reads as high by half that leading.
     #[test]
     fn a_rendered_block_says_how_far_down_to_draw_it_for_its_letters_to_be_centred() {
-        let renderer = crate::services::text_renderer::TextRenderer::new();
-        let colors = crate::components::markdown_text::Colors {
+        let renderer = unluminous_shell::services::text_renderer::TextRenderer::new();
+        let colors = unluminous_shell::components::markdown_text::Colors {
             text: Color32::WHITE,
             strong: Color32::WHITE,
             code: Color32::GREEN,
@@ -2282,7 +2293,7 @@ mod tests {
             quiet: Color32::GRAY,
             rule: Color32::DARK_GRAY,
         };
-        let made = crate::components::markdown_text::render(
+        let made = unluminous_shell::components::markdown_text::render(
             "A line of prose.",
             &renderer,
             "sans-serif",
@@ -2303,8 +2314,8 @@ mod tests {
     /// A queued question is an ordinary bubble with one quiet line under it. `task-2060`.
     #[test]
     fn a_queued_question_carries_one_extra_row_and_nothing_else_moves() {
-        let renderer = crate::services::text_renderer::TextRenderer::new();
-        let settings = crate::settings::Settings::new();
+        let renderer = unluminous_shell::services::text_renderer::TextRenderer::new();
+        let settings = crate::chat::testing::look_values();
         let look = Look::of(&settings, &renderer);
         let mut question = Message::new(1, Role::User);
         question.parts.push(Part::Text("Are you there?".to_string()));

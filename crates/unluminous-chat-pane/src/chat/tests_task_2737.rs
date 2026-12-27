@@ -82,8 +82,7 @@ fn modes_asked(log: &Path) -> Vec<String> {
 fn a_refused_bypass_is_said_once_and_later_turns_ask_for_accept_edits() {
     let folder = a_folder("refused");
     let (program, log) = a_claude_that_refuses_bypass(&folder);
-    let mut chat = AgentChat::new();
-    chat.open(&Context { folder: Some(folder.clone()), ..Context::default() }).expect("opened");
+    let mut chat = testing::opened_on(&folder);
     let provider = Provider {
         name: "scripted".to_owned(),
         wire: unluminous_chat::Wire::ClaudeCli,
@@ -147,7 +146,7 @@ fn a_row_that_names_its_own_mode_is_left_alone() {
         session: String::new(),
         pictures: Vec::new(),
         permission: unluminous_chat::Permission::Full,
-        environment: AgentChat::the_environment(),
+        environment: unluminous_chat::Environment::of_this_process(),
         answers: None,
     };
     let claude =
@@ -157,19 +156,4 @@ fn a_row_that_names_its_own_mode_is_left_alone() {
     assert_eq!(chat.instead_of_a_refused_bypass(&planned, &ask).mode, "plan");
     let elsewhere = unluminous_chat::Ask { folder: Some(PathBuf::from("/b")), ..ask };
     assert_eq!(chat.instead_of_a_refused_bypass(&claude, &elsewhere).mode, "");
-}
-
-/// `task-3153`: `allow-unluminous` writes the rule into the chat folder's local Claude Code settings, and the offer
-/// is not made again once the folder holds it.
-#[test]
-fn allow_unluminous_writes_the_rule_and_the_offer_goes() {
-    let folder = std::env::temp_dir().join(format!("unluminous-allow-chat-{}", std::process::id()));
-    std::fs::create_dir_all(&folder).expect("a folder");
-    assert!(AgentChat::allow_unluminous_offer(Some(&folder)).is_some());
-    let answer = AgentChat::allow_unluminous_in(&folder).expect("written");
-    assert_eq!(answer.value["changed"], true);
-    assert!(crate::services::claude_allow::is_allowed(&folder));
-    assert!(AgentChat::allow_unluminous_offer(Some(&folder)).is_none());
-    assert_eq!(AgentChat::allow_unluminous_in(&folder).expect("read").value["changed"], false);
-    let _ = std::fs::remove_dir_all(&folder);
 }

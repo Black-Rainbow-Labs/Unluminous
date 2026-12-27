@@ -335,7 +335,7 @@ mod tests {
     /// Run an agent once in `folder` with `prompt` on standard input, and answer with what it printed.
     fn run_once(name: &str, arguments: &[&str], folder: &Path, prompt: &str) -> String {
         use std::io::Write;
-        let environment = crate::services::agent_chat::AgentChat::the_environment();
+        let environment = crate::services::agent_chat::the_environment();
         let program = unluminous_chat::provider::program(name, &environment).expect("installed");
         let mut child = std::process::Command::new(program)
             .args(arguments)

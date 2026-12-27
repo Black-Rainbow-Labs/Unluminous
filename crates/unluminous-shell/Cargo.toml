@@ -72,6 +72,9 @@ required-features = ["testing"]
 [dev-dependencies]
 # The player in the example. It is built on this crate, which Cargo allows of a dev dependency.
 unluminous-webview.workspace = true
+# The chat in it, with the scripted model it talks to.
+unluminous-chat-pane.workspace = true
+unluminous-chat.workspace = true
 egui_kittest.workspace = true
 # wgpu's own shader compiler, so a test can validate `services/scene_blur.wgsl` with no graphics card. The
 # version is the one wgpu already builds.

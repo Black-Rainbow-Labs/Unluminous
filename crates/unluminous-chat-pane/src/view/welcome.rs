@@ -23,8 +23,8 @@ use rux::{Icon, Style};
 use unluminous_chat::Wire;
 
 use super::Act;
-use crate::services::agent_chat::Parts;
-use crate::services::plugin_ui::Look;
+use crate::chat::Parts;
+use unluminous_shell::services::pane::Look;
 
 /// The headline: who is answering, and on what.
 const HEADLINE: Style = Style::sans(19.0).semibold().tracking(-0.02).leading(1.2);
@@ -72,8 +72,8 @@ pub fn show(parts: &mut Parts<'_>, ui: &mut egui::Ui, look: &Look<'_>, area: Rec
     let mut acts = Vec::new();
     let still = parts.state.still;
     let kept = parts.state.blocks_rux.get_or_insert_with(|| {
-        let theme = crate::theme::rux_theme();
-        crate::theme::rux_state(theme)
+        let theme = unluminous_shell::theme::rux_theme();
+        unluminous_shell::theme::rux_state(theme)
     });
     kept.set_zoom(look.scale());
     kept.set_still(still);
@@ -90,7 +90,7 @@ pub fn show(parts: &mut Parts<'_>, ui: &mut egui::Ui, look: &Look<'_>, area: Rec
         .collect();
     // The clock a test's window holds still, so `just now` stays `just now` however long the test takes
     // (`task-2364`); the real clock everywhere else.
-    let now = crate::services::agent_tasks::clock::seconds_for_drawing();
+    let now = unluminous_shell::services::instant::seconds_for_drawing();
     let project = parts.project.map(|path| path.to_path_buf());
     let showing = parts.showing.map(|path| path.to_path_buf());
     let permission = parts.configuration.permission;
@@ -104,7 +104,7 @@ pub fn show(parts: &mut Parts<'_>, ui: &mut egui::Ui, look: &Look<'_>, area: Rec
     // falls through to the canvas, which then chooses no node at all: the starter chips this page
     // replaced happened to sit where people click, and its status screen does not.
     let _ = ui.interact(area, id.with("ground"), egui::Sense::click());
-    crate::theme::in_step(kept);
+    unluminous_shell::theme::in_step(kept);
     rux::layer(ui, kept, id, area, |rux| {
         let theme = rux.theme();
         let zoom = rux.zoom();
@@ -165,7 +165,7 @@ pub fn show(parts: &mut Parts<'_>, ui: &mut egui::Ui, look: &Look<'_>, area: Rec
                 ),
                 false => (
                     match tools {
-                        true => "Unluminous's commands".to_owned(),
+                        true => format!("{}'s commands", unluminous_shell::product::current().name),
                         false => "words only".to_owned(),
                     },
                     "tools".to_owned(),

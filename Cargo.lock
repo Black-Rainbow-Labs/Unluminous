@@ -7184,6 +7184,7 @@ dependencies = [
  "tungstenite",
  "unicode-segmentation",
  "unluminous-chat",
+ "unluminous-chat-pane",
  "unluminous-cli",
  "unluminous-core",
  "unluminous-dap",
@@ -7215,6 +7216,19 @@ dependencies = [
  "serde_json",
  "sha2",
  "ureq",
+]
+
+[[package]]
+name = "unluminous-chat-pane"
+version = "1.40.1"
+dependencies = [
+ "egui",
+ "egui_kittest",
+ "rux",
+ "serde_json",
+ "unluminous-chat",
+ "unluminous-core",
+ "unluminous-shell",
 ]
 
 [[package]]
@@ -7322,6 +7336,8 @@ dependencies = [
  "serde_json",
  "tracing-core",
  "unicode-segmentation",
+ "unluminous-chat",
+ "unluminous-chat-pane",
  "unluminous-core",
  "unluminous-webview",
  "vello_cpu",

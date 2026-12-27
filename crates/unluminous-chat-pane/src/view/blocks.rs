@@ -42,7 +42,7 @@ use unluminous_chat::rich::component::{
 use unluminous_chat::rich::{self, format, Problem};
 
 use super::Act;
-use crate::services::plugin_ui::Look;
+use unluminous_shell::services::pane::Look;
 
 /// A card's padding: `padding: 12px` for the cards with a header, more for a chart.
 const PAD: f32 = 14.0;
@@ -90,9 +90,9 @@ pub struct Kit<'a, 'r> {
     /// False while measuring: nothing is painted and nothing is pressed.
     pub draw: bool,
     pub look: &'a Look<'a>,
-    pub rendered: &'a mut crate::components::markdown_text::Cache,
+    pub rendered: &'a mut unluminous_shell::components::markdown_text::Cache,
     pub states: &'a mut HashMap<String, BlockState>,
-    pub scenes: &'a mut crate::services::mermaid_scene::MermaidScenes,
+    pub scenes: &'a mut unluminous_shell::services::mermaid_scene::MermaidScenes,
     pub acts: Acts,
     /// The id every control in the component is named under: the conversation's own, so two chats on
     /// one canvas, each with a message 2, do not name their controls the same.
@@ -192,7 +192,7 @@ impl Kit<'_, '_> {
     /// the brighter and larger of the two (`task-2277`).
     fn markdown_quiet(&mut self, key: &str, text: &str, at: Pos2, width: f32) -> f32 {
         let look = self.look;
-        let colours = crate::components::markdown_text::Colors {
+        let colours = unluminous_shell::components::markdown_text::Colors {
             text: look.palette.text_dim,
             strong: look.palette.text,
             ..super::message::colours(look)
@@ -209,7 +209,7 @@ impl Kit<'_, '_> {
         at: Pos2,
         width: f32,
         size: f32,
-        colours: crate::components::markdown_text::Colors,
+        colours: unluminous_shell::components::markdown_text::Colors,
     ) -> f32 {
         let look = self.look;
         let made = self.rendered.rendered(
@@ -242,7 +242,7 @@ impl Kit<'_, '_> {
                     );
                 }
                 None => {
-                    crate::components::markdown_text::show_with(
+                    unluminous_shell::components::markdown_text::show_with(
                         self.rux.ui,
                         rect,
                         made,
@@ -2124,10 +2124,12 @@ fn diagram(kit: &mut Kit<'_, '_>, source: &str, at: Pos2, width: f32) -> f32 {
         size: look.font_size * 0.8,
         ..unluminous_core::CharStyle::default()
     };
-    let theme = crate::services::mermaid_scene::theme();
+    let theme = unluminous_shell::services::mermaid_scene::theme();
     let ctx = kit.rux.ctx().clone();
-    let metrics =
-        crate::services::mermaid_scene::EguiMetrics::new(&ctx, egui::FontFamily::Proportional);
+    let metrics = unluminous_shell::services::mermaid_scene::EguiMetrics::new(
+        &ctx,
+        egui::FontFamily::Proportional,
+    );
     let laid = kit.scenes.scene(source, &base, &metrics, &theme);
     let pad = kit.z(14.0);
     match laid {
@@ -2140,7 +2142,9 @@ fn diagram(kit: &mut Kit<'_, '_>, source: &str, at: Pos2, width: f32) -> f32 {
             kit.well(rect, WELL_RADIUS);
             if kit.draw {
                 let origin = Pos2::new(rect.center().x - natural.x * scale / 2.0, rect.top() + pad);
-                crate::components::diagram_view::paint(kit.rux.ui, &scene, origin, scale);
+                unluminous_shell::components::diagram_view::paint(
+                    kit.rux.ui, &scene, origin, scale,
+                );
             }
             height
         }

@@ -1905,7 +1905,7 @@ impl UnluminousApp {
         let State::Chat(state) = &node.state else { return };
         let wanted = state.conversation.clone();
         let context = self.plugin_ui.context_for(AGENT_CHAT);
-        let mut chat = crate::services::agent_chat::AgentChat::new();
+        let mut chat = crate::services::agent_chat::a_chat();
         if let Err(problem) = crate::services::plugin_ui::UiProvider::open(&mut chat, &context) {
             self.message = Some(problem);
             return;
@@ -1967,7 +1967,7 @@ impl UnluminousApp {
     ) -> Result<(), String> {
         let name = tab.name.clone();
         let context = self.plugin_ui.context_for(AGENT_CHAT);
-        let mut chat = crate::services::agent_chat::AgentChat::new();
+        let mut chat = crate::services::agent_chat::a_chat();
         crate::services::plugin_ui::UiProvider::open(&mut chat, &context)?;
         chat.put_in_a_tab(tab);
         let conversation = chat.conversation_id().to_owned();

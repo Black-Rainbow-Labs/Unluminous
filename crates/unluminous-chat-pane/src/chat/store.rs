@@ -19,6 +19,8 @@ use std::path::{Path, PathBuf};
 use unluminous_chat::base64;
 use unluminous_chat::model::{Conversation, Message, Part, Role, ToolCall, Usage};
 
+use crate::host::ConversationStore;
+
 /// The folder inside the plugin's own folder that the conversations live in.
 const FOLDER: &str = "conversations";
 
@@ -31,6 +33,19 @@ pub struct Summary {
     /// Seconds since the epoch, so the newest is first.
     pub changed: u64,
     pub messages: usize,
+}
+
+impl Summary {
+    /// The line for a conversation already in memory.
+    pub fn of(chat: &Conversation) -> Self {
+        Self {
+            id: chat.id.clone(),
+            name: chat.name.clone(),
+            provider: chat.provider.clone(),
+            changed: chat.changed,
+            messages: chat.messages.len(),
+        }
+    }
 }
 
 /// Where the conversations are, or `None` in a test with no folder.
@@ -48,57 +63,24 @@ impl Store {
         self.folder.as_deref()
     }
 
-    /// An id nothing else has, which is also the file's name.
-    ///
-    /// The clock plus a counter, because two conversations started inside one second are a thing
-    /// somebody does by pressing the new-chat button twice.
-    ///
-    /// **The counter is kept in memory as well as read off the disk** (`task-1984` M1). It used to be
-    /// made unique only against the files already written, and a conversation that has not been
-    /// written yet is not one of them -- a new chat is written when it has something in it -- so two
-    /// made in one second got the same id. The second chat node on a canvas then shared the first
-    /// one's conversation and whichever was written second wrote over the other, and it is why
-    /// `canvas_realm.rs`'s `a_chat_node_holds_its_own_conversation_and_comes_back_on_it` was flaky.
-    ///
-    /// Process wide rather than per `Store`, because a `Store` is made where it is needed rather than
-    /// held: the canvas builds one per node. The disk is still asked, so an id is unique against a
-    /// folder written by an earlier run as well.
-    pub fn new_id(&self) -> String {
-        static HANDED_OUT: std::sync::Mutex<Option<(u64, u32)>> = std::sync::Mutex::new(None);
-
-        let now = seconds_now();
-        let mut count = {
-            let mut last = HANDED_OUT.lock().unwrap_or_else(|held| held.into_inner());
-            let next = match *last {
-                Some((second, count)) if second == now => count + 1,
-                _ => 0,
-            };
-            *last = Some((now, next));
-            next
-        };
-        let mut id = match count {
-            0 => format!("{now:010}"),
-            count => format!("{now:010}-{count}"),
-        };
-        while self.path_of(&id).is_some_and(|path| path.exists()) {
-            count += 1;
-            id = format!("{now:010}-{count}");
-        }
-        id
-    }
-
     fn path_of(&self, id: &str) -> Option<PathBuf> {
         if !is_a_safe_id(id) {
             return None;
         }
         self.folder.as_ref().map(|folder| folder.join(format!("{id}.json")))
     }
+}
+
+impl ConversationStore for Store {
+    fn new_id(&self) -> String {
+        an_id_nothing_has(|id| self.path_of(id).is_some_and(|path| path.exists()))
+    }
 
     /// Every conversation there is, newest first.
     ///
     /// Read from each file's own recorded time rather than from its modification time, so copying
     /// the folder between machines does not reorder somebody's history.
-    pub fn list(&self, limit: usize) -> Vec<Summary> {
+    fn list(&self, limit: usize) -> Vec<Summary> {
         let Some(folder) = &self.folder else {
             return Vec::new();
         };
@@ -116,7 +98,7 @@ impl Store {
     }
 
     /// Read one conversation back.
-    pub fn read(&self, id: &str) -> Option<Conversation> {
+    fn read(&self, id: &str) -> Option<Conversation> {
         let path = self.path_of(id)?;
         let text = std::fs::read_to_string(path).ok()?;
         let value = serde_json::from_str::<serde_json::Value>(&text).ok()?;
@@ -131,7 +113,7 @@ impl Store {
     ///
     /// An empty conversation is **removed** rather than written, so pressing new-chat and changing
     /// your mind does not leave a row saying `New chat` in the history for ever.
-    pub fn write(&self, chat: &Conversation) -> Result<(), String> {
+    fn write(&self, chat: &Conversation) -> Result<(), String> {
         let Some(path) = self.path_of(&chat.id) else {
             return Ok(());
         };
@@ -144,12 +126,12 @@ impl Store {
             .map_err(|problem| format!("{} could not be made: {problem}", folder.display()))?;
         let text = serde_json::to_string(&to_json(chat))
             .map_err(|problem| format!("the conversation could not be written: {problem}"))?;
-        crate::services::store::write_atomically(&path, text.as_bytes())
+        unluminous_shell::services::disk::write_atomically(&path, text.as_bytes())
             .map_err(|problem| format!("{} could not be written: {problem}", path.display()))
     }
 
     /// Throw one away.
-    pub fn remove(&self, id: &str) -> Result<(), String> {
+    fn remove(&self, id: &str) -> Result<(), String> {
         let Some(path) = self.path_of(id) else {
             return Ok(());
         };
@@ -159,20 +141,46 @@ impl Store {
             Err(problem) => Err(format!("{} could not be removed: {problem}", path.display())),
         }
     }
+}
 
-    /// Take away everything past `keep`, oldest first.
-    ///
-    /// Called after a conversation is written, so the folder is bounded by the `chat.history`
-    /// setting rather than growing for ever the way `recent.txt` deliberately does not. Answers what is
-    /// kept, newest first, which is what [`Store::list`] would answer next.
-    pub fn tidy(&self, keep: usize) -> Vec<Summary> {
-        let mut all = self.list(usize::MAX);
-        for old in all.iter().skip(keep) {
-            let _ = self.remove(&old.id);
-        }
-        all.truncate(keep);
-        all
+/// An id nothing else has, which is also the file's name.
+///
+/// The clock plus a counter, because two conversations started inside one second are a thing
+/// somebody does by pressing the new-chat button twice.
+///
+/// **The counter is kept in memory as well as read off the disk** (`task-1984` M1). It used to be
+/// made unique only against the files already written, and a conversation that has not been
+/// written yet is not one of them -- a new chat is written when it has something in it -- so two
+/// made in one second got the same id. The second chat node on a canvas then shared the first
+/// one's conversation and whichever was written second wrote over the other, and it is why
+/// `canvas_realm.rs`'s `a_chat_node_holds_its_own_conversation_and_comes_back_on_it` was flaky.
+///
+/// Process wide rather than per `Store`, because a `Store` is made where it is needed rather than
+/// held: the canvas builds one per node. The disk is still asked, so an id is unique against a
+/// folder written by an earlier run as well.
+/// @param taken - whether an id is already used, where the conversations are kept
+pub fn an_id_nothing_has(taken: impl Fn(&str) -> bool) -> String {
+    static HANDED_OUT: std::sync::Mutex<Option<(u64, u32)>> = std::sync::Mutex::new(None);
+
+    let now = seconds_now();
+    let mut count = {
+        let mut last = HANDED_OUT.lock().unwrap_or_else(|held| held.into_inner());
+        let next = match *last {
+            Some((second, count)) if second == now => count + 1,
+            _ => 0,
+        };
+        *last = Some((now, next));
+        next
+    };
+    let mut id = match count {
+        0 => format!("{now:010}"),
+        count => format!("{now:010}-{count}"),
+    };
+    while taken(&id) {
+        count += 1;
+        id = format!("{now:010}-{count}");
     }
+    id
 }
 
 /// Seconds since the epoch, or zero on a clock that will not answer.

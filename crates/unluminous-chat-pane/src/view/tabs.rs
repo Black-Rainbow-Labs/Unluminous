@@ -25,12 +25,12 @@
 
 use egui::{CornerRadius, Pos2, Rect, Sense, Stroke, Vec2};
 
-use crate::components::controls;
-use crate::components::controls::{TextBoxes, WithHint};
-use crate::services::agent_chat::{AgentChat, TabView};
-use crate::services::plugin_ui::{Look, Request};
-use crate::theme::color;
-use crate::theme::crisp::CrispPainter;
+use crate::chat::{AgentChat, TabView};
+use unluminous_shell::components::controls;
+use unluminous_shell::components::controls::{TextBoxes, WithHint};
+use unluminous_shell::services::pane::{Look, Request};
+use unluminous_shell::theme::color;
+use unluminous_shell::theme::crisp::CrispPainter;
 
 /// The room either side of a tab's contents, and between two tabs: the file tabs' own.
 const PADDING: f32 = 10.0;
@@ -182,8 +182,12 @@ fn tool_buttons(chat: &AgentChat, ui: &mut egui::Ui, tools: Rect) -> Vec<Act> {
     let clock = gear.translate(Vec2::new(TOOL + TOOL_GAP, 0.0));
     let settings_open = chat.ui.settings_open;
     let history_open = chat.ui.history_open;
-    let (gear_pressed, clock_pressed) =
-        crate::components::chrome_kit::layer(ui, "agent-chat-tab-tools", tools, 10.0, |rux| {
+    let (gear_pressed, clock_pressed) = unluminous_shell::components::chrome_kit::layer(
+        ui,
+        "agent-chat-tab-tools",
+        tools,
+        10.0,
+        |rux| {
             let gear_pressed =
                 rux::components::RoundButton::mark(rux::Icon::Settings, 13.0, "Chat settings")
                     .on(settings_open)
@@ -195,7 +199,8 @@ fn tool_buttons(chat: &AgentChat, ui: &mut egui::Ui, tools: Rect) -> Vec<Act> {
                     .show(rux, clock)
                     .clicked();
             (gear_pressed, clock_pressed)
-        });
+        },
+    );
     if gear_pressed {
         acts.push(Act::Settings);
     }
@@ -313,7 +318,7 @@ fn the_strip(chat: &mut AgentChat, views: &[TabView], ui: &mut egui::Ui, room: R
 /// @param right - how far they run past the right end
 fn edge_fades(ui: &egui::Ui, view: Rect, left: f32, right: f32) {
     const FADE: f32 = 18.0;
-    let ground = crate::theme::color::editor();
+    let ground = unluminous_shell::theme::color::editor();
     let paint = |rect: Rect, from_left: bool| {
         let mut mesh = egui::Mesh::default();
         let solid = ground;
@@ -362,7 +367,7 @@ fn new_tab_button(ui: &mut egui::Ui, rect: Rect) -> bool {
         true => color::text_strong(),
         false => color::text_dim(),
     };
-    crate::theme::icon::plus(ui.painter(), rect.center(), ink);
+    unluminous_shell::theme::icon::plus(ui.painter(), rect.center(), ink);
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "New chat tab"));
     response.clicked()
@@ -384,8 +389,8 @@ fn one_tab(
     let response = ui.interact(rect, ui.id().with(("agent-chat-tab", id)), Sense::click_and_drag());
     let pointed = response.contains_pointer();
     let painter = ui.painter().clone();
-    if crate::theme::is_glass() {
-        crate::components::file_tabs::glass_tab(
+    if unluminous_shell::theme::is_glass() {
+        unluminous_shell::components::controls::glass_tab(
             &painter,
             rect,
             on,
@@ -426,17 +431,26 @@ fn one_tab(
     let mark_ink = if tab.busy { color::accent() } else { ink };
     let mark = Pos2::new(rect.left() + PADDING + 4.0, rect.center().y);
     match tab.ticket {
-        true => {
-            crate::theme::icon::scaled(&painter, mark, mark_ink, 0.85, crate::theme::icon::board)
-        }
-        false => {
-            crate::theme::icon::scaled(&painter, mark, mark_ink, 0.85, crate::theme::icon::chat)
-        }
+        true => unluminous_shell::theme::icon::scaled(
+            &painter,
+            mark,
+            mark_ink,
+            0.85,
+            unluminous_shell::theme::icon::board,
+        ),
+        false => unluminous_shell::theme::icon::scaled(
+            &painter,
+            mark,
+            mark_ink,
+            0.85,
+            unluminous_shell::theme::icon::chat,
+        ),
     }
     if !renaming {
         let font = egui::FontId::proportional(WORDS);
         let room = rect.width() - (PADDING + 16.0) - (8.0 + 14.0 + PADDING);
-        let top = crate::theme::crisp::top_centring_capitals(&painter, &font, rect.center().y);
+        let top =
+            unluminous_shell::theme::crisp::top_centring_capitals(&painter, &font, rect.center().y);
         let shown = cut_to(&painter, &tab.title, &font, room);
         let galley = painter.crisp_layout_no_wrap(shown, font, ink);
         painter.crisp_galley(Pos2::new(rect.left() + PADDING + 16.0, top), galley, ink);
@@ -503,7 +517,7 @@ fn one_tab(
         true => color::text_strong(),
         false => color::text_dim(),
     };
-    crate::theme::icon::cross(&painter, cross.center(), cross_ink);
+    unluminous_shell::theme::icon::cross(&painter, cross.center(), cross_ink);
     let named = format!("Close agent chat tab: {}", tab.title);
     close.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, named.clone()));
     if close.clicked() {
@@ -647,7 +661,7 @@ fn apply(chat: &mut AgentChat, acts: Vec<Act>) -> Vec<Request> {
         if let Err(problem) = result {
             requests.push(Request::Notice {
                 text: problem,
-                kind: crate::components::toast::Kind::Problem,
+                kind: unluminous_shell::components::toast::Kind::Problem,
             });
         }
     };

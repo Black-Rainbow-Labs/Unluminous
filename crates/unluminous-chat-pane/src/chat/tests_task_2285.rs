@@ -6,9 +6,10 @@
 //! `task-2285`:
 //!
 //! ```text
-//! cargo test -p unluminous-app --lib live_restore -- --ignored --nocapture --test-threads=1
+//! cargo test -p unluminous-chat-pane --lib live_restore -- --ignored --nocapture --test-threads=1
 //! ```
 
+use super::store::Store;
 use super::*;
 
 fn a_folder(name: &str) -> PathBuf {
@@ -21,9 +22,7 @@ fn a_folder(name: &str) -> PathBuf {
 
 /// A pane on `folder`, speaking only to `provider`, in `project`.
 fn a_pane(folder: &Path, project: &Path, provider: Provider) -> AgentChat {
-    let mut chat = AgentChat::new();
-    chat.open(&Context { folder: Some(folder.to_path_buf()), ..Context::default() })
-        .expect("opened");
+    let mut chat = testing::opened_on(folder);
     chat.configuration.chosen = provider.name.clone();
     chat.configuration.providers = vec![provider];
     // The scripted agent reads its standard input to the end before it answers, as Claude Code without

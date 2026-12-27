@@ -796,6 +796,44 @@ pub fn pill_with_stroke(painter: &egui::Painter, rect: Rect, radius: u8, stroke:
     );
 }
 
+/// A tab under glass (`task-2281`): the open tab is a rounded piece of glass with the card's tint and its
+/// accent line inside it, and any other tab is clear until the pointer is on it. Jason found the square dark
+/// block of the other themes stood out against the glass and ran into the panel's rounded corner.
+///
+/// @param painter - the strip's painter
+/// @param rect - the tab
+/// @param active - whether it is the tab that is showing
+/// @param focused - whether its pane has the keyboard, which makes the accent line full strength
+/// @param pointed - whether the pointer is on it or it is being carried
+pub fn glass_tab(painter: &egui::Painter, rect: Rect, active: bool, focused: bool, pointed: bool) {
+    let chip = Rect::from_min_max(
+        Pos2::new(rect.left(), rect.top() + 3.0),
+        Pos2::new(rect.right(), rect.bottom() - 4.0),
+    );
+    const RADIUS: f32 = 9.0;
+    /// The accent line under the tab that is showing.
+    const UNDERLINE: f32 = 2.0;
+    if active {
+        crate::theme::glass::paint_glass(painter, chip, RADIUS);
+        painter.rect_filled(
+            chip,
+            CornerRadius::same(RADIUS as u8),
+            crate::theme::glass::popup_fill(),
+        );
+        let line = if focused { color::accent() } else { color::accent().gamma_multiply(0.35) };
+        painter.rect_filled(
+            Rect::from_min_size(
+                Pos2::new(chip.left() + RADIUS, chip.bottom() - UNDERLINE - 2.0),
+                Vec2::new((chip.width() - RADIUS * 2.0).max(0.0), UNDERLINE),
+            ),
+            CornerRadius::same(1),
+            line,
+        );
+    } else if pointed {
+        painter.rect_filled(chip, CornerRadius::same(RADIUS as u8), hover_fill());
+    }
+}
+
 /// What a small control is filled with while the pointer is on it: the hover wash, faint. Darker on a
 /// light ground and lighter on a dark one, because the hover wash is black in one and white in the other.
 pub fn hover_fill() -> Color32 {

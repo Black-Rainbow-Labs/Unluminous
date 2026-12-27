@@ -9,7 +9,7 @@
 //!
 //! Every function here that draws takes a rectangle, draws, and reports an [`Act`]; not one of them
 //! changes the conversation. [`pane`] is the provider's own entry rather than a component — it is what
-//! `UiProvider::pane` calls — and it is the one place the acts are applied, after everything has been
+//! `AgentChat::pane` calls — and it is the one place the acts are applied, after everything has been
 //! drawn. That split is what lets the whole surface be drawn from a borrow of the conversation while
 //! the things that change it need a mutable one.
 //!
@@ -34,6 +34,7 @@ pub mod blocks;
 pub mod composer;
 pub mod history;
 pub mod kit;
+pub mod mention;
 pub mod message;
 pub mod settings_page;
 pub mod tabs;
@@ -42,9 +43,9 @@ pub mod welcome;
 
 use egui::{Pos2, Rect, Vec2};
 
-use crate::components::controls;
-use crate::services::agent_chat::{AgentChat, Parts};
-use crate::services::plugin_ui::{Look, Request};
+use crate::chat::{AgentChat, Parts};
+use unluminous_shell::components::controls;
+use unluminous_shell::services::pane::{Look, Request};
 
 /// The pane's side padding and the header's top padding: `padding: 18px`.
 pub const SIDE: f32 = 18.0;
@@ -176,10 +177,10 @@ pub fn ticket_pane(chat: &mut AgentChat, ui: &mut egui::Ui, look: &Look<'_>) -> 
         let mut child = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(below)
-                .id_salt(("agent-chat-side-pane-ticket", ticket.chat.task_id)),
+                .id_salt(("agent-chat-side-pane-ticket", ticket.key.clone())),
         );
         child.set_clip_rect(below.intersect(ui.clip_rect()));
-        let mut requests = pane(&mut ticket.chat.chat, &mut child, look);
+        let mut requests = pane(ticket.conversation.chat_mut(), &mut child, look);
         chat.ticket = Some(ticket);
         requests.extend(the_panes_own_overlays(chat, ui, look, area));
         return requests;
@@ -199,7 +200,7 @@ pub fn ticket_pane(chat: &mut AgentChat, ui: &mut egui::Ui, look: &Look<'_>) -> 
     if words.width() > 8.0 {
         let painter = ui.painter_at(words.intersect(ui.clip_rect()));
         let style = rux::Style::sans(14.0 * scale).semibold();
-        let ink = crate::theme::rux_theme().ink.i900;
+        let ink = unluminous_shell::theme::rux_theme().ink.i900;
         let title = format!("{} \u{b7} {}", ticket.key, ticket.agent);
         let galley = rux::text::elided(&painter, style, &title, ink, words.width());
         rux::text::draw_left_capitals(
@@ -220,10 +221,10 @@ pub fn ticket_pane(chat: &mut AgentChat, ui: &mut egui::Ui, look: &Look<'_>) -> 
     let mut child = ui.new_child(
         egui::UiBuilder::new()
             .max_rect(below)
-            .id_salt(("agent-chat-side-pane-ticket", ticket.chat.task_id)),
+            .id_salt(("agent-chat-side-pane-ticket", ticket.key.clone())),
     );
     child.set_clip_rect(below.intersect(ui.clip_rect()));
-    let requests = pane(&mut ticket.chat.chat, &mut child, look);
+    let requests = pane(ticket.conversation.chat_mut(), &mut child, look);
     kit::end_frame(&chat.ui);
     // With tabs, the ticket is a tab of its own, and going back to the pane's own conversation is closing it
     // (`task-3233`).
@@ -291,7 +292,7 @@ fn a_press_landed_outside(ui: &egui::Ui, area: Rect) -> bool {
 /// **Not while a text box has the keyboard.** The composer is a text box in this same pane, and a
 /// copy made while the caret is in it is that box's own.
 fn copying(ui: &egui::Ui, chat: &mut AgentChat) -> Option<String> {
-    if crate::app::text_box_has_the_keyboard(ui.ctx()) {
+    if unluminous_shell::components::controls::text_box_has_the_keyboard(ui.ctx()) {
         return None;
     }
     let text = chat.selected_text()?;
@@ -436,7 +437,7 @@ fn settings(parts: &mut Parts<'_>, ui: &mut egui::Ui, look: &Look<'_>, area: Rec
     // The line under the model when the chosen one waits for a new conversation (`task-2340`).
     let waiting = match parts.mirror {
         Some(_) => None,
-        None => crate::services::agent_chat::model_waits(&parts.session.chat, parts.configuration),
+        None => crate::chat::model_waits(&parts.session.chat, parts.configuration),
     };
     let mut listening = parts.state.voice.listening;
     let mut button = parts.state.voice.button;
@@ -453,16 +454,19 @@ fn settings(parts: &mut Parts<'_>, ui: &mut egui::Ui, look: &Look<'_>, area: Rec
                 .chain(parts.recent_projects.iter().cloned())
                 .collect();
             let chosen = parts.configuration.folder.as_ref().map(|one| one.display().to_string());
-            let rows = crate::services::folder_choice::rows(chosen.as_deref(), &known);
+            let rows = unluminous_shell::services::folder_choice::rows(chosen.as_deref(), &known);
             let default = match parts.project {
                 Some(project) => format!(
                     "This window's project ({})",
-                    crate::services::folder_choice::named(&project.display().to_string())
+                    unluminous_shell::services::folder_choice::named(
+                        &project.display().to_string()
+                    )
                 ),
                 None => "The folder this window has open".to_owned(),
             };
-            let words = crate::services::folder_choice::said(&rows, &default);
-            let selected = crate::services::folder_choice::selected(&rows, chosen.as_deref());
+            let words = unluminous_shell::services::folder_choice::said(&rows, &default);
+            let selected =
+                unluminous_shell::services::folder_choice::selected(&rows, chosen.as_deref());
             Some((rows, words, selected))
         }
         _ => None,
@@ -562,7 +566,7 @@ fn settings(parts: &mut Parts<'_>, ui: &mut egui::Ui, look: &Look<'_>, area: Rec
     let state = kit::state(&mut parts.state.chrome_rux, look, still);
     // `kit::state` has already put it on the active theme; said again here because this file opens a
     // `rux` layer of its own, and every file that does says so (`every_rux_drawing_follows_the_theme`).
-    crate::theme::in_step(state);
+    unluminous_shell::theme::in_step(state);
     let ctx = ui.ctx().clone();
     // **Drawn through the same transform as the pane**, so on a canvas node the dialog is placed and
     // scaled with the node rather than in the window's own points.
@@ -578,7 +582,11 @@ fn settings(parts: &mut Parts<'_>, ui: &mut egui::Ui, look: &Look<'_>, area: Rec
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
             // The scrim, which takes every press under the dialog: `rgba(8, 10, 14, 0.55)`.
             let _ = child.interact(area, id.with("scrim"), egui::Sense::click_and_drag());
-            child.painter().rect_filled(area, 0.0, crate::theme::rux_theme().interaction.scrim);
+            child.painter().rect_filled(
+                area,
+                0.0,
+                unluminous_shell::theme::rux_theme().interaction.scrim,
+            );
             rux::layer(&mut child, state, id.with("chrome"), area, |rux| {
                 let chat = rux.theme().chat;
                 let theme = rux.theme();
@@ -586,7 +594,7 @@ fn settings(parts: &mut Parts<'_>, ui: &mut egui::Ui, look: &Look<'_>, area: Rec
                     dialog,
                     rux.z(28.0),
                     rux::Fill::gradient(chat.card, dialog),
-                    crate::components::modal::shadow(),
+                    unluminous_shell::components::modal::shadow(),
                 );
                 let inner = dialog.shrink2(Vec2::new(rux.z(20.0), 0.0));
                 let mut top = dialog.top() + rux.z(20.0);
@@ -726,13 +734,13 @@ fn settings(parts: &mut Parts<'_>, ui: &mut egui::Ui, look: &Look<'_>, area: Rec
                     if let Some(index) = outcome.chosen.filter(|index| Some(*index) != *selected) {
                         parts.state.folder_select.open = false;
                         match &rows[index] {
-                            crate::services::folder_choice::Row::Default => {
+                            unluminous_shell::services::folder_choice::Row::Default => {
                                 acts.push(Act::ChooseFolder(None))
                             }
-                            crate::services::folder_choice::Row::Folder(folder) => {
+                            unluminous_shell::services::folder_choice::Row::Folder(folder) => {
                                 acts.push(Act::ChooseFolder(Some(std::path::PathBuf::from(folder))))
                             }
-                            crate::services::folder_choice::Row::Other => {
+                            unluminous_shell::services::folder_choice::Row::Other => {
                                 acts.push(Act::PickFolder)
                             }
                         }
@@ -766,8 +774,13 @@ fn settings(parts: &mut Parts<'_>, ui: &mut egui::Ui, look: &Look<'_>, area: Rec
                     style,
                     theme.ink.i900,
                 );
-                if crate::components::settings_kit::switch(rux, track, words, &mut listening, label)
-                {
+                if unluminous_shell::components::settings_kit::switch(
+                    rux,
+                    track,
+                    words,
+                    &mut listening,
+                    label,
+                ) {
                     acts.push(Act::Listen(listening));
                 }
                 // **And the microphone button itself**, which `task-2290` asks to be switchable here and on
@@ -790,7 +803,13 @@ fn settings(parts: &mut Parts<'_>, ui: &mut egui::Ui, look: &Look<'_>, area: Rec
                     style,
                     theme.ink.i900,
                 );
-                if crate::components::settings_kit::switch(rux, track, words, &mut button, label) {
+                if unluminous_shell::components::settings_kit::switch(
+                    rux,
+                    track,
+                    words,
+                    &mut button,
+                    label,
+                ) {
                     acts.push(Act::MicrophoneButton(button));
                 }
             });
@@ -961,7 +980,7 @@ fn message_menu(parts: &mut Parts<'_>, ui: &mut egui::Ui, look: &Look<'_>) -> Ve
     .kind(egui::PopupKind::Menu)
     .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
     .layout(egui::Layout::top_down_justified(egui::Align::Min))
-    .frame(crate::components::controls::menu_frame_in(ui.style()))
+    .frame(unluminous_shell::components::controls::menu_frame_in(ui.style()))
     .width(MENU_WIDTH);
     if let Some(response) = popup.show(|ui| {
         if controls::menu_row(ui, "Copy", "", selected.is_some(), false, 0.0) {
@@ -1006,7 +1025,7 @@ fn header(parts: &mut Parts<'_>, ui: &mut egui::Ui, look: &Look<'_>, area: Rect)
     if let Some(mirror) = parts.mirror {
         let painter = ui.painter_at(area.intersect(ui.clip_rect()));
         let style = rux::Style::sans(14.0 * scale).semibold();
-        let ink = crate::theme::rux_theme().ink.i900;
+        let ink = unluminous_shell::theme::rux_theme().ink.i900;
         let galley = rux::text::elided(&painter, style, &mirror.title, ink, area.width());
         let at = Pos2::new(area.center().x - galley.size().x / 2.0, area.center().y);
         rux::text::draw_left_capitals(&painter, at, galley, style, ink);
@@ -1056,7 +1075,7 @@ fn header(parts: &mut Parts<'_>, ui: &mut egui::Ui, look: &Look<'_>, area: Rect)
     if room.width() > 8.0 {
         let painter = ui.painter_at(room.intersect(ui.clip_rect()));
         let style = rux::Style::sans(14.0 * scale).semibold();
-        let ink = crate::theme::rux_theme().ink.i900;
+        let ink = unluminous_shell::theme::rux_theme().ink.i900;
         let name = parts.session.chat.display_name();
         let galley = rux::text::elided(&painter, style, name, ink, room.width());
         let at = Pos2::new(room.center().x - galley.size().x / 2.0, room.center().y);
@@ -1095,7 +1114,7 @@ fn conversation(parts: &mut Parts<'_>, ui: &mut egui::Ui, look: &Look<'_>, area:
         // A mirror's welcome would list the side panel's own conversations, which are not this one.
         if let Some(mirror) = parts.mirror {
             let painter = ui.painter_at(area.intersect(ui.clip_rect()));
-            let ink = crate::theme::rux_theme().ink.i400;
+            let ink = unluminous_shell::theme::rux_theme().ink.i400;
             let galley = rux::text::wrapped(
                 &painter,
                 rux::Style::sans(12.5 * look.scale()).leading(1.5),
@@ -1177,7 +1196,7 @@ fn conversation(parts: &mut Parts<'_>, ui: &mut egui::Ui, look: &Look<'_>, area:
         // **A selection dragged past the top or bottom of the conversation scrolls it** (`task-2375`), the way
         // the editing area and the Markdown preview do (`editor_view::drag_scroll`). Asked of the pointer and
         // of last frame's `selecting`, because the drag belongs to whichever block of words it began in.
-        let by = crate::components::editor_view::held_drag_scroll(ui, area, selecting);
+        let by = unluminous_shell::components::text_view::held_drag_scroll(ui, area, selecting);
         if by != 0.0 {
             ui.scroll_with_delta_animation(
                 Vec2::new(0.0, -by),
@@ -1236,11 +1255,7 @@ fn conversation(parts: &mut Parts<'_>, ui: &mut egui::Ui, look: &Look<'_>, area:
                         message::shape(one, parts.state, look, width, waiting, false, Some(ui));
                     parts.state.row_heights.insert(
                         one.id,
-                        crate::services::agent_chat::RowHeight {
-                            signature,
-                            width,
-                            height: shape.height,
-                        },
+                        crate::chat::RowHeight { signature, width, height: shape.height },
                     );
                     if shape.height <= 0.0 {
                         continue;
@@ -1272,10 +1287,10 @@ fn conversation(parts: &mut Parts<'_>, ui: &mut egui::Ui, look: &Look<'_>, area:
                         continue;
                     }
                     let height = message::run_height(&tools, parts.state, look, width);
-                    parts.state.run_heights.insert(
-                        key,
-                        crate::services::agent_chat::RowHeight { signature, width, height },
-                    );
+                    parts
+                        .state
+                        .run_heights
+                        .insert(key, crate::chat::RowHeight { signature, width, height });
                     let (slot, _) = ui
                         .allocate_exact_size(Vec2::new(area.width(), height), egui::Sense::hover());
                     let rect = slot.shrink2(Vec2::new(side, 0.0));
@@ -1360,7 +1375,7 @@ fn conversation(parts: &mut Parts<'_>, ui: &mut egui::Ui, look: &Look<'_>, area:
 /// @param width - the width rows are measured at this frame
 /// @param started - when this frame started measuring rows
 fn room_without_measuring(
-    kept: Option<crate::services::agent_chat::RowHeight>,
+    kept: Option<crate::chat::RowHeight>,
     signature: u64,
     guess: impl FnOnce() -> f32,
     top: f32,
@@ -1416,7 +1431,7 @@ const REMEASURE_BUDGET: std::time::Duration = std::time::Duration::from_millis(4
 fn said_signature(
     one: &unluminous_chat::Message,
     waiting: bool,
-    state: &crate::services::agent_chat::PaneState,
+    state: &crate::chat::PaneState,
     look: &Look<'_>,
 ) -> u64 {
     let mut signature = Signature::default();
@@ -1546,7 +1561,7 @@ fn history_dropdown(parts: &mut Parts<'_>, ui: &mut egui::Ui, bounds: Rect) -> V
     };
     // The clock a test's window holds still, so `just now` stays `just now` however long the test takes
     // (`task-2364`); the real clock everywhere else.
-    let now = crate::services::agent_tasks::clock::seconds_for_drawing();
+    let now = unluminous_shell::services::instant::seconds_for_drawing();
     let today = history::start_of_today(now);
     let (rows, lines) = history::rows(
         parts.history,
@@ -1607,7 +1622,7 @@ fn apply(chat: &mut AgentChat, acts: Vec<Act>) -> Vec<Request> {
                 if let Err(problem) = chat.send() {
                     requests.push(Request::Notice {
                         text: problem,
-                        kind: crate::components::toast::Kind::Problem,
+                        kind: unluminous_shell::components::toast::Kind::Problem,
                     });
                 }
             }
@@ -1624,13 +1639,13 @@ fn apply(chat: &mut AgentChat, acts: Vec<Act>) -> Vec<Request> {
                 if let Err(problem) = chat.attach(&path) {
                     requests.push(Request::Notice {
                         text: problem,
-                        kind: crate::components::toast::Kind::Problem,
+                        kind: unluminous_shell::components::toast::Kind::Problem,
                     });
                 }
             }
-            Act::Paste => requests.push(Request::ClipboardPicture {
-                id: crate::services::agent_chat::CLIPBOARD.to_owned(),
-            }),
+            Act::Paste => {
+                requests.push(Request::ClipboardPicture { id: crate::chat::CLIPBOARD.to_owned() })
+            }
             // A conversation already open in another tab is shown there rather than opened twice (`task-3233`).
             Act::Open(id) => {
                 chat.ui.history_open = false;
@@ -1660,7 +1675,7 @@ fn apply(chat: &mut AgentChat, acts: Vec<Act>) -> Vec<Request> {
                 }
             }
             Act::PickFolder => requests.push(Request::PickFolder {
-                id: format!("{}gear", crate::services::agent_chat::PICK_FOLDER),
+                id: format!("{}gear", crate::chat::PICK_FOLDER),
                 title: "The folder the agent starts in".to_owned(),
                 start: chat.configuration().folder.clone(),
             }),
@@ -1687,27 +1702,20 @@ fn apply(chat: &mut AgentChat, acts: Vec<Act>) -> Vec<Request> {
             }
             Act::Dictate => {
                 let state = if chat.ui.voice.dictating { "off" } else { "on" };
-                requests.push(crate::services::agent_chat::voice_request_into(
-                    "dictate",
-                    state,
-                    chat.voice_into,
-                ));
+                requests.push(crate::chat::voice_request_into("dictate", state, chat.voice_into));
             }
             Act::MicrophoneButton(on) => {
                 let mut arguments = serde_json::Map::new();
                 arguments.insert("key".to_owned(), serde_json::json!("voice.button"));
                 arguments.insert("value".to_owned(), serde_json::json!(on.to_string()));
                 requests.push(Request::RunCommand {
-                    id: format!("{}button", crate::services::agent_chat::VOICE),
+                    id: format!("{}button", crate::chat::VOICE),
                     command: "settings.set".to_owned(),
                     arguments,
                 });
             }
             Act::Listen(on) => {
-                requests.push(crate::services::agent_chat::voice_request(
-                    "listen",
-                    if on { "on" } else { "off" },
-                ));
+                requests.push(crate::chat::voice_request("listen", if on { "on" } else { "off" }));
             }
             Act::ToggleTool(id) => match chat.ui.opened_tools.iter().position(|one| *one == id) {
                 Some(at) => {
@@ -1727,7 +1735,7 @@ fn apply(chat: &mut AgentChat, acts: Vec<Act>) -> Vec<Request> {
                 if let Err(problem) = chat.send_words(&words) {
                     requests.push(Request::Notice {
                         text: problem,
-                        kind: crate::components::toast::Kind::Problem,
+                        kind: unluminous_shell::components::toast::Kind::Problem,
                     });
                 }
             }
@@ -1735,7 +1743,7 @@ fn apply(chat: &mut AgentChat, acts: Vec<Act>) -> Vec<Request> {
                 if let Err(problem) = chat.answer_the_agent(Some(&question), &choice) {
                     requests.push(Request::Notice {
                         text: problem,
-                        kind: crate::components::toast::Kind::Problem,
+                        kind: unluminous_shell::components::toast::Kind::Problem,
                     });
                 }
             }
@@ -1743,7 +1751,7 @@ fn apply(chat: &mut AgentChat, acts: Vec<Act>) -> Vec<Request> {
                 if let Err(problem) = chat.mode_command(mode.as_deref().unwrap_or("follow")) {
                     requests.push(Request::Notice {
                         text: problem,
-                        kind: crate::components::toast::Kind::Problem,
+                        kind: unluminous_shell::components::toast::Kind::Problem,
                     });
                 }
             }
@@ -1751,7 +1759,7 @@ fn apply(chat: &mut AgentChat, acts: Vec<Act>) -> Vec<Request> {
                 if let Err(problem) = chat.rerun(Some(id)) {
                     requests.push(Request::Notice {
                         text: problem,
-                        kind: crate::components::toast::Kind::Problem,
+                        kind: unluminous_shell::components::toast::Kind::Problem,
                     });
                 }
             }
@@ -1763,7 +1771,7 @@ fn apply(chat: &mut AgentChat, acts: Vec<Act>) -> Vec<Request> {
                 Ok(asked) => requests.extend(asked),
                 Err(problem) => requests.push(Request::Notice {
                     text: problem,
-                    kind: crate::components::toast::Kind::Problem,
+                    kind: unluminous_shell::components::toast::Kind::Problem,
                 }),
             },
             Act::ToggleThinking(id) => {
@@ -1844,7 +1852,7 @@ fn dropped_pictures(ui: &egui::Ui, area: Rect) -> Vec<std::path::PathBuf> {
     // **Asked of the system first** (`task-2194`), which knows where the pointer is during a drop when
     // egui does not. Since the folder pane takes dropped files as well, a drop nobody could place would
     // otherwise be attached here and copied into a folder there at once.
-    let pointer = crate::services::system_files::pointer(ui.ctx())
+    let pointer = unluminous_shell::services::system_files::pointer(ui.ctx())
         .or_else(|| ui.ctx().input(|input| input.pointer.hover_pos()));
     if !belongs_here(pointer, area) {
         return Vec::new();

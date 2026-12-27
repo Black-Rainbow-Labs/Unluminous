@@ -18,7 +18,7 @@ use unluminous_chat::approval::{Kind, Question};
 
 use super::kit;
 use super::Act;
-use crate::services::plugin_ui::Look;
+use unluminous_shell::services::pane::Look;
 
 /// The card's padding, between the header and the preview, and above the choices.
 const PAD: f32 = 14.0;
@@ -53,7 +53,7 @@ pub fn height(question: &Question, stacked: bool) -> f32 {
 ///
 /// @param speaker - the agent's name, which the header says is asking
 pub fn show(
-    pane: &mut crate::services::agent_chat::PaneState,
+    pane: &mut crate::chat::PaneState,
     ui: &mut egui::Ui,
     look: &Look<'_>,
     rect: Rect,
@@ -161,7 +161,7 @@ pub fn fits_on_one_row(question: &Question, width: f32) -> bool {
 
 /// The choice whose number was pressed, while no text box has the keyboard.
 fn key_pressed(ui: &egui::Ui, question: &Question) -> Option<String> {
-    if crate::app::text_box_has_the_keyboard(ui.ctx()) {
+    if unluminous_shell::components::controls::text_box_has_the_keyboard(ui.ctx()) {
         return None;
     }
     const KEYS: [egui::Key; 4] =

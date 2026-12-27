@@ -24,10 +24,10 @@ use unluminous_chat::rich::{self, catalogue, Problem, Segment};
 use unluminous_chat::{Message, Role};
 
 use super::AgentChat;
-use crate::components::agent_chat::blocks::{self, act_of, BlockState};
-use crate::components::agent_chat::message::{block_key, segments_of};
-use crate::components::agent_chat::Act;
-use crate::services::plugin_ui::{Answer, Request};
+use crate::view::blocks::{self, act_of, BlockState};
+use crate::view::message::{block_key, segments_of};
+use crate::view::Act;
+use unluminous_shell::services::pane::{Answer, Request};
 
 /// One block an answer holds: where it is, and what it read as.
 pub struct Found {

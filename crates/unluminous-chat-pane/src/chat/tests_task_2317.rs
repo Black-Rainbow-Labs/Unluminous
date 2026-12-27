@@ -6,6 +6,7 @@
 //! project while being read by every window: the folder chosen on the Settings page, and the conversation a
 //! pane opens on.
 
+use super::store::Store;
 use super::*;
 
 fn a_folder(name: &str) -> PathBuf {
@@ -18,11 +19,11 @@ fn a_folder(name: &str) -> PathBuf {
 
 /// A pane on the plugin's folder `plugin`, in a window on `project`, the way the window opens one.
 fn a_pane(plugin: &Path, project: &Path) -> AgentChat {
-    let mut chat = AgentChat::new();
-    chat.open(&Context {
+    let mut chat = AgentChat::on(testing::a_host(Some(plugin)));
+    chat.open(Opening {
         folder: Some(plugin.to_path_buf()),
         project: Some(project.to_path_buf()),
-        ..Context::default()
+        ..Opening::default()
     })
     .expect("opened");
     chat
@@ -70,7 +71,7 @@ fn the_folder_an_earlier_version_wrote_for_every_window_is_not_used() {
     let plugin = a_folder("legacy");
     let project = a_folder("legacy-project");
     let other = a_folder("legacy-other");
-    crate::services::store::write_atomically(
+    unluminous_shell::services::disk::write_atomically(
         &plugin.join(Configuration::FILE),
         format!("folder = {}\n", other.display()).as_bytes(),
     )

@@ -625,7 +625,9 @@ pub(crate) fn pictures_for_a_box(
         .map(|range| range.primary.index.0);
     let mut requests = Vec::new();
     if focused
-        && ui.ctx().input(|input| crate::components::agent_chat::is_a_paste_chord(&input.events))
+        && ui
+            .ctx()
+            .input(|input| unluminous_shell::components::keyboard::is_a_paste_chord(&input.events))
     {
         let at = at.unwrap_or(usize::MAX);
         requests.push(Request::ClipboardPicture {

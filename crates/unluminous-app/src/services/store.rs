@@ -1038,11 +1038,11 @@ theme.comment = #6272A4
                 "fixtures the telemetry tests write into a temporary folder",
             ),
             (
-                "services/agent_chat/tests_task_2285.rs",
+                "chat/tests_task_2285.rs",
                 "a scripted agent and an older conversation file, written into a temporary folder",
             ),
             (
-                "services/agent_chat/tests_task_2737.rs",
+                "chat/tests_task_2737.rs",
                 "a scripted agent, written into a temporary folder",
             ),
             (
@@ -1077,6 +1077,11 @@ theme.comment = #6272A4
         // And the shell, which writes the settings an application built on it keeps.
         let shell = Path::new(env!("CARGO_MANIFEST_DIR")).join("../unluminous-shell/src");
         collect_rust_files(&shell, &mut files);
+        // And the two crates built on the shell, which hold a person's conversations and cookies.
+        for built_on_it in ["../unluminous-chat-pane/src", "../unluminous-webview/src"] {
+            let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join(built_on_it);
+            collect_rust_files(&folder, &mut files);
+        }
         assert!(files.len() > 100, "the walk found only {} files", files.len());
 
         let mut unaccounted = Vec::new();
