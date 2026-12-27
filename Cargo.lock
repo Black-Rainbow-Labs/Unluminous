@@ -7363,7 +7363,7 @@ dependencies = [
 
 [[package]]
 name = "unluminous-tasks-pane"
-version = "1.41.0"
+version = "1.41.1"
 dependencies = [
  "base64 0.22.1",
  "egui",
