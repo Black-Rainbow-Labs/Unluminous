@@ -10,7 +10,7 @@ use crate::components::browser_view;
 use crate::services::browser::{BrowserCommand, BrowserEvent, BrowserLocation, BrowserTab};
 
 use crate::app::files;
-use crate::app::{a_modal_has_the_keyboard, Focus, UnluminousApp};
+use crate::app::{Focus, UnluminousApp};
 
 /// How long a pane's size has to stand still before the live page is given it.
 const RESIZE_SETTLE: std::time::Duration = std::time::Duration::from_millis(150);
