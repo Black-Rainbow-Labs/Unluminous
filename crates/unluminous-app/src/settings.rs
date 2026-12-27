@@ -113,7 +113,7 @@ pub const MIN_OPACITY: f32 = 0.05;
 pub const FONT_SIZES: &[f32] = &[9.0, 11.0, 13.0, 16.0, 20.0, 24.0, 32.0, 48.0, 64.0];
 /// The size the editor sets text in until somebody chooses another, and what `Reset Font Size` goes
 /// back to.
-pub const DEFAULT_FONT_SIZE: f32 = 16.0;
+pub use unluminous_shell::zoom::DEFAULT_FONT_SIZE;
 /// The smallest and largest the editor's font can be, whether it got there from the dialog, the
 /// keyboard, a pinch or a hand edited settings file.
 pub const MIN_FONT_SIZE: f32 = 6.0;
@@ -597,6 +597,16 @@ impl BrowserAgent {
                 Self::SAFARI
             )),
         }
+    }
+}
+
+impl unluminous_webview::settings::WebSettings for Settings {
+    fn user_agent(&self) -> Option<String> {
+        self.browser_agent.header()
+    }
+
+    fn links_open_new_tabs(&self) -> bool {
+        self.browser_links.opens_new_tabs()
     }
 }
 

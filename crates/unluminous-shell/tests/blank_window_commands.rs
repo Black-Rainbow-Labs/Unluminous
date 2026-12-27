@@ -12,6 +12,8 @@ use unluminous_control::mcp::driver::Windows;
 use unluminous_control::mcp::{server::Server, tools::Shape};
 use unluminous_shell::testing::harness::{builder, steady};
 
+// The chat's scripted model is read by `tests/blank_window.rs` only.
+#[allow(dead_code)]
 #[path = "../examples/blank_window.rs"]
 mod blank_window;
 
@@ -45,7 +47,7 @@ fn driven(name: &str, enabled: bool) -> Driven {
     unluminous_shell::product::install(BLANK);
     let mut harness = builder()
         .with_size(egui::vec2(900.0, 600.0))
-        .build_eframe(|cc| BlankWindow::new(&cc.egui_ctx));
+        .build_eframe(|cc| BlankWindow::new(&cc.egui_ctx, std::env::temp_dir().join("blank-web")));
     steady(&mut harness);
     let ctx = harness.ctx.clone();
     harness.state_mut().listen(&ctx, enabled);

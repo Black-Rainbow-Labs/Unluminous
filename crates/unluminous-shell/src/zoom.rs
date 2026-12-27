@@ -7,6 +7,9 @@
 /// has it, and at twice this size every part of the interface is twice as large. See
 /// `Settings::interface_scale` in Unluminous.
 pub const DESIGN_UI_FONT_SIZE: f32 = 12.5;
+/// The point size a document's text is set in until somebody chooses another. A pane's fixed heights are designed at it,
+/// so `services::pane::Look::scale` measures against it.
+pub const DEFAULT_FONT_SIZE: f32 = 16.0;
 /// The smallest and largest the interface may be set to, whether from the dialog or a hand edited file.
 ///
 /// Bounded harder than the editor's font, because this one moves the menus, the rail and the status bar:

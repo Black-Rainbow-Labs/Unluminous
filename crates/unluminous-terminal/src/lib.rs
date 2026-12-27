@@ -30,7 +30,7 @@ pub mod keys;
 pub mod mouse;
 pub mod palette;
 pub mod panes;
-pub mod paths;
+pub use unluminous_core::paths;
 pub mod replay;
 pub mod reported;
 pub mod screen;

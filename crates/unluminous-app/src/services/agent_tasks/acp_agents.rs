@@ -73,10 +73,10 @@ impl AgentTasks {
         let conversation = task.session_id.clone().unwrap_or_else(|| conversation_for(task.id));
         let wake = self.waker.clone();
         let chat = AgentChat::for_a_ticket(
+            crate::services::agent_chat::host(self.folder.as_deref()),
             self.endpoints.clone(),
             &endpoint,
             &folder,
-            self.folder.as_deref(),
             &conversation,
             wake,
         );
@@ -545,13 +545,13 @@ mod tests {
             })
             .expect("the ticket is sent to Agent-Chat");
         assert!(words.contains("\"acp\":true"), "{words}");
-        let mut pane = AgentChat::new();
+        let mut pane = crate::services::agent_chat::a_chat();
         UiProvider::command(&mut pane, "ticket", &[words]).expect("shown");
         let heard = |pane: &AgentChat| {
             pane.ticket.as_ref().is_some_and(|ticket| {
                 ticket
-                    .chat
-                    .chat
+                    .conversation
+                    .chat()
                     .chat()
                     .messages
                     .iter()

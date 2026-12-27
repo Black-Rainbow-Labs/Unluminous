@@ -25,6 +25,7 @@ pub mod manifest;
 pub mod markdown;
 pub mod mermaid;
 pub mod metrics;
+pub mod paths;
 pub mod place;
 pub mod rope;
 pub mod scroll_sync;

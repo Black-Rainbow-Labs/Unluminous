@@ -22,18 +22,13 @@ use std::time::{Duration, Instant};
 
 use unluminous_chat::acp_registry;
 
-use unluminous_chat::provider::{
-    join_arguments, join_variables, split_arguments, split_variables, Provider, Wire, WIRES,
-};
+use unluminous_chat::provider::{split_arguments, split_variables, Provider, Wire, WIRES};
 
 use crate::services::plugin_ui;
 use crate::services::store::Values;
 
 /// The file, in the settings folder.
 pub const FILE: &str = "ai-endpoints.conf";
-
-/// The most endpoints a file is read for.
-const MOST: usize = 32;
 
 /// How long an answer about whether an endpoint can be reached is kept before it is asked again.
 const READINESS: Duration = Duration::from_secs(5);
@@ -182,70 +177,8 @@ pub fn write(folder: &Path, providers: &[Provider]) -> Result<(), String> {
     )
 }
 
-/// The `provider.<n>.*` rows in `values`, and a sentence for each one that names a shape this version
-/// does not speak.
-pub fn read_rows(values: &Values) -> (Vec<Provider>, Vec<String>) {
-    plugin_ui::read_numbered_rows(values, "provider", MOST, provider_at)
-}
-
-/// Write `providers` as `provider.<n>.*` rows.
-pub fn write_rows(values: &mut Values, providers: &[Provider]) {
-    values.set("providers", providers.len().to_string());
-    for (index, provider) in providers.iter().enumerate() {
-        values.set(&format!("provider.{index}.name"), provider.name.clone());
-        values.set(&format!("provider.{index}.wire"), provider.wire.name());
-        values.set(&format!("provider.{index}.command"), provider.command.clone());
-        values.set(&format!("provider.{index}.url"), provider.url.clone());
-        values.set(&format!("provider.{index}.model"), provider.model.clone());
-        values.set(&format!("provider.{index}.key-env"), provider.key_env.clone());
-        values.set(&format!("provider.{index}.key-entry"), provider.key_entry.clone());
-        values.set(&format!("provider.{index}.max-tokens"), provider.max_tokens.to_string());
-        // Only for a row that has them, so a file of the shapes that never do reads as it always did.
-        if !provider.args.is_empty() {
-            values.set(&format!("provider.{index}.args"), join_arguments(&provider.args));
-        }
-        if !provider.env.is_empty() {
-            values.set(&format!("provider.{index}.env"), join_variables(&provider.env));
-        }
-        if !provider.mode.trim().is_empty() {
-            values.set(&format!("provider.{index}.mode"), provider.mode.trim().to_owned());
-        }
-    }
-}
-
-/// One row, or `None` for a row with no name.
-fn provider_at(values: &Values, index: usize) -> Result<Option<Provider>, String> {
-    let text = |field: &str| {
-        values.text(&format!("provider.{index}.{field}")).unwrap_or_default().trim().to_owned()
-    };
-    let name = text("name");
-    if name.is_empty() {
-        return Ok(None);
-    }
-    let named = values.text(&format!("provider.{index}.wire")).unwrap_or("openai").trim();
-    let Some(wire) = Wire::from_name(named) else {
-        return Err(format!(
-            "`{name}` speaks `{named}`, and this version of Unluminous speaks {}.",
-            WIRES.join(", ")
-        ));
-    };
-    Ok(Some(Provider {
-        name,
-        wire,
-        command: text("command"),
-        url: text("url"),
-        model: text("model"),
-        key_env: text("key-env"),
-        key_entry: text("key-entry"),
-        max_tokens: values
-            .number(&format!("provider.{index}.max-tokens"))
-            .unwrap_or(unluminous_chat::provider::DEFAULT_MAX_TOKENS as f32)
-            .clamp(64.0, 200_000.0) as u32,
-        args: split_arguments(&text("args")),
-        env: split_variables(&text("env")),
-        mode: text("mode").trim().to_owned(),
-    }))
-}
+use unluminous_chat_pane::rows::MOST;
+pub use unluminous_chat_pane::rows::{read_rows, write_rows};
 
 /// The endpoints that run an agent on this machine, which are the ones a ticket can be given to.
 ///
@@ -396,7 +329,7 @@ impl Readiness {
             return self.rows.clone();
         }
         if stale || self.rows.len() != providers.len() {
-            let environment = crate::services::agent_chat::AgentChat::the_environment();
+            let environment = crate::services::agent_chat::the_environment();
             self.rows = providers.iter().map(|provider| provider.why_not(&environment)).collect();
             self.rows_taken = Some(Instant::now());
         }
@@ -408,7 +341,7 @@ impl Readiness {
     pub fn shapes(&mut self) -> Vec<&'static str> {
         let stale = self.shapes_taken.is_none_or(|at| at.elapsed() >= READINESS);
         if stale && !crate::services::login_shell::would_wait() {
-            let environment = crate::services::agent_chat::AgentChat::the_environment();
+            let environment = crate::services::agent_chat::the_environment();
             self.shapes = WIRES
                 .iter()
                 .copied()
@@ -571,7 +504,7 @@ impl AcpRegistry {
                 return runners;
             }
         }
-        let environment = crate::services::agent_chat::AgentChat::the_environment();
+        let environment = crate::services::agent_chat::the_environment();
         let has =
             |program: &str| unluminous_chat::provider::program(program, &environment).is_some();
         let runners = Runners { npx: has("npx"), uvx: has("uvx") };
@@ -899,7 +832,7 @@ fn npx_installed(
     package: &str,
     known: &[(String, String)],
 ) -> Installed {
-    let environment = crate::services::agent_chat::AgentChat::the_environment();
+    let environment = crate::services::agent_chat::the_environment();
     let used = acp_registry::npm_version_to_pin(package, &environment)
         .or_else(|| {
             known.iter().find(|(pinned, _)| pinned == package).map(|(_, used)| used.clone())

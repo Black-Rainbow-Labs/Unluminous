@@ -514,7 +514,7 @@ impl UnluminousApp {
         let wanted = name.clone().unwrap_or_else(|| id.clone());
         if !*started {
             *started = true;
-            let environment = crate::services::agent_chat::AgentChat::the_environment();
+            let environment = crate::services::agent_chat::the_environment();
             let has =
                 |program: &str| unluminous_chat::provider::program(program, &environment).is_some();
             let providers = self.endpoints.providers.clone();
@@ -583,7 +583,7 @@ impl UnluminousApp {
         }
         if !*started {
             *started = true;
-            let environment = crate::services::agent_chat::AgentChat::the_environment();
+            let environment = crate::services::agent_chat::the_environment();
             let has =
                 |program: &str| unluminous_chat::provider::program(program, &environment).is_some();
             let mut providers = std::mem::take(&mut self.endpoints.providers);
@@ -617,7 +617,7 @@ impl UnluminousApp {
         let agents = self.endpoints.acp.agents.clone().unwrap_or_default();
         let platform = unluminous_chat::acp_registry::platform();
         let wanted = filter.to_lowercase();
-        let environment = crate::services::agent_chat::AgentChat::the_environment();
+        let environment = crate::services::agent_chat::the_environment();
         let has =
             |program: &str| unluminous_chat::provider::program(program, &environment).is_some();
         let mut shown = Vec::new();

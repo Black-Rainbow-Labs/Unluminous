@@ -66,7 +66,19 @@ required-features = ["testing"]
 name = "blank_window_commands"
 required-features = ["testing"]
 
+# Plays the clip in a real window with the real engine, so it is a program of its own with a `main` rather than a test
+# the harness runs on a thread: macOS only makes a window on the main thread.
+[[test]]
+name = "player_live"
+harness = false
+required-features = ["testing"]
+
 [dev-dependencies]
+# The player in the example. It is built on this crate, which Cargo allows of a dev dependency.
+unluminous-webview.workspace = true
+# The chat in it, with the scripted model it talks to.
+unluminous-chat-pane.workspace = true
+unluminous-chat.workspace = true
 # The example can be driven from the command line and by an agent. The shell itself does not depend on it.
 unluminous-control = { workspace = true, features = ["window"] }
 egui_kittest.workspace = true

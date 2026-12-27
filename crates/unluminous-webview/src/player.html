@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>player</title>
+<style>
+html, body { margin: 0; height: 100%; background: #000; color: #e6e8eb; overflow: hidden; font: 12px system-ui, sans-serif; }
+body { display: flex; flex-direction: column; }
+video { flex: 1; min-height: 0; width: 100%; object-fit: contain; }
+#bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: #1b1e24; }
+button { min-width: 30px; height: 30px; padding: 0 10px; border: 0; border-radius: 15px; background: #2a2e36; color: inherit; font: inherit; }
+button:hover { background: #353a44; }
+button[aria-pressed="true"] { background: #3b6fd8; }
+button:focus-visible, input:focus-visible { outline: 2px solid #7aa5ff; outline-offset: 2px; }
+#seek { flex: 1; min-width: 40px; }
+#volume { width: 72px; }
+#time { font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<video id="media" src="__MEDIA__" preload="auto" playsinline disablepictureinpicture></video>
+<div id="bar">
+<button id="play" aria-label="Play">Play</button>
+<button id="back" aria-label="Previous frame">&#8722;1</button>
+<button id="next" aria-label="Next frame">+1</button>
+<input id="seek" type="range" min="0" max="1" step="any" value="0" aria-label="Seek">
+<span id="time">0:00.00</span>
+<input id="volume" type="range" min="0" max="1" step="0.01" aria-label="Volume">
+<button id="loop" aria-label="Loop" aria-pressed="false">Loop</button>
+</div>
+<script>
+const media = document.getElementById('media');
+const at = (id) => document.getElementById(id);
+const frame = 1 / __RATE__;
+let failed = false;
+let dragging = false;
+
+/** Seconds as minutes, seconds and hundredths. */
+function clock(seconds) {
+  const whole = Math.floor(seconds / 60);
+  return whole + ':' + (seconds - whole * 60).toFixed(2).padStart(5, '0');
+}
+
+/** Put what the media is doing on the controls, and in the title for the application to read. */
+function say() {
+  const length = Number.isFinite(media.duration) ? media.duration : 0;
+  at('play').textContent = media.paused ? 'Play' : 'Pause';
+  at('play').setAttribute('aria-label', media.paused ? 'Play' : 'Pause');
+  at('loop').setAttribute('aria-pressed', String(media.loop));
+  at('seek').max = String(length || 1);
+  if (!dragging) at('seek').value = String(media.currentTime);
+  at('volume').value = String(media.volume);
+  at('time').textContent = clock(media.currentTime);
+  document.title = ['player', media.currentTime.toFixed(3), length.toFixed(3), media.paused ? 0 : 1,
+    media.volume.toFixed(2), media.loop ? 1 : 0, failed ? 1 : 0].join(' ');
+}
+
+/** Everything the application and the controls can ask for. */
+const player = {
+  play() { media.play().catch(say); },
+  pause() { media.pause(); },
+  seek(to) { media.currentTime = Math.min(Math.max(to, 0), media.duration || 0); },
+  volume(to) { media.volume = to; },
+  loop(on) { media.loop = on; say(); },
+  step(frames) { media.pause(); player.seek(media.currentTime + frames * frame); },
+};
+window.player = player;
+
+at('play').onclick = () => (media.paused ? player.play() : player.pause());
+at('back').onclick = () => player.step(-1);
+at('next').onclick = () => player.step(1);
+at('loop').onclick = () => player.loop(!media.loop);
+at('volume').oninput = (event) => player.volume(Number(event.target.value));
+at('seek').oninput = (event) => { dragging = true; player.seek(Number(event.target.value)); };
+at('seek').onchange = () => { dragging = false; };
+document.addEventListener('keydown', (event) => {
+  if (event.target.tagName === 'INPUT' || event.target.tagName === 'BUTTON') return;
+  if (event.key === ' ') at('play').click();
+  else if (event.key === ',') player.step(-1);
+  else if (event.key === '.') player.step(1);
+  else return;
+  event.preventDefault();
+});
+
+for (const name of ['play', 'pause', 'timeupdate', 'seeked', 'volumechange', 'durationchange', 'ended']) {
+  media.addEventListener(name, say);
+}
+media.addEventListener('error', () => { failed = true; say(); });
+media.addEventListener('loadedmetadata', () => {
+  player.seek(__POSITION__);
+  if (__AUTOPLAY__) player.play();
+  say();
+}, { once: true });
+media.volume = __VOLUME__;
+media.loop = __LOOP__;
+say();
+</script>
+</body>
+</html>
