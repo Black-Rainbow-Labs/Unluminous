@@ -6,6 +6,14 @@ Written by `tools/changelog.mjs` from the git history, and rewritten by `tools/r
 `tools/release.sh` on every release, so it cannot fall behind. One line per ticket; the version
 bumps the release script makes are left out, because they are the boundaries rather than the work.
 
+## 1.42.0 — 2026-12-27
+
+- The Tasks board is a crate of its own, unluminous-tasks-pane, which another application can hold (`task-3837`)
+- Build the test boards and looks the way clippy asks (`task-3837`)
+- Say how another workspace depends on the tasks pane, and close the gap in two sentences (`task-3837`)
+- The player test waits for a file the engine still holds, and the gate's retry keeps a crate's features (`task-3837`)
+- The lock file names unluminous-tasks-pane at 1.41.1 (`task-3837`)
+
 ## 1.41.1 — 2026-12-27
 
 - Move the command channel, the parser and the MCP server into unluminous-control (`task-3835`)

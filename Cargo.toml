@@ -6,7 +6,7 @@ members = ["crates/unluminous-core", "crates/unluminous-shell", "crates/unlumino
 exclude = ["vendor"]
 
 [workspace.package]
-version = "1.41.1"
+version = "1.42.0"
 edition = "2021"
 rust-version = "1.85"
 license = "MIT OR Apache-2.0"
