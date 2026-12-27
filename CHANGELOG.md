@@ -6,6 +6,11 @@ Written by `tools/changelog.mjs` from the git history, and rewritten by `tools/r
 `tools/release.sh` on every release, so it cannot fall behind. One line per ticket; the version
 bumps the release script makes are left out, because they are the boundaries rather than the work.
 
+## 1.40.1 — 2026-12-27
+
+- Move the window, theme, widgets, frame pieces, text renderer and test harness into unluminous-shell (`task-3834`)
+- The shell pins the two patched crates, so a new workspace's lock file uses the patches (`task-3834`)
+
 ## 1.40.0 — 2026-12-19
 
 - Rattle support: a rattle plugin for .rt files and an antt plugin for AnTT specs and proofs (`task-3624`)
