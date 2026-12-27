@@ -7246,7 +7246,7 @@ dependencies = [
 
 [[package]]
 name = "unluminous-control"
-version = "1.40.1"
+version = "1.41.0"
 dependencies = [
  "egui",
  "getrandom 0.3.4",
