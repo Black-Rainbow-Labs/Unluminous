@@ -396,6 +396,7 @@ fn seen_in(chat: &AgentChat) -> (usize, usize) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::TasksHost;
     use super::*;
     use crate::services::plugin_ui::{Context, UiProvider};
 

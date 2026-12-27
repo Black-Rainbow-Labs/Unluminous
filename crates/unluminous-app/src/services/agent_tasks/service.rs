@@ -11,11 +11,11 @@ use serde_json::json;
 use super::board_store::BoardStore;
 use super::configuration::BoardSource;
 use super::model::Task;
-use super::service_board::ServiceBoard;
 use super::store::Store;
 use super::{board_terminal, clock, AgentTasks, TicketTerminal, FILES_EVERY, SUPERVISOR};
 use crate::services::pairing;
 use crate::services::plugin_ui::Answer;
+use unluminous_tasks_pane::connection::{Authentication, Connection};
 
 /// The Unluminous settings folder a plugin folder is in: `<settings>/plugins/agent-tasks` is two levels down.
 /// @param plugin_folder - the plugin's own folder
@@ -36,21 +36,24 @@ pub fn open_a_board(
     plugin_folder: Option<&Path>,
     conf: Option<&Path>,
     wake: Option<unluminous_terminal::Waker>,
-) -> Result<BoardStore, String> {
+) -> Result<Box<dyn BoardStore>, String> {
     match (configuration.board_source, plugin_folder) {
         (BoardSource::File, Some(folder)) => {
             let path = configuration
                 .database_path(Some(folder))
                 .expect("a folder was named, so there is a path");
-            Ok(BoardStore::File(Box::new(Store::open(path)?)))
+            Ok(Box::new(Store::open(path)?))
         }
-        (BoardSource::File, None) => Ok(BoardStore::File(Box::new(Store::in_memory()?))),
+        (BoardSource::File, None) => Ok(Box::new(Store::in_memory()?)),
         (BoardSource::Service, _) if configuration.board_url.is_some() => {
             let address = configuration.board_url.clone().unwrap_or_default();
             let session = super::keychain::read(&super::configuration::board_session_key()).ok_or_else(|| {
                 format!("Agent-Tasks is set to read agent-tasks-service at {address}, and this computer has not signed in to it. Run `plugins run agent-tasks sign-in {address} <username> <password>`.")
             })?;
-            ServiceBoard::connect_to(&address, &session, wake).map(|board| BoardStore::Service(Box::new(board))).map_err(|why| format!("Agent-Tasks is set to read agent-tasks-service at {address}, and it could not be read. {why}"))
+            Connection::new(&address, Authentication::Session(session))
+                .open(wake)
+                .map(|board| Box::new(board) as Box<dyn BoardStore>)
+                .map_err(|why| format!("Agent-Tasks is set to read agent-tasks-service at {address}, and it could not be read. {why}"))
         }
         (BoardSource::Service, folder) => {
             let mut source = pairing::Source::for_the_settings_folder(
@@ -60,11 +63,7 @@ pub fn open_a_board(
                 source.file = Some(conf.to_path_buf());
             }
             let found = pairing::find_board(&source).map_err(|why| format!("Agent-Tasks is set to read agent-tasks-service, and it could not be reached. {why}"))?;
-            Ok(BoardStore::Service(Box::new(ServiceBoard::connect(
-                found.port,
-                &found.token,
-                wake,
-            )?)))
+            Ok(Box::new(Connection::on_this_computer(found.port, &found.token).open(wake)?))
         }
     }
 }
@@ -79,22 +78,15 @@ pub fn designs_board_client(settings: &Path) -> Result<tasks_client::TasksClient
     {
         let session = super::keychain::read(&super::configuration::board_session_key())
             .ok_or_else(|| format!("This computer has not signed in to the board at {address}, so designs are not kept on it."))?;
-        let credential = tasks_client::Credential::Session(session);
-        return Ok(tasks_client::TasksClient::new(
-            address.trim().trim_end_matches('/'),
-            credential,
-        )
-        .acting_for_person());
+        return Ok(Connection::new(&address, Authentication::Session(session)).client());
     }
     let found = pairing::find_board(&pairing::Source::for_the_settings_folder(Some(settings)))?;
-    let credential = tasks_client::Credential::Machine(found.token);
-    Ok(tasks_client::TasksClient::new(&format!("http://127.0.0.1:{}", found.port), credential)
-        .acting_for_person())
+    Ok(Connection::on_this_computer(found.port, &found.token).client())
 }
 
 impl AgentTasks {
     /// Open the board this provider's configuration names.
-    pub(super) fn open_the_board(&self) -> Result<BoardStore, String> {
+    pub(super) fn open_the_board(&self) -> Result<Box<dyn BoardStore>, String> {
         open_a_board(
             &self.configuration,
             self.folder.as_deref(),
@@ -108,11 +100,6 @@ impl AgentTasks {
     /// @param conf - a `boards/<port>.conf`
     pub fn find_the_service_through(&mut self, conf: PathBuf) {
         self.board_conf = Some(conf);
-    }
-
-    /// The service's board, when that is the one open.
-    pub fn service_board(&self) -> Option<&ServiceBoard> {
-        self.store.as_ref().and_then(BoardStore::service)
     }
 
     /// Where the board comes from now.
@@ -207,17 +194,17 @@ impl AgentTasks {
         username: &str,
         password: &str,
     ) -> Result<Answer, String> {
-        let address = address.trim().trim_end_matches('/').to_owned();
-        let label = format!(
-            "Unluminous on {}",
-            std::env::var("COMPUTERNAME")
-                .or_else(|_| std::env::var("HOSTNAME"))
-                .unwrap_or_else(|_| "a desktop".to_owned())
-        );
-        let answer = tasks_client::TasksClient::anonymous(&address)
-            .login(username, password, &label)
-            .map_err(|problem| format!("signing in to {address} failed: {problem}"))?;
-        super::keychain::write(&super::configuration::board_session_key(), &answer.token)?;
+        let connection = Connection::sign_in(
+            address,
+            username,
+            password,
+            unluminous_shell::product::current().name,
+        )?;
+        let address = connection.address.clone();
+        super::keychain::write(
+            &super::configuration::board_session_key(),
+            connection.authentication.secret(),
+        )?;
         let mut changed = self.configuration.clone();
         changed.board_url = Some(address.clone());
         changed.board_source = BoardSource::Service;
@@ -259,61 +246,6 @@ impl AgentTasks {
         }
     }
 
-    /// Start or resume a ticket's agent on the service, which reattaches a live session rather than starting a
-    /// second one, and show its terminal.
-    /// @param task - the ticket
-    pub(super) fn start_on_the_service(&mut self, task: &Task) -> Result<Answer, String> {
-        let board = self.service_board().ok_or("the board is not agent-tasks-service's")?;
-        let state = board.client().start_work(task.id).map_err(|problem| {
-            format!("{} could not be started on agent-tasks-service: {problem}", task.key)
-        })?;
-        board.read_again()?;
-        self.refresh()?;
-        self.show_the_service_terminal(task.id)?;
-        self.message = format!("{} is running on agent-tasks-service", task.key);
-        Ok(Answer::said(self.message.clone()).with(json!({"task": task.key, "session": state.session_id, "alive": state.alive, "board": "service"})))
-    }
-
-    /// Type a line into a ticket's agent on the service, which starts a stopped agent first.
-    /// @param task - the ticket
-    /// @param line - what to type
-    pub(super) fn send_on_the_service(
-        &mut self,
-        task: &Task,
-        line: &str,
-    ) -> Result<Answer, String> {
-        let board = self.service_board().ok_or("the board is not agent-tasks-service's")?;
-        board
-            .client()
-            .send_terminal_message(task.id, line)
-            .map_err(|problem| format!("the line could not be sent to {}: {problem}", task.key))?;
-        self.message = format!("sent to {}", task.key);
-        Ok(Answer::said(self.message.clone()).with(json!({"task": task.key, "queued": false})))
-    }
-
-    /// Press a key in a ticket's agent on the service when this window has no view of its terminal: `escape` and
-    /// `interrupt` with no terminal open.
-    /// @param task - the ticket
-    /// @param interrupt - Ctrl+C when true, Escape when false
-    pub(super) fn press_on_the_service(
-        &mut self,
-        task: &Task,
-        interrupt: bool,
-    ) -> Result<Answer, String> {
-        let board = self.service_board().ok_or("the board is not agent-tasks-service's")?;
-        let sent = match interrupt {
-            true => board.client().interrupt_terminal(task.id),
-            false => board.client().type_into_terminal(task.id, "\u{1b}", false),
-        };
-        sent.map_err(|problem| {
-            format!("{} could not be reached on agent-tasks-service: {problem}", task.key)
-        })?;
-        Ok(Answer::said(match interrupt {
-            true => format!("interrupted {}", task.key),
-            false => format!("pressed Escape in {}", task.key),
-        }))
-    }
-
     /// Show a ticket's terminal on the service in this window, unless it is already showing.
     ///
     /// The terminal runs `unluminous --board-terminal <id>`, which joins the service's relay to it.
@@ -325,18 +257,16 @@ impl AgentTasks {
         let board = self.service_board().ok_or("the board is not agent-tasks-service's")?;
         let program = std::env::current_exe()
             .map_err(|problem| format!("Unluminous could not find its own program: {problem}"))?;
+        let (args, env) = board_terminal::invocation(
+            board.connection(),
+            unluminous_shell::product::current(),
+            task_id,
+        );
         let settings = unluminous_terminal::SessionSettings {
             shell: Some(program.display().to_string()),
-            args: vec![board_terminal::SWITCH.to_owned(), task_id.to_string()],
+            args,
             working_directory: std::env::var_os("HOME").map(PathBuf::from),
-            env: vec![
-                (board_terminal::URL_VARIABLE.to_owned(), board.address().to_owned()),
-                (board_terminal::TOKEN_VARIABLE.to_owned(), board.token().to_owned()),
-                (
-                    board_terminal::SESSION_VARIABLE.to_owned(),
-                    if board.uses_a_session() { "1" } else { "0" }.to_owned(),
-                ),
-            ],
+            env,
             name: None,
         };
         let waker = self.waker.clone().unwrap_or_else(|| std::sync::Arc::new(|| {}));

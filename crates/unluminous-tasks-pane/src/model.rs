@@ -151,19 +151,6 @@ impl Assignee {
         }
     }
 
-    /// The kind of agent an AI endpoint runs, or `None` for an endpoint that sends to an address, which runs no
-    /// agent on this machine. An `acp` endpoint runs its program here and is spoken to without a terminal.
-    pub fn of_wire(wire: unluminous_chat::Wire) -> Option<Assignee> {
-        match wire {
-            unluminous_chat::Wire::ClaudeCli => Some(Assignee::Claude),
-            unluminous_chat::Wire::CodexCli => Some(Assignee::Codex),
-            unluminous_chat::Wire::OpenCodeCli => Some(Assignee::OpenCode),
-            unluminous_chat::Wire::PiCli => Some(Assignee::Pi),
-            unluminous_chat::Wire::Acp => Some(Assignee::Acp),
-            _ => None,
-        }
-    }
-
     /// The comment author an agent of this kind writes as.
     pub fn author(self) -> Author {
         match self {
@@ -349,8 +336,9 @@ pub struct Task {
 }
 
 impl Task {
-    /// A ticket with every field at its plainest, for a test that sets only the fields it reads.
-    #[cfg(test)]
+    /// A ticket with every field at its plainest, for a test, here or in an application, that sets only the fields it
+    /// reads.
+    #[doc(hidden)]
     pub fn for_tests(key: &str) -> Task {
         Task {
             id: 1,
@@ -456,7 +444,7 @@ pub struct Sprint {
 pub struct Epic {
     pub id: i64,
     pub name: String,
-    /// `#RRGGBB`, read by `plugins::colour`, which is the reader every theme colour already goes
+    /// `#RRGGBB`, read by `Color::from_hex`, which is the reader every theme colour already goes
     /// through. A value that does not parse draws with no colour rather than refusing the row.
     pub color: String,
     pub position: i64,

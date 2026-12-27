@@ -14,19 +14,42 @@ use std::time::Duration;
 
 use tasks_client::terminal_frames::{self, Frame};
 use tungstenite::{client::IntoClientRequest, Message, WebSocket};
+use unluminous_shell::product::Product;
+
+use crate::connection::Connection;
 
 /// The switch `main` looks for before anything else.
 pub const SWITCH: &str = "--board-terminal";
 
-/// The service's address, such as `http://127.0.0.1:8096`, in the attach client's environment.
-pub const URL_VARIABLE: &str = "UNLUMINOUS_BOARD_URL";
+/// The board's address, after the application's own prefix: `UNLUMINOUS_BOARD_URL` in Unluminous.
+const URL_VARIABLE: &str = "BOARD_URL";
 
-/// The machine secret the request carries, in the attach client's environment.
-pub const TOKEN_VARIABLE: &str = "UNLUMINOUS_BOARD_TOKEN";
+/// The secret, passed in the environment and never on the command line, where any process could read it.
+const TOKEN_VARIABLE: &str = "BOARD_TOKEN";
 
-/// `1` when [`TOKEN_VARIABLE`] is a password session for a board on another computer, which travels as a bearer
-/// token, and `0` for the machine secret (task-2879).
-pub const SESSION_VARIABLE: &str = "UNLUMINOUS_BOARD_SESSION";
+/// `1` when the secret is a password session, which is presented as a bearer token.
+const SESSION_VARIABLE: &str = "BOARD_SESSION";
+
+/// What to start this application's own program with to show a ticket's terminal: the arguments and the environment.
+/// @param connection - the board the ticket is on
+/// @param product - the application, whose prefix the variables carry
+/// @param task - the ticket
+pub fn invocation(
+    connection: &Connection,
+    product: &Product,
+    task: i64,
+) -> (Vec<String>, Vec<(String, String)>) {
+    let session = match connection.authentication.is_a_session() {
+        true => "1",
+        false => "0",
+    };
+    let environment = vec![
+        (product.variable_name(URL_VARIABLE), connection.address.clone()),
+        (product.variable_name(TOKEN_VARIABLE), connection.authentication.secret().to_owned()),
+        (product.variable_name(SESSION_VARIABLE), session.to_owned()),
+    ];
+    (vec![SWITCH.to_owned(), task.to_string()], environment)
+}
 
 /// The connection under the WebSocket: plain TCP to a board on this computer, or TLS to one on another.
 pub enum Link {
@@ -64,8 +87,9 @@ const POLL: Duration = Duration::from_millis(20);
 
 /// Join a ticket's terminal on the service to this process's terminal, and answer the exit code.
 /// @param task - the ticket's id, as it was typed after the switch
-pub fn run(task: &str) -> i32 {
-    match attach(task) {
+/// @param product - the application, whose prefix the variables carry
+pub fn run(task: &str, product: &Product) -> i32 {
+    match attach(task, product) {
         Ok(said) => {
             println!("\r\n{said}\r");
             0
@@ -79,12 +103,14 @@ pub fn run(task: &str) -> i32 {
 
 /// Connect, then pass frames until the agent exits or the connection ends. Answers what ended it.
 /// @param task - the ticket's id
-fn attach(task: &str) -> Result<String, String> {
+fn attach(task: &str, product: &Product) -> Result<String, String> {
     let id: i64 = task.trim().parse().map_err(|_| format!("`{task}` is not a ticket id"))?;
-    let base = std::env::var(URL_VARIABLE)
-        .map_err(|_| format!("{URL_VARIABLE} is not set, so there is no board to attach to"))?;
-    let token = std::env::var(TOKEN_VARIABLE).unwrap_or_default();
-    let session = std::env::var(SESSION_VARIABLE).is_ok_and(|value| value.trim() == "1");
+    let url = product.variable_name(URL_VARIABLE);
+    let base = std::env::var(&url)
+        .map_err(|_| format!("{url} is not set, so there is no board to attach to"))?;
+    let token = std::env::var(product.variable_name(TOKEN_VARIABLE)).unwrap_or_default();
+    let session = std::env::var(product.variable_name(SESSION_VARIABLE))
+        .is_ok_and(|value| value.trim() == "1");
     let mut socket = open(&base, id, &token, session)?;
     let _raw = raw::Mode::enter();
     let keys = read_the_keyboard();
@@ -193,7 +219,7 @@ fn open(base: &str, id: i64, token: &str, session: bool) -> Result<WebSocket<Lin
 /// @param status - the HTTP status
 pub fn refusal(status: u16) -> String {
     match status {
-        401 => "agent-tasks-service refused this window's credential. On a board on another computer, sign in again with `plugins run agent-tasks sign-in`.".to_owned(),
+        401 => "agent-tasks-service refused this window's credential. On a board on another computer, sign in to it again.".to_owned(),
         404 => "This ticket has no agent terminal on agent-tasks-service. Start it first.".to_owned(),
         409 => "The ticket's agent is not running on agent-tasks-service. Start or resume it.".to_owned(),
         other => format!("agent-tasks-service refused the terminal ({other})"),

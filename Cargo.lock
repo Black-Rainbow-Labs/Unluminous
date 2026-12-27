@@ -7193,6 +7193,7 @@ dependencies = [
  "unluminous-lsp",
  "unluminous-sheet",
  "unluminous-shell",
+ "unluminous-tasks-pane",
  "unluminous-terminal",
  "unluminous-voice",
  "unluminous-word",
@@ -7324,6 +7325,24 @@ dependencies = [
  "unluminous-core",
  "vello_cpu",
  "wgpu-hal",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "unluminous-tasks-pane"
+version = "1.40.1"
+dependencies = [
+ "base64 0.22.1",
+ "egui",
+ "egui_kittest",
+ "libc",
+ "native-tls",
+ "rux",
+ "serde_json",
+ "tasks-client",
+ "tungstenite",
+ "unluminous-core",
+ "unluminous-shell",
  "windows-sys 0.61.2",
 ]
 

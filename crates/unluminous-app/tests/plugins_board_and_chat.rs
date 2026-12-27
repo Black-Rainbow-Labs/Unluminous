@@ -23,6 +23,7 @@ use egui::{vec2, Modifiers};
 use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
 use unluminous_app::components::title_bar::MenuPlacement;
+use unluminous_app::services::agent_tasks::TasksHost as _;
 use unluminous_app::UnluminousApp;
 
 /// What the contributed pane called `key` is called, from its own manifest.

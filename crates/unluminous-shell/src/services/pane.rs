@@ -677,6 +677,18 @@ pub struct LookValues {
     pub window_opacity: f32,
 }
 
+impl Default for LookValues {
+    /// The sizes a new window starts with, in the family the text renderer picks for this computer.
+    fn default() -> Self {
+        Self {
+            font_family: String::new(),
+            font_size: crate::zoom::DEFAULT_FONT_SIZE,
+            monospace_size: 13.0,
+            window_opacity: 1.0,
+        }
+    }
+}
+
 impl LookSource for LookValues {
     fn font_family(&self) -> String {
         self.font_family.clone()

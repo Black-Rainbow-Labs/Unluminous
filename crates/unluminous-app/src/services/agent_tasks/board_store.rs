@@ -1,187 +1,176 @@
-//! The board Agent-Tasks has open: its own file, or agent-tasks-service.
+//! The plugin's own board file as a board the pane can hold.
 //!
-//! Every command reaches the board through `AgentTasks::store()`, and this is what that answers. It has every
-//! method [`Store`] has, with the same signature, and sends each call to whichever board is open, so the rest of
-//! Agent-Tasks does not know which one answered. `board-source` in the plugin's `settings.conf` chooses.
-//! `tasks/agent-tasks-through-the-service-tdd.md` is the design.
+//! `unluminous_tasks_pane::store::BoardStore` is what the pane calls, and `ServiceBoard` in that crate is the board
+//! agent-tasks-service keeps. This is the other one, for the Inillucent file beside the plugin's settings:
+//! every method is the [`Store`]'s own of the same name. It also answers the ones only this application has a use
+//! for, because Unluminous launches the agents of its own board and watches them.
 
 use std::path::{Path, PathBuf};
+
+pub use unluminous_tasks_pane::store::{BoardStore, FilesStamp};
 
 use super::model::{
     Assignee, Author, Board, Comment, Epic, Sprint, SprintStatus, Status, Task, Todo,
 };
-use super::service_board::{ServiceBoard, THE_SERVICE_RUNS_THE_AGENTS};
 use super::store::{Candidate, NewTask, Schedule, Store, TaskEdit};
 
-/// The board that is open.
-#[derive(Debug)]
-pub enum BoardStore {
-    /// The plugin's own Inillucent file. Both boards are boxed because they differ in size by about 250 bytes.
-    File(Box<Store>),
-    /// The board agent-tasks-service keeps, which the phone and the iPad show.
-    Service(Box<ServiceBoard>),
-}
-
-/// Methods both boards answer the same way: the call is passed to whichever is open.
-macro_rules! either {
-    ($( $(#[$doc:meta])* fn $name:ident(&self $(, $arg:ident: $ty:ty)*) -> $answer:ty; )*) => {
-        $( $(#[$doc])* pub fn $name(&self $(, $arg: $ty)*) -> $answer {
-            match self {
-                BoardStore::File(store) => store.$name($($arg),*),
-                BoardStore::Service(board) => board.$name($($arg),*),
-            }
-        } )*
-    };
-}
-
-/// Methods only the plugin's own launcher and watchdog use. agent-tasks-service runs the agents and the
-/// watchdog for its board, so on that board each one answers why it does nothing.
-macro_rules! file_only {
-    ($( $(#[$doc:meta])* fn $name:ident(&self $(, $arg:ident: $ty:ty)*) -> Result<$ok:ty, String>; )*) => {
-        $( $(#[$doc])* pub fn $name(&self $(, $arg: $ty)*) -> Result<$ok, String> {
-            match self {
-                BoardStore::File(store) => store.$name($($arg),*),
-                BoardStore::Service(_) => Err(THE_SERVICE_RUNS_THE_AGENTS.to_owned()),
-            }
-        } )*
-    };
-}
-
-impl BoardStore {
-    either! {
-        /// The board the pane draws: the active sprint in four lanes, and the epics.
-        fn board(&self) -> Result<Board, String>;
-        /// Every ticket with no sprint.
-        fn backlog(&self) -> Result<Vec<Task>, String>;
-        /// Every ticket in a completed sprint.
-        fn completed(&self) -> Result<Vec<Task>, String>;
-        /// One ticket by id.
-        fn task(&self, id: i64) -> Result<Option<Task>, String>;
-        /// One ticket by its key.
-        fn task_by_key(&self, key: &str) -> Result<Option<Task>, String>;
-        /// A ticket's todos.
-        fn todos(&self, task: i64) -> Result<Vec<Todo>, String>;
-        /// A ticket's comments.
-        fn comments(&self, task: i64) -> Result<Vec<Comment>, String>;
-        /// Every epic.
-        fn epics(&self) -> Result<Vec<Epic>, String>;
-        /// Every sprint.
-        fn sprints(&self) -> Result<Vec<Sprint>, String>;
-        /// The sprint the board shows.
-        fn active_sprint(&self) -> Result<Option<Sprint>, String>;
-        /// File a ticket.
-        fn create_task(&self, draft: NewTask, now: &str) -> Result<Task, String>;
-        /// Change a ticket's fields.
-        fn edit_task(&self, id: i64, edit: &TaskEdit, now: &str) -> Result<(), String>;
-        /// Move a ticket to a lane and a place in it.
-        fn move_task(&self, id: i64, status: Status, position: i64, now: &str) -> Result<(), String>;
-        /// Delete a ticket with its todos and comments.
-        fn delete_task(&self, id: i64) -> Result<(), String>;
-        /// Add a todo.
-        fn add_todo(&self, task: i64, text: &str, now: &str) -> Result<Todo, String>;
-        /// Tick or untick a todo.
-        fn set_todo_done(&self, id: i64, done: bool, now: &str) -> Result<(), String>;
-        /// Change a todo's text.
-        fn set_todo_text(&self, id: i64, text: &str) -> Result<(), String>;
-        /// Delete a todo.
-        fn delete_todo(&self, id: i64) -> Result<(), String>;
-        /// Post a comment.
-        fn add_comment(&self, task: i64, author: Author, body: &str, now: &str) -> Result<Comment, String>;
-        /// Change what a comment says.
-        fn edit_comment(&self, id: i64, body: &str, now: &str) -> Result<Comment, String>;
-        /// Make an epic.
-        fn create_epic(&self, name: &str, color: &str) -> Result<Epic, String>;
-        /// Rename or recolor an epic.
-        fn edit_epic(&self, id: i64, name: Option<&str>, color: Option<&str>) -> Result<(), String>;
-        /// Delete an epic.
-        fn delete_epic(&self, id: i64, now: &str) -> Result<(), String>;
-        /// Make a sprint.
-        fn create_sprint(&self, name: &str, status: SprintStatus, now: &str) -> Result<Sprint, String>;
-        /// One sprint's tickets.
-        fn tasks_of_sprint(&self, sprint: i64) -> Result<Vec<Task>, String>;
-        /// Put a ticket in a sprint or the backlog.
-        fn set_sprint_of(&self, id: i64, sprint: Option<i64>, now: &str) -> Result<(), String>;
-        /// Make a sprint the active one.
-        fn make_sprint_active(&self, id: i64) -> Result<(), String>;
-        /// Close a sprint.
-        fn complete_sprint(&self, id: i64, now: &str) -> Result<usize, String>;
-        /// Rename a sprint.
-        fn rename_sprint(&self, id: i64, name: &str) -> Result<(), String>;
-        /// Delete a sprint.
-        fn delete_sprint(&self, id: i64, now: &str) -> Result<(), String>;
-        /// How many tickets each epic has.
-        fn epic_counts(&self) -> Result<Vec<(i64, i64)>, String>;
-        /// How many tickets each sprint has.
-        fn sprint_counts(&self) -> Result<Vec<(i64, i64)>, String>;
-        /// The tickets whose key, title or description holds the text.
-        fn search(&self, query: &str) -> Result<Vec<Task>, String>;
+impl BoardStore for Store {
+    fn board(&self) -> Result<Board, String> {
+        Store::board(self)
     }
-
-    file_only! {
-        /// Take an unclaimed ticket for an agent this window started.
-        fn claim(&self, id: i64, session: &str, kind: Assignee, owner: &str, now: &str) -> Result<bool, String>;
-        /// Give a claim back.
-        fn release(&self, id: i64, now: &str) -> Result<(), String>;
-        /// Record the session a ticket's agent is having.
-        fn set_session(&self, id: i64, session: &str, now: &str) -> Result<(), String>;
-        /// Record that a ticket's agent is working.
-        fn heartbeat(&self, id: i64, minutes: Option<i64>, now: &str) -> Result<(), String>;
-        /// Count a watchdog strike.
-        fn strike(&self, id: i64) -> Result<i64, String>;
-        /// Count a watchdog nudge.
-        fn nudge(&self, id: i64, now: &str) -> Result<i64, String>;
-        /// Hand a stalled ticket back to New.
-        fn reclaim(&self, id: i64, now: &str) -> Result<(), String>;
-        /// Delete every ticket, leaving the epics and sprints.
-        fn clear_the_tickets(&self) -> Result<(i64, i64, i64), String>;
-        /// Copy the board's file.
-        fn copy_the_file(&self, to: &Path) -> Result<PathBuf, String>;
+    fn backlog(&self) -> Result<Vec<Task>, String> {
+        Store::backlog(self)
     }
-
-    /// Which window took a ticket. The service's board has no windows, so it answers none.
-    /// @param id - the ticket
-    pub fn owner_of(&self, id: i64) -> Result<Option<String>, String> {
-        match self {
-            BoardStore::File(store) => store.owner_of(id),
-            BoardStore::Service(_) => Ok(None),
-        }
+    fn completed(&self) -> Result<Vec<Task>, String> {
+        Store::completed(self)
     }
-
-    /// The tickets the desktop's watchdog looks at. None on the service's board, whose own watchdog runs.
-    /// @param now - the time now
-    /// @param default_lease_minutes - the lease a ticket that names none has
-    pub fn watchdog_candidates(
+    fn task(&self, id: i64) -> Result<Option<Task>, String> {
+        Store::task(self, id)
+    }
+    fn task_by_key(&self, key: &str) -> Result<Option<Task>, String> {
+        Store::task_by_key(self, key)
+    }
+    fn todos(&self, task: i64) -> Result<Vec<Todo>, String> {
+        Store::todos(self, task)
+    }
+    fn comments(&self, task: i64) -> Result<Vec<Comment>, String> {
+        Store::comments(self, task)
+    }
+    fn epics(&self) -> Result<Vec<Epic>, String> {
+        Store::epics(self)
+    }
+    fn sprints(&self) -> Result<Vec<Sprint>, String> {
+        Store::sprints(self)
+    }
+    fn active_sprint(&self) -> Result<Option<Sprint>, String> {
+        Store::active_sprint(self)
+    }
+    fn create_task(&self, draft: NewTask, now: &str) -> Result<Task, String> {
+        Store::create_task(self, draft, now)
+    }
+    fn edit_task(&self, id: i64, edit: &TaskEdit, now: &str) -> Result<(), String> {
+        Store::edit_task(self, id, edit, now)
+    }
+    fn move_task(&self, id: i64, status: Status, position: i64, now: &str) -> Result<(), String> {
+        Store::move_task(self, id, status, position, now)
+    }
+    fn delete_task(&self, id: i64) -> Result<(), String> {
+        Store::delete_task(self, id)
+    }
+    fn add_todo(&self, task: i64, text: &str, now: &str) -> Result<Todo, String> {
+        Store::add_todo(self, task, text, now)
+    }
+    fn set_todo_done(&self, id: i64, done: bool, now: &str) -> Result<(), String> {
+        Store::set_todo_done(self, id, done, now)
+    }
+    fn set_todo_text(&self, id: i64, text: &str) -> Result<(), String> {
+        Store::set_todo_text(self, id, text)
+    }
+    fn delete_todo(&self, id: i64) -> Result<(), String> {
+        Store::delete_todo(self, id)
+    }
+    fn add_comment(
+        &self,
+        task: i64,
+        author: Author,
+        body: &str,
+        now: &str,
+    ) -> Result<Comment, String> {
+        Store::add_comment(self, task, author, body, now)
+    }
+    fn edit_comment(&self, id: i64, body: &str, now: &str) -> Result<Comment, String> {
+        Store::edit_comment(self, id, body, now)
+    }
+    fn create_epic(&self, name: &str, color: &str) -> Result<Epic, String> {
+        Store::create_epic(self, name, color)
+    }
+    fn edit_epic(&self, id: i64, name: Option<&str>, color: Option<&str>) -> Result<(), String> {
+        Store::edit_epic(self, id, name, color)
+    }
+    fn delete_epic(&self, id: i64, now: &str) -> Result<(), String> {
+        Store::delete_epic(self, id, now)
+    }
+    fn create_sprint(&self, name: &str, status: SprintStatus, now: &str) -> Result<Sprint, String> {
+        Store::create_sprint(self, name, status, now)
+    }
+    fn tasks_of_sprint(&self, sprint: i64) -> Result<Vec<Task>, String> {
+        Store::tasks_of_sprint(self, sprint)
+    }
+    fn set_sprint_of(&self, id: i64, sprint: Option<i64>, now: &str) -> Result<(), String> {
+        Store::set_sprint_of(self, id, sprint, now)
+    }
+    fn make_sprint_active(&self, id: i64) -> Result<(), String> {
+        Store::make_sprint_active(self, id)
+    }
+    fn complete_sprint(&self, id: i64, now: &str) -> Result<usize, String> {
+        Store::complete_sprint(self, id, now)
+    }
+    fn rename_sprint(&self, id: i64, name: &str) -> Result<(), String> {
+        Store::rename_sprint(self, id, name)
+    }
+    fn delete_sprint(&self, id: i64, now: &str) -> Result<(), String> {
+        Store::delete_sprint(self, id, now)
+    }
+    fn epic_counts(&self) -> Result<Vec<(i64, i64)>, String> {
+        Store::epic_counts(self)
+    }
+    fn sprint_counts(&self) -> Result<Vec<(i64, i64)>, String> {
+        Store::sprint_counts(self)
+    }
+    fn search(&self, query: &str) -> Result<Vec<Task>, String> {
+        Store::search(self, query)
+    }
+    fn claim(
+        &self,
+        id: i64,
+        session: &str,
+        kind: Assignee,
+        owner: &str,
+        now: &str,
+    ) -> Result<bool, String> {
+        Store::claim(self, id, session, kind, owner, now)
+    }
+    fn release(&self, id: i64, now: &str) -> Result<(), String> {
+        Store::release(self, id, now)
+    }
+    fn set_session(&self, id: i64, session: &str, now: &str) -> Result<(), String> {
+        Store::set_session(self, id, session, now)
+    }
+    fn heartbeat(&self, id: i64, minutes: Option<i64>, now: &str) -> Result<(), String> {
+        Store::heartbeat(self, id, minutes, now)
+    }
+    fn strike(&self, id: i64) -> Result<i64, String> {
+        Store::strike(self, id)
+    }
+    fn nudge(&self, id: i64, now: &str) -> Result<i64, String> {
+        Store::nudge(self, id, now)
+    }
+    fn reclaim(&self, id: i64, now: &str) -> Result<(), String> {
+        Store::reclaim(self, id, now)
+    }
+    fn clear_the_tickets(&self) -> Result<(i64, i64, i64), String> {
+        Store::clear_the_tickets(self)
+    }
+    fn copy_the_file(&self, to: &Path) -> Result<PathBuf, String> {
+        Store::copy_the_file(self, to)
+    }
+    fn owner_of(&self, id: i64) -> Result<Option<String>, String> {
+        Store::owner_of(self, id)
+    }
+    fn watchdog_candidates(
         &self,
         now: &str,
         default_lease_minutes: i64,
     ) -> Result<Vec<Candidate>, String> {
-        match self {
-            BoardStore::File(store) => store.watchdog_candidates(now, default_lease_minutes),
-            BoardStore::Service(_) => Ok(Vec::new()),
-        }
+        Store::watchdog_candidates(self, now, default_lease_minutes)
     }
-
-    /// The scheduled runs in the board's file. None on the service's board.
-    pub fn schedules(&self) -> Result<Vec<Schedule>, String> {
-        match self {
-            BoardStore::File(store) => store.schedules(),
-            BoardStore::Service(_) => Ok(Vec::new()),
-        }
+    fn schedules(&self) -> Result<Vec<Schedule>, String> {
+        Store::schedules(self)
     }
-
-    /// Where the board is: its file, or the service's address.
-    pub fn path(&self) -> &Path {
-        match self {
-            BoardStore::File(store) => store.path(),
-            BoardStore::Service(board) => Path::new(board.address()),
-        }
+    fn path(&self) -> &Path {
+        Store::path(self)
     }
-
-    /// The service's board, when that is the one open.
-    pub fn service(&self) -> Option<&ServiceBoard> {
-        match self {
-            BoardStore::File(_) => None,
-            BoardStore::Service(board) => Some(board),
-        }
+    fn stamp(&self) -> Option<FilesStamp> {
+        unluminous_tasks_pane::store::stamp_the_files(Store::path(self))
     }
 }

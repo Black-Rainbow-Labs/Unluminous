@@ -13,9 +13,9 @@
 
 use egui::Rect;
 
-use crate::components::controls::TextBoxes;
-use crate::services::agent_tasks::AgentTasks;
-use crate::services::plugin_ui::{Look, Request};
+use crate::host::TasksHost;
+use unluminous_shell::components::controls::TextBoxes;
+use unluminous_shell::services::pane::{Look, Request};
 
 /// The description inside a well the caller has already drawn, as either view, scrolled inside `inside`.
 ///
@@ -27,7 +27,7 @@ use crate::services::plugin_ui::{Look, Request};
 ///
 /// `well` is the whole drawn well, which takes a press anywhere in it; `inside` is the room the words get.
 pub fn in_a_well(
-    board: &mut AgentTasks,
+    board: &mut dyn TasksHost,
     ui: &mut egui::Ui,
     well: Rect,
     inside: Rect,
@@ -39,8 +39,12 @@ pub fn in_a_well(
         rendered_text(board, ui, well, inside, look);
         // The rendered view is read rather than typed into, so its menu copies the description's source.
         let id = ui.id().with("agent-tasks-description-menu");
-        if crate::components::controls::read_only_menu(ui, well, id, &[("Copy Description", true)])
-            == Some(0)
+        if unluminous_shell::components::controls::read_only_menu(
+            ui,
+            well,
+            id,
+            &[("Copy Description", true)],
+        ) == Some(0)
         {
             requests.push(Request::Copy(board.description_text()));
         }
@@ -48,7 +52,12 @@ pub fn in_a_well(
     }
     let mut text = board.description_text();
     let description_id = ui.id().with("agent-tasks-description");
-    crate::components::controls::claim_the_field(ui, well, description_id, "Description field");
+    unluminous_shell::components::controls::claim_the_field(
+        ui,
+        well,
+        description_id,
+        "Description field",
+    );
     // **The box is the whole well, and the well's padding is the box's own margin** (`task-2317`: *"selecting text
     // in textareas, like task description is very difficult."*). The box used to be the room inside the padding,
     // so a drag that began in the padding began on the well's ground, which takes a click and not a drag, and
@@ -57,7 +66,7 @@ pub fn in_a_well(
     child.set_clip_rect(well.intersect(ui.clip_rect()));
     let font = egui::FontId::proportional(look.font_size);
     let row = ui.ctx().fonts_mut(|fonts| fonts.row_height(&font));
-    let margin = crate::components::controls::margin_between(well, inside);
+    let margin = unluminous_shell::components::controls::margin_between(well, inside);
     let (changed, focused) = egui::ScrollArea::vertical()
         .id_salt("agent-tasks-description-scroll")
         .auto_shrink([false, false])
@@ -68,7 +77,7 @@ pub fn in_a_well(
                     .id(description_id)
                     // The margin is the frame's: egui ignores `TextEdit::margin` once a frame is given.
                     .frame(egui::Frame::NONE.inner_margin(margin))
-                    .hint_text(crate::components::controls::placeholder(
+                    .hint_text(unluminous_shell::components::controls::placeholder(
                         "What should be done, and how will you know it's finished?",
                         &font,
                         look.palette.text_faint,
@@ -93,7 +102,7 @@ pub fn in_a_well(
         board,
         ui,
         well,
-        crate::services::agent_tasks::PicturePlace::Description,
+        crate::pane::PicturePlace::Description,
         description_id,
         focused,
     ));
@@ -102,13 +111,13 @@ pub fn in_a_well(
 
 /// The description as markdown, painted into `inside` with no panel of its own and scrolled with the wheel.
 fn rendered_text(
-    board: &mut AgentTasks,
+    board: &mut dyn TasksHost,
     ui: &mut egui::Ui,
     well: Rect,
     inside: Rect,
     look: &Look<'_>,
 ) {
-    use crate::components::markdown_text;
+    use unluminous_shell::components::markdown_text;
     let source = board.description_text();
     if source.trim().is_empty() {
         super::text(
@@ -157,11 +166,12 @@ fn rendered_text(
     // A selection dragged past the top or bottom of the well scrolls the description (`task-2375`).
     let holding =
         markdown_text::selecting_in(ui.ctx(), egui::Id::new("agent-tasks-description-words"));
-    let by = crate::components::editor_view::held_drag_scroll(ui, inside, holding);
+    let by = unluminous_shell::components::text_view::held_drag_scroll(ui, inside, holding);
     if by != 0.0 {
         board.description_scroll = (scroll + by).clamp(0.0, most);
     }
-    let over = crate::components::controls::pointer_in(ui).is_some_and(|at| well.contains(at));
+    let over =
+        unluminous_shell::components::controls::pointer_in(ui).is_some_and(|at| well.contains(at));
     if over {
         let wheel = ui.ctx().input(|input| input.smooth_scroll_delta.y);
         if wheel != 0.0 {

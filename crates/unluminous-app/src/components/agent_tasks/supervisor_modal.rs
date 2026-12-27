@@ -280,7 +280,7 @@ fn terminal_view(
         true => {
             let grid = well.shrink(12.0);
             let focused = board.terminal_focused;
-            requests.extend(super::detail::terminal(board, rux.ui, look, grid, SUPERVISOR, focused));
+            requests.extend(super::terminal(board, rux.ui, look, grid, SUPERVISOR, focused));
         }
         false => note(
             rux,

@@ -111,7 +111,7 @@ impl Statuses {
     /// Read the choices out of the plugin's settings. A missing line is the default for it, and a status a
     /// line leaves out of `status-order` goes after the ones it names, so a newer build's status is not lost.
     /// @param values - the plugin's `settings.conf`
-    pub fn read(values: &crate::services::store::Values) -> Statuses {
+    pub fn read(values: &unluminous_core::manifest::Values) -> Statuses {
         let mut statuses = Statuses::default();
         if let Some(order) = values.text("status-order") {
             let mut ordered = statuses_in(order);
@@ -146,7 +146,7 @@ impl Statuses {
 
     /// Write the choices that differ from the defaults into the plugin's settings.
     /// @param values - the plugin's `settings.conf`, being built
-    pub fn write(&self, values: &mut crate::services::store::Values) {
+    pub fn write(&self, values: &mut unluminous_core::manifest::Values) {
         let default = Statuses::default();
         let order = |statuses: &Statuses| -> Vec<Status> {
             statuses.choices.iter().map(|choice| choice.status).collect()
@@ -284,7 +284,7 @@ impl Statuses {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::store::Values;
+    use unluminous_core::manifest::Values;
 
     #[test]
     fn wait_and_github_are_off_by_default() {

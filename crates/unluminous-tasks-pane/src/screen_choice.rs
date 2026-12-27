@@ -115,7 +115,7 @@ pub fn answer_in_a_comment(body: &str) -> Option<&'static str> {
 /// @param comments - the ticket's comments, oldest first
 /// @param acted_on - the replies already used
 pub fn the_reply(
-    comments: &[super::model::Comment],
+    comments: &[crate::model::Comment],
     acted_on: &[i64],
 ) -> Option<(i64, &'static str)> {
     let asked = comments.iter().rposition(|comment| comment.body.starts_with(WAITING))?;
@@ -124,7 +124,7 @@ pub fn the_reply(
     }
     comments[asked + 1..]
         .iter()
-        .filter(|comment| comment.author == super::model::Author::Human)
+        .filter(|comment| comment.author == crate::model::Author::Human)
         .filter(|comment| !acted_on.contains(&comment.id))
         .find_map(|comment| answer_in_a_comment(&comment.body).map(|word| (comment.id, word)))
 }
@@ -451,16 +451,14 @@ mod tests {
         let two = Choice { options: vec!["Yes".to_owned(), "No".to_owned()], ..choice.clone() };
         assert_eq!(option_for_word(&two, "always"), None, "nothing to always allow");
 
-        let comment = |id: i64, author: super::super::model::Author, body: &str| {
-            super::super::model::Comment {
-                id,
-                task_id: 1,
-                author,
-                body: body.to_owned(),
-                created_at: String::new(),
-            }
+        let comment = |id: i64, author: crate::model::Author, body: &str| crate::model::Comment {
+            id,
+            task_id: 1,
+            author,
+            body: body.to_owned(),
+            created_at: String::new(),
         };
-        use super::super::model::Author;
+        use crate::model::Author;
         let asked = comment_for(&choice, "task-1");
         let comments = vec![
             comment(1, Author::Human, "allow"),

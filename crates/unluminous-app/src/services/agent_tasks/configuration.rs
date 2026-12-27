@@ -14,54 +14,7 @@
 
 use super::*;
 
-/// What the board is showing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum View {
-    #[default]
-    Board,
-    Backlog,
-    Completed,
-    Epics,
-    /// The board's own settings: which statuses are lanes and which the Status dropdown offers, and what they
-    /// are called (`task-3135`).
-    Settings,
-}
-
-impl View {
-    /// **Four, not five.** `task-28`: there was a `Schedule` view listing the rows in the `task_schedule`
-    /// table with when each one next runs, and nothing on this board ever writes such a row — the browser
-    /// board's scheduler is a server that runs while nobody is looking, which
-    /// `tasks/agent-tasks-plugin-tdd.md` lists as absent. So it was a view of a table that is always empty.
-    ///
-    /// The table itself is still there and `store::schedules` still reads it. Dropping a table is deleting
-    /// data, and this schema has never dropped anything.
-    pub const ALL: [View; 5] =
-        [View::Board, View::Backlog, View::Completed, View::Epics, View::Settings];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            View::Board => "board",
-            View::Backlog => "backlog",
-            View::Completed => "completed",
-            View::Epics => "epics",
-            View::Settings => "settings",
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            View::Board => "Board",
-            View::Backlog => "Backlog",
-            View::Completed => "Completed",
-            View::Epics => "Epics",
-            View::Settings => "Settings",
-        }
-    }
-
-    pub fn parse(name: &str) -> Option<View> {
-        View::ALL.into_iter().find(|view| view.name() == name)
-    }
-}
+pub use unluminous_tasks_pane::pane::View;
 
 /// The keychain entry that holds the password session for the board at [`Configuration::board_url`] (task-2879).
 pub const BOARD_SESSION_KEY: &str = "agent-tasks-board-session";

@@ -11,6 +11,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use tasks_client::{CreateTask, Credential, TasksClient};
+use unluminous_tasks_pane::connection::{Authentication, Connection};
 
 use super::{AgentTasks, BoardSource};
 use crate::services::pairing;
@@ -422,9 +423,10 @@ fn a_board_on_another_computer_is_read_and_written_with_a_password_session() {
         .login("jason", PASSWORD, "test")
         .expect("the owner signs in")
         .token;
-    let board = super::service_board::ServiceBoard::connect_to(&address, &session, None)
+    let board = Connection::new(&address, Authentication::Session(session))
+        .open(None)
         .expect("the board opens with a session");
-    assert!(board.uses_a_session());
+    assert!(board.connection().authentication.is_a_session());
     service
         .client
         .create_task(&CreateTask { title: "Seen from afar".into(), ..Default::default() })
@@ -432,7 +434,8 @@ fn a_board_on_another_computer_is_read_and_written_with_a_password_session() {
     board.read_again().expect("the board is read again");
     let seen = board.board().expect("the board").tasks().any(|task| task.title == "Seen from afar");
     assert!(seen, "the remote board shows a ticket filed on the service");
-    let refused = super::service_board::ServiceBoard::connect_to(&address, "not-a-session", None);
+    let refused =
+        Connection::new(&address, Authentication::Session("not-a-session".to_owned())).open(None);
     assert!(refused.is_err(), "a session the board does not know is refused");
 }
 

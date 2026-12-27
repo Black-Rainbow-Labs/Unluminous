@@ -1,6 +1,6 @@
 //! The four lanes.
 //!
-//! Which lane a card is in and where a drag lands are `services::agent_tasks::board`; this paints them.
+//! Which lane a card is in and where a drag lands are `crate::board`; this paints them.
 //!
 //! ## The look is the Agent-Tasks design (`task-2241`)
 //!
@@ -17,9 +17,10 @@
 use egui::{Pos2, Rect, Vec2};
 
 use super::kit;
-use crate::services::agent_tasks::model::{Assignee, Status, Task};
-use crate::services::agent_tasks::{board as arithmetic, AgentTasks};
-use crate::services::plugin_ui::{Look, Request};
+use crate::board as arithmetic;
+use crate::host::TasksHost;
+use crate::model::{Assignee, Status, Task};
+use unluminous_shell::services::pane::{Look, Request};
 
 /// The narrowest a lane is squeezed to before the board scrolls sideways instead, and the gap between two.
 ///
@@ -41,7 +42,7 @@ const LANE_HEADING: f32 = 14.0 + 2.0 + 30.0 + 14.0;
 const LANE_RADIUS: f32 = 26.0;
 
 /// The mark in a lane's chip.
-pub(super) fn lane_mark(status: Status) -> rux::components::LaneMark {
+pub fn lane_mark(status: Status) -> rux::components::LaneMark {
     match status {
         Status::New => rux::components::LaneMark::New,
         Status::QaFailed => rux::components::LaneMark::Failed,
@@ -70,7 +71,7 @@ const APPROVAL_ANSWERS: [(&str, &str); 3] =
 
 /// A card's title, with `Waiting for you` in front while its agent is stopped on a menu in its terminal, such
 /// as a permission prompt (`task-3135`), so a ticket that is waiting does not look like one that is working.
-fn shown_title(board: &AgentTasks, task: &Task) -> String {
+fn shown_title(board: &dyn TasksHost, task: &Task) -> String {
     match board.is_waiting_on_a_menu(task.id) {
         true => format!("Waiting for you \u{00B7} {}", task.card_title()),
         false => task.card_title(),
@@ -79,7 +80,7 @@ fn shown_title(board: &AgentTasks, task: &Task) -> String {
 
 /// What the window knows about a ticket that its row does not: whether its agent is running here, and
 /// whether Start would do anything.
-fn live_for(board: &AgentTasks, task: &Task) -> Live {
+fn live_for(board: &dyn TasksHost, task: &Task) -> Live {
     // A terminal that is running, or an ACP agent's turn (`task-3297`).
     let attached = board.agent_is_running(task.id);
     Live {
@@ -95,17 +96,11 @@ fn live_for(board: &AgentTasks, task: &Task) -> Live {
         // they chose. A newer marker or the agent's own id is resumed instead. See `agent::can_resume`.
         can_start: task.session_id.is_none()
             || (!attached
-                && !crate::services::agent_tasks::agent::can_resume(
-                    task.assignee,
-                    task.session_id.as_deref(),
-                )
+                && !crate::agents::can_resume(task.assignee, task.session_id.as_deref())
                 && task.assignee.is_an_agent()),
         can_resume: !attached
             && task.session_id.is_some()
-            && crate::services::agent_tasks::agent::can_resume(
-                task.assignee,
-                task.session_id.as_deref(),
-            ),
+            && crate::agents::can_resume(task.assignee, task.session_id.as_deref()),
     }
 }
 
@@ -153,7 +148,7 @@ fn action_label(command: &str, key: &str) -> String {
 
 /// The board: four lanes across, scrolling sideways when the pane is narrower than they are.
 pub fn show(
-    board: &mut AgentTasks,
+    board: &mut dyn TasksHost,
     state: &rux::RuxState,
     ui: &mut egui::Ui,
     look: &Look<'_>,
@@ -194,7 +189,7 @@ pub fn show(
     let mut dropped: Option<(Status, i64)> = None;
     // In this `Ui`'s own points, because a board drawn on a canvas node is inside a layer carrying the
     // camera and the lane rectangles below are in the canvas's points. `task-2003`.
-    let pointer = crate::components::controls::pointer_in(ui);
+    let pointer = unluminous_shell::components::controls::pointer_in(ui);
     let released = ui.ctx().input(|input| input.pointer.any_released());
     let query = board.query().to_owned();
     let dragging = board.dragging;
@@ -263,8 +258,8 @@ pub fn show(
     let counts = board.lane_counts();
     let mut open_the_chosen = None;
     if look.has_the_keyboard
-        && !crate::app::text_box_has_the_keyboard(ui.ctx())
-        && !crate::app::a_modal_has_the_keyboard(ui.ctx())
+        && !unluminous_shell::components::controls::text_box_has_the_keyboard(ui.ctx())
+        && !unluminous_shell::components::keyboard::a_modal_has_the_keyboard(ui.ctx())
     {
         // **Consumed, not just read.** A key the board acts on has to be taken out of the frame's input, or
         // whatever is drawn after the board sees the same press.
@@ -563,7 +558,7 @@ fn approval_strip(
 /// @param share - the part of the row of lanes the pane shows
 #[allow(clippy::too_many_arguments)]
 fn scroll_bar(
-    board: &mut AgentTasks,
+    board: &mut dyn TasksHost,
     ui: &mut egui::Ui,
     look: &Look<'_>,
     area: Rect,
@@ -619,10 +614,11 @@ fn scroll_bar(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::agent_tasks::model::{Assignee, Priority, Source, Task};
-    use crate::services::plugin_ui::Look;
-    use crate::services::text_renderer::TextRenderer;
-    use crate::settings::Settings;
+    use crate::host::TasksBoard;
+    use crate::model::{Assignee, Priority, Source, Task};
+    use unluminous_shell::services::pane::Look;
+    use unluminous_shell::services::pane::LookValues;
+    use unluminous_shell::services::text_renderer::TextRenderer;
 
     /// A minimal ticket, for the fields `live_for` and the heights below actually read. Every field
     /// still has to be given something, because `Task` has no `Default` — a ticket that could be
@@ -666,7 +662,7 @@ mod tests {
     /// The look a test measures against: the default font, so `Look::scale()` is exactly 1.0 and the
     /// `AT_DEFAULT` constants in this file are the numbers read back.
     fn a_look(renderer: &TextRenderer) -> Look<'_> {
-        Look::of(&Settings::new(), renderer)
+        Look::of(&LookValues::default(), renderer)
     }
 
     #[test]
@@ -700,14 +696,14 @@ mod tests {
     /// ticket. What is exercised is the other half: whether Start could do anything.
     #[test]
     fn a_ticket_with_no_session_can_always_be_started() {
-        let board = AgentTasks::new();
+        let board = TasksBoard::new();
         let task = a_task(None, Assignee::Claude);
         assert!(live_for(&board, &task).can_start, "nothing has claimed it yet");
     }
 
     #[test]
     fn a_claude_ticket_with_a_session_offers_resume_rather_than_start() {
-        let board = AgentTasks::new();
+        let board = TasksBoard::new();
         let task = a_task(Some("session-1"), Assignee::Claude);
         let live = live_for(&board, &task);
         assert!(!live.can_start, "Claude resumes the session it has, so Start would do nothing");
@@ -718,7 +714,7 @@ mod tests {
     fn a_codex_ticket_whose_session_has_gone_can_be_started_again() {
         // A marker Unluminous wrote before `task-2285` says only that a worker was here once, so there is
         // nothing behind it to resume. See `agent::can_resume`.
-        let board = AgentTasks::new();
+        let board = TasksBoard::new();
         let task = a_task(Some("0f9a1b2c-1234-4abc-8def-0123456789ab"), Assignee::Codex);
         assert!(
             live_for(&board, &task).can_start,
@@ -729,7 +725,7 @@ mod tests {
     #[test]
     fn a_codex_or_opencode_ticket_with_its_own_session_offers_resume() {
         // `task-2285`: the id the agent chose, or a marker that finds it, is resumed natively.
-        let board = AgentTasks::new();
+        let board = TasksBoard::new();
         for (session, agent) in [
             ("pending-1789325868527-0f9a1b2c-1234-4abc-8def-0123456789ab", Assignee::Codex),
             ("01a09c21-fdee-7863-b1fe-024b9b37474d", Assignee::Codex),
@@ -744,7 +740,7 @@ mod tests {
 
     #[test]
     fn a_persons_own_ticket_offers_no_start_button_at_all() {
-        let board = AgentTasks::new();
+        let board = TasksBoard::new();
         let task = a_task(Some("whatever"), Assignee::Human);
         assert!(
             !live_for(&board, &task).can_start,

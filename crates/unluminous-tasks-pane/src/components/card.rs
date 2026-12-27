@@ -6,7 +6,7 @@
 
 /// `1 comment`, `2 comments`. One function, because three places on the board count things and a board
 /// that says `1 comments` reads as a board nobody looked at.
-pub(crate) fn plural(count: i64, what: &str) -> String {
+pub fn plural(count: i64, what: &str) -> String {
     match count {
         1 => format!("1 {what}"),
         other => format!("{other} {what}s"),

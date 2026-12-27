@@ -18,6 +18,8 @@
 //! conversation by id, so what has to survive is the id. It is on the ticket, in the database, which is
 //! also why another Unluminous window can resume a session this one started.
 
+pub use unluminous_tasks_pane::agents::{can_resume, comment_handoff, models_for, MODELS};
+
 use super::model::Assignee;
 
 /// The agents this version of Unluminous can launch.
@@ -25,61 +27,6 @@ use super::model::Assignee;
 /// Checked the way `plugins::DEBUGGERS` is checked, and for the same reason: a ticket naming something
 /// that cannot be launched should say so plainly rather than open a terminal that sits at a shell.
 pub const AGENTS: &[&str] = &["claude", "codex", "opencode", "pi"];
-
-/// The models each agent can be asked for, which is what the `Model` dropdown offers.
-///
-/// `task-28`: "I'm unable to get an agent to do work because the model is a text field." A model identifier
-/// is a closed list that changes rarely and cannot be guessed, so it belongs in a list here beside the code
-/// that knows how to invoke each agent — the fifth time that division is made, after the renderers, the
-/// project detectors, the debuggers and [`AGENTS`].
-///
-/// **This is not a validation list.** A ticket whose `model` column holds something not here keeps it and
-/// draws it as the chosen one, because a board written by hand or by a later Unluminous must not silently lose a
-/// model. See [`models_for`].
-///
-/// The names are the ones this machine's own configuration uses: `~/.zshrc` exports
-/// `ANTHROPIC_MODEL='claude-opus-5[1m]'`, and `~/.codex/config.toml` names its Iliad models.
-pub const MODELS: &[(&str, &[&str])] = &[
-    (
-        "claude",
-        &[
-            "claude-opus-5[1m]",
-            "claude-opus-5",
-            "claude-sonnet-5",
-            "claude-fable-5",
-            "claude-haiku-4-5-20251001",
-        ],
-    ),
-    ("codex", &["gpt-5.6-sol", "gpt-5.6-terra"]),
-    // OpenCode names a model as `provider/model` from its own configuration, so what is offered is what that
-    // file names on the machine this was written on. A ticket or an endpoint naming another keeps it.
-    ("opencode", &["llama-local/local", "llama-local/qwen-27b", "llama-local/qwen-35b-a3b"]),
-    // Pi names a model as `provider/id` from `~/.pi/agent/models.json` or its own catalogue, and this is the one
-    // that file names on the machine this was written on (`task-2302`). A ticket or an endpoint naming another
-    // keeps it.
-    ("pi", &["local-qwen/ninfer-qwen3.8-27b-coletti-v9"]),
-];
-
-/// The models to offer for `agent`, with `holding` kept in the list wherever it is.
-///
-/// `holding` is what the ticket's row already says. A value that is not one of [`MODELS`]' own is added at the
-/// front rather than dropped, so opening a ticket in a dropdown cannot quietly change which model it names —
-/// which would be the worst possible outcome of replacing a text field with a list.
-pub fn models_for(agent: Assignee, holding: Option<&str>) -> Vec<String> {
-    let known = MODELS
-        .iter()
-        .find(|(name, _)| *name == agent.name())
-        .map(|(_, models)| *models)
-        .unwrap_or(&[]);
-    let mut offered: Vec<String> = Vec::new();
-    if let Some(holding) = holding.map(str::trim).filter(|value| !value.is_empty()) {
-        if !known.contains(&holding) {
-            offered.push(holding.to_owned());
-        }
-    }
-    offered.extend(known.iter().map(|model| (*model).to_owned()));
-    offered
-}
 
 /// The soonest after starting Claude that its prompt could be ready for input.
 ///
@@ -391,42 +338,6 @@ fn pi(plan: &Plan) -> Result<Launch, String> {
     Ok(Launch { program, arguments })
 }
 
-/// Whether a ticket's recorded session can be handed back to its agent, read from the id alone so the card
-/// and the ticket modal can ask it every frame without opening a database.
-///
-/// Claude takes `--session-id <uuid>` on a first run, so any id on a Claude ticket is one it answers to.
-/// Codex and OpenCode choose their own ids. Since `task-2285` such a ticket is recorded with a `pending-`
-/// marker carrying the time it started, and the id the agent chose is found in its own records when the
-/// ticket is resumed, then written in place of the marker. So for those two an id is resumable when it is a
-/// marker of that kind or one the agent issued: for OpenCode that is `ses_…`, and for Codex anything that is
-/// not one of the markers Unluminous wrote before, which have its own UUID shape (`is_an_older_marker`).
-pub fn can_resume(agent: Assignee, session: Option<&str>) -> bool {
-    let Some(session) = session.map(str::trim).filter(|one| !one.is_empty()) else {
-        return false;
-    };
-    let pending = session.starts_with(super::native_session::PENDING);
-    match agent {
-        // An ACP ticket's session is the id of the conversation the board keeps for it (`task-3297`).
-        Assignee::Claude | Assignee::Pi | Assignee::Acp => true,
-        Assignee::Codex => pending || !is_an_older_marker(session),
-        Assignee::OpenCode => pending || session.starts_with("ses_"),
-        Assignee::Human => false,
-    }
-}
-
-/// Whether an id is one `new_session_id` made, which for a Codex ticket before `task-2285` was only
-/// Unluminous's marker. That generator writes the version digit `4` and the variant digit `8`; the ids Codex
-/// issues are version 7.
-fn is_an_older_marker(session: &str) -> bool {
-    let parts: Vec<&str> = session.split('-').collect();
-    parts.len() == 5
-        && [8, 4, 4, 4, 12].iter().zip(&parts).all(|(length, part)| {
-            part.len() == *length && part.chars().all(|one| one.is_ascii_hexdigit())
-        })
-        && parts[2].starts_with('4')
-        && parts[3].starts_with('8')
-}
-
 /// Why a Codex or OpenCode ticket cannot be resumed, in the words a person reads in the status bar.
 pub fn why_it_cannot_resume(agent: Assignee, key: &str) -> String {
     format!(
@@ -589,12 +500,17 @@ pub fn resumed(agent: Assignee, key: &str) -> String {
     }
 }
 
-/// The line typed into an agent when a comment is sent to it from the ticket.
-pub fn comment_handoff(key: &str, body: &str) -> String {
-    format!(
-        "A new comment was posted on {key}. It is the specification now. Add a todo for each step it asks for \
-         with `todo-add {key} <text>`, and tick each with `todo-done {key} <n>` as you finish it. It says: {body}"
-    )
+/// The kind of agent an AI endpoint runs, or `None` for an endpoint that sends to an address, which runs no
+/// agent on this machine. An `acp` endpoint runs its program here and is spoken to without a terminal.
+pub fn of_wire(wire: unluminous_chat::Wire) -> Option<Assignee> {
+    match wire {
+        unluminous_chat::Wire::ClaudeCli => Some(Assignee::Claude),
+        unluminous_chat::Wire::CodexCli => Some(Assignee::Codex),
+        unluminous_chat::Wire::OpenCodeCli => Some(Assignee::OpenCode),
+        unluminous_chat::Wire::PiCli => Some(Assignee::Pi),
+        unluminous_chat::Wire::Acp => Some(Assignee::Acp),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

@@ -123,7 +123,10 @@ fn board_terminal_or_continue() {
     if line.next().as_deref() == Some(unluminous_app::services::agent_tasks::board_terminal::SWITCH)
     {
         let task = line.next().unwrap_or_default();
-        std::process::exit(unluminous_app::services::agent_tasks::board_terminal::run(&task));
+        std::process::exit(unluminous_app::services::agent_tasks::board_terminal::run(
+            &task,
+            &unluminous_shell::product::Product::UNLUMINOUS,
+        ));
     }
 }
 

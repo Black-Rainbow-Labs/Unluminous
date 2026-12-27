@@ -6,10 +6,11 @@
 
 use egui::{CornerRadius, Pos2, Rect, Sense, Vec2};
 
-use crate::components::controls::TextBoxes;
-use crate::services::agent_tasks::{clock, AgentTasks};
-use crate::services::plugin_ui::{Look, Request};
-use crate::theme::crisp::CrispPainter;
+use crate::clock;
+use crate::host::TasksHost;
+use unluminous_shell::components::controls::TextBoxes;
+use unluminous_shell::services::pane::{Look, Request};
+use unluminous_shell::theme::crisp::CrispPainter;
 
 // **The in-place ticket is gone.** This file used to draw a whole ticket inside the board's own rectangle —
 // the pane's narrow column, and the right hand half of the tab — and `task-1771` asked for that to stop: a
@@ -17,68 +18,6 @@ use crate::theme::crisp::CrispPainter;
 // ticket is a board that rearranged itself under somebody's hands. `show` and `todos_and_comments` went
 // with it, along with the three measurements only they used. What is left is what the modal lays out, which
 // was always shared between the two and is now called from one place.
-
-/// The ticket's own terminal: the real one.
-///
-/// `components::terminal_panel::grid` is what the terminal tile and the run tile are both made of, so this is
-/// the same emulator, the same colours, the same selection, the same clipboard rules and **the keyboard into
-/// the program**, which is the whole of what the ticket meant by terminal chat: an agent asking a question
-/// deserves an answer typed at it. Painting a picture of a terminal instead, which is what this was, gave a
-/// board that could watch an agent and not talk to it.
-pub(crate) fn terminal(
-    board: &mut AgentTasks,
-    ui: &mut egui::Ui,
-    look: &Look<'_>,
-    area: Rect,
-    task_id: i64,
-    focused: bool,
-) -> Vec<Request> {
-    let painter = ui.painter().clone();
-    painter.rect_filled(
-        Rect::from_min_size(area.min, Vec2::new(area.width(), 1.0)),
-        0,
-        look.palette.divider,
-    );
-    let grid_area = Rect::from_min_max(Pos2::new(area.min.x, area.min.y + 1.0), area.max);
-    let monospace = look.monospace_size;
-    let opacity = look.opacity;
-    let renderer = look.renderer;
-    let mut selecting = board.terminal_selecting;
-    let outcome = {
-        let session = board.terminal_for_mut(task_id).map(|terminal| &mut terminal.session);
-        crate::components::terminal_panel::grid(
-            ui,
-            grid_area,
-            session,
-            &mut selecting,
-            focused,
-            "agent-tasks-terminal",
-            "No terminal for this ticket. Press Start to launch its agent, or Resume session to hand its \
-             conversation back.",
-            renderer,
-            monospace,
-            opacity,
-            false,
-        )
-    };
-    board.terminal_selecting = selecting;
-    let mut requests: Vec<Request> = Vec::new();
-    if outcome.take_focus {
-        // Both halves, because they are two different things. `UnluminousApp::focus` is the one value that says who in
-        // the window has the keyboard, and a plugin that set only its own flag left the editing area holding the
-        // keys as well, so one press reached both. And this flag is which part of the **board** the keys go to,
-        // which the window cannot know: it hands the keyboard over the same way when somebody clicks the lanes.
-        requests.push(Request::TakeTheKeyboard(true));
-        board.focus_the_terminal(true);
-    }
-    if let Some(text) = outcome.copy {
-        requests.push(Request::Copy(text));
-    }
-    // No repaint asked for here. The session has the window's own waker, so it asks for a frame when it prints,
-    // and a terminal that is alive and quiet needs none: asking every frame while an agent sits at its prompt
-    // was the window drawing for ever for nothing.
-    requests
-}
 
 /// The todo rows, for the modal, which lays its sections out itself.
 ///
@@ -88,8 +27,8 @@ pub(crate) fn terminal(
 ///
 /// **There is no row that adds one** (`task-2263`: *"Get rid of the add a todo field. The todos are for
 /// agents."*). An agent writes its plan with `todo-add` and ticks it as it goes.
-pub(crate) fn todo_rows(
-    board: &mut AgentTasks,
+pub fn todo_rows(
+    board: &mut dyn TasksHost,
     rux: &mut rux::Rux<'_>,
     area: Rect,
     _look: &Look<'_>,
@@ -206,7 +145,7 @@ const BESIDE_THE_DISC: f32 = 42.0;
 ///
 /// `task-2260`: *"The agent tasks task modal add comment need to be multi-line, with 3 lines by default."* The box
 /// is a carved well holding a multi-line editor, and its height is kept on the provider once somebody drags the
-/// mark in its bottom right corner (`AgentTasks::comment_box_height`).
+/// mark in its bottom right corner (`TasksPane::comment_box_height`).
 const COMMENT_LINE: f32 = 17.0;
 const COMMENT_BOX_PAD: f32 = 10.0;
 const COMMENT_BOX_LINES: f32 = 3.0;
@@ -226,7 +165,7 @@ fn comment_box_for(lines: f32) -> f32 {
 }
 
 /// How tall the comment box is now: the height it was dragged to, or three lines.
-pub(crate) fn comment_box_height(board: &AgentTasks) -> f32 {
+pub fn comment_box_height(board: &dyn TasksHost) -> f32 {
     board
         .comment_box_height
         .unwrap_or_else(|| comment_box_for(COMMENT_BOX_LINES))
@@ -234,7 +173,7 @@ pub(crate) fn comment_box_height(board: &AgentTasks) -> f32 {
 }
 
 /// How tall the whole composer is: the box, the gap and the row of buttons under it.
-fn composer_height(board: &AgentTasks) -> f32 {
+fn composer_height(board: &dyn TasksHost) -> f32 {
     comment_box_height(board) + COMPOSER_GAP + COMPOSER_BUTTONS
 }
 
@@ -266,7 +205,7 @@ fn comment_button(
     if hovered {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    let chat = crate::theme::rux_theme().chat;
+    let chat = unluminous_shell::theme::rux_theme().chat;
     let painter = ui.painter();
     let round = CornerRadius::same((area.height() / 2.0) as u8);
     match (strong, hovered) {
@@ -284,7 +223,8 @@ fn comment_button(
     };
     let font = egui::FontId::proportional(look.less(2.0));
     let said = painter.crisp_layout_no_wrap(label.to_owned(), font.clone(), tint);
-    let top = crate::theme::crisp::top_centring_capitals(painter, &font, area.center().y);
+    let top =
+        unluminous_shell::theme::crisp::top_centring_capitals(painter, &font, area.center().y);
     painter.crisp_galley(Pos2::new(area.center().x - said.size().x / 2.0, top), said, tint);
     let named = announced.to_owned();
     response.widget_info(|| {
@@ -334,14 +274,18 @@ fn comment_icon_button(
         false => look.palette.text_dim,
     };
     match mark {
-        CommentMark::Pencil => crate::theme::icon::pencil(ui.painter(), area.center(), tint),
-        CommentMark::Airplane => crate::theme::icon::send(ui.painter(), area.center(), tint),
+        CommentMark::Pencil => {
+            unluminous_shell::theme::icon::pencil(ui.painter(), area.center(), tint)
+        }
+        CommentMark::Airplane => {
+            unluminous_shell::theme::icon::send(ui.painter(), area.center(), tint)
+        }
     }
     let named = announced.to_owned();
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), named.clone())
     });
-    use crate::components::controls::WithHint;
+    use unluminous_shell::components::controls::WithHint;
     response.clone().with_hint(announced.to_owned()).clicked()
 }
 
@@ -358,7 +302,7 @@ fn composer_buttons() -> (rux::components::PillButton<'static>, rux::components:
 }
 
 /// How much of a comment section the composer takes, with the gap above it. The modal's budget reads this.
-pub(crate) fn composer_room(board: &AgentTasks) -> f32 {
+pub fn composer_room(board: &dyn TasksHost) -> f32 {
     composer_height(board) + 12.0
 }
 
@@ -367,8 +311,8 @@ pub(crate) fn composer_room(board: &AgentTasks) -> f32 {
 /// `task-2241`, the Agent-Tasks design: each comment is a round chip with who wrote it (the spark in the agent's
 /// colour, or a figure for a person), the author and how long ago beside it, and the words under that. `order` is
 /// the modal's `Tab` walk, and the comment box adds itself to it.
-pub(crate) fn comment_section(
-    board: &mut AgentTasks,
+pub fn comment_section(
+    board: &mut dyn TasksHost,
     rux: &mut rux::Rux<'_>,
     order: &mut Vec<egui::Id>,
     area: Rect,
@@ -376,7 +320,7 @@ pub(crate) fn comment_section(
 ) -> Vec<Request> {
     use rux::icon::{Icon, Mark};
     // The discs are drawn through a `Rux` made inside the scrolling list below, on this same state.
-    crate::theme::in_step(rux.state);
+    unluminous_shell::theme::in_step(rux.state);
     let mut requests = Vec::new();
     let theme = rux.theme();
     let chat = theme.chat;
@@ -400,7 +344,7 @@ pub(crate) fn comment_section(
     // **The menu the agent is waiting on, answered under the comment that says so** (`task-2392`). Only under the
     // newest such comment, only while nothing has answered it, and only while the menu is still on the agent's
     // screen, so a button never answers a question that has gone.
-    use crate::services::agent_tasks::screen_choice;
+    use crate::screen_choice;
     let waiting_on = board.choice_for(ticket).filter(|_| {
         screen_choice::the_newest_is_waiting(comments.iter().map(|comment| comment.body.as_str()))
     });
@@ -444,7 +388,7 @@ pub(crate) fn comment_section(
             for comment in comments.iter() {
                 // What a person has selected in this comment's words, for the menu's `Copy`. `task-2255`.
                 let mut selected_words: Option<String> = None;
-                let mine = comment.author == crate::services::agent_tasks::model::Author::Human;
+                let mine = comment.author == crate::model::Author::Human;
                 // The round chip saying who wrote it.
                 let disc = Rect::from_min_size(Pos2::new(area.min.x, pen), Vec2::splat(30.0));
                 {
@@ -467,7 +411,7 @@ pub(crate) fn comment_section(
                     egui::TextFormat {
                         font_id: egui::FontId::new(
                             11.5,
-                            egui::FontFamily::Name(crate::theme::BOLD_FAMILY.into()),
+                            egui::FontFamily::Name(unluminous_shell::theme::BOLD_FAMILY.into()),
                         ),
                         color: theme.ink.i700,
                         ..Default::default()
@@ -484,7 +428,7 @@ pub(crate) fn comment_section(
                 );
                 let head = painter.crisp_layout_job(job);
                 let head_top =
-                    crate::theme::crisp::top_centring_capitals(&painter, &font, pen + HEAD / 2.0);
+                    unluminous_shell::theme::crisp::top_centring_capitals(&painter, &font, pen + HEAD / 2.0);
                 painter.crisp_galley(Pos2::new(words_left, head_top), head, theme.ink.i700);
                 // The two view buttons on the comment's own header row, at its right hand end, the same pair the
                 // description has. `task-2200`.
@@ -513,7 +457,7 @@ pub(crate) fn comment_section(
                         painter.rect_filled(at, CornerRadius::same(12), chat.well);
                         let edit_id = ui.id().with("agent-tasks-comment-edit");
                         let response = ui.text_box_at(
-                            crate::components::controls::field_takes_the_whole_rectangle_at(
+                            unluminous_shell::components::controls::field_takes_the_whole_rectangle_at(
                                 ui,
                                 at,
                                 8.0,
@@ -534,7 +478,7 @@ pub(crate) fn comment_section(
                     }
                     // **Rendered by default.** `task-28`: a comment is read far more often than it is written.
                     false if !raw_comments.contains(&comment.id) => {
-                        let colors = crate::components::markdown_text::Colors {
+                        let colors = unluminous_shell::components::markdown_text::Colors {
                             text: theme.ink.i900,
                             strong: look.palette.text_strong,
                             code: look.palette.added,
@@ -561,7 +505,7 @@ pub(crate) fn comment_section(
                         );
                         // Selectable, as the chat's messages are. `task-2255`.
                         let words_id = egui::Id::new(("agent-tasks-comment-words", comment.id));
-                        selected_words = crate::components::markdown_text::show_selectable(
+                        selected_words = unluminous_shell::components::markdown_text::show_selectable(
                             ui,
                             block,
                             made,
@@ -572,10 +516,10 @@ pub(crate) fn comment_section(
                         );
                         // A selection dragged past the top or bottom of the list scrolls it (`task-2375`).
                         let holding =
-                            crate::components::markdown_text::selecting_in(ui.ctx(), words_id);
+                            unluminous_shell::components::markdown_text::selecting_in(ui.ctx(), words_id);
                         let view = ui.clip_rect();
                         let by =
-                            crate::components::editor_view::held_drag_scroll(ui, view, holding);
+                            unluminous_shell::components::text_view::held_drag_scroll(ui, view, holding);
                         if by != 0.0 {
                             ui.scroll_with_delta_animation(
                                 Vec2::new(0.0, -by),
@@ -620,14 +564,14 @@ pub(crate) fn comment_section(
                 // `task-2198`.
                 // Not when the right click was on a link, which opened the link's own menu (`task-2263`).
                 let link_menu =
-                    crate::components::markdown_text::the_link_menu_opened_this_frame(ui.ctx());
+                    unluminous_shell::components::markdown_text::the_link_menu_opened_this_frame(ui.ctx());
                 if !being_edited && !link_menu {
                     let block = Rect::from_min_size(
                         Pos2::new(words_left, pen),
                         Vec2::new(words_width, height),
                     );
                     let id = ui.id().with(("agent-tasks-comment-menu", comment.id));
-                    match crate::components::controls::read_only_menu(
+                    match unluminous_shell::components::controls::read_only_menu(
                         ui,
                         block,
                         id,
@@ -796,7 +740,7 @@ pub(crate) fn comment_section(
 /// under the box, so nothing that resizes the box or the section is drawn over them. Both are dimmed while the
 /// box is empty, because neither can do anything with no words.
 fn the_composer(
-    board: &mut AgentTasks,
+    board: &mut dyn TasksHost,
     rux: &mut rux::Rux<'_>,
     order: &mut Vec<egui::Id>,
     area: Rect,
@@ -815,7 +759,12 @@ fn the_composer(
         Pos2::new(well.min.x + 16.0, well.min.y),
         Pos2::new(well.max.x - COMMENT_BOX_MARK, well.max.y),
     );
-    crate::components::controls::claim_the_field(rux.ui, field, draft_id, "Comment field");
+    unluminous_shell::components::controls::claim_the_field(
+        rux.ui,
+        field,
+        draft_id,
+        "Comment field",
+    );
     let text = Rect::from_min_max(
         Pos2::new(field.min.x, well.min.y + COMMENT_BOX_PAD),
         Pos2::new(field.max.x, well.max.y - COMMENT_BOX_PAD),
@@ -842,11 +791,10 @@ fn the_composer(
             ui.text_box(
                 egui::TextEdit::multiline(&mut draft)
                     .id(draft_id)
-                    .frame(
-                        egui::Frame::NONE
-                            .inner_margin(crate::components::controls::margin_between(reach, text)),
-                    )
-                    .hint_text(crate::components::controls::placeholder(
+                    .frame(egui::Frame::NONE.inner_margin(
+                        unluminous_shell::components::controls::margin_between(reach, text),
+                    ))
+                    .hint_text(unluminous_shell::components::controls::placeholder(
                         "Add a comment",
                         &font,
                         theme.ink.i400,
@@ -868,7 +816,7 @@ fn the_composer(
         board,
         rux.ui,
         reach,
-        crate::services::agent_tasks::PicturePlace::Comment,
+        crate::pane::PicturePlace::Comment,
         draft_id,
         response.has_focus(),
     );

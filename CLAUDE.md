@@ -426,6 +426,7 @@ publish. Five rules:
 | `unluminous-dap` | The Debug Adapter Protocol: the `Content-Length` framing, the typed messages, the session state machine, and the thread an adapter is spoken to on. | Any user interface dependency, and any knowledge of *which* adapter to start — where `lldb-dap` lives on this machine is knowledge about the machine, and it lives in `unluminous-app`. Its tests run against scripted adapters with no process. |
 | `unluminous-db` | Reading and changing a database: the PostgreSQL v3 wire protocol, SCRAM-SHA-256, SQLite through `rusqlite`, Inillucent through `inillucent-driver`, the vector a search index stores, the values a grid draws, the statements a pending change becomes, and the thread a query runs on. | Any user interface dependency. Its tests run with no window and, for the PostgreSQL half, against a scripted server on `127.0.0.1:0` replaying fixed bytes. |
 | `unluminous-shell` | The window with no editor in it, for Unluminous and for every other application built on it (`task-3834`): the frameless window and what each platform needs for it, the theme, the controls, dialogs, title bar, rail and docking, the text renderer, pictures, the settings folder, the keychain, and the window test harness. | Anything that knows it is an editor, and the word Unluminous: the product name, the settings folder, the environment variable prefix and the update addresses come from a `Product`. |
+| `unluminous-tasks-pane` | The Tasks board as a pane on agent-tasks-service, for Unluminous and for every other application (`task-3837`): the ticket, the board and its store trait, the lanes, listings and ticket modal, and the commands about them. | Launching an agent, a file on this computer's disk, a keychain, and the word Unluminous. What the pane needs from its application is a method of `TasksHost`. |
 | `unluminous-app` | The window: drawing, input, real fonts, the settings on disk, the menus, and the plugin registry. | Editor behavior, terminal emulation or git plumbing. Those belong in the crates above. |
 | `unluminous-cli` | The command line: the catalogue of commands, the wire format, and the client program. It lives in `unluminous-cli/` beside its own documentation rather than under `crates/`, because the two are read together. | Anything that depends on `unluminous-app`. The dependency points one way, so the client stays a small program with no window, no graphics card and no fonts behind it. |
 
@@ -443,6 +444,20 @@ publish. Five rules:
   anything that writes to the disk or holds a secret is handed the product, the folder or the service name.
 - **The colors of code are the theme's extension** (`theme::CodeColours`); every other color, git's included, is a
   role in the shell's palette.
+
+### The tasks pane asks its application about agents (`task-3837`)
+
+`crates/unluminous-tasks-pane/README.md` says how another application holds the pane, and `examples/tasks_window.rs` is
+one that does. Unluminous's `AgentTasks` holds a `TasksPane` and is a `TasksHost`.
+
+- **Anything about the board is the crate's; anything about running an agent is a method of `TasksHost`**, whose answer
+  in the crate is the service's. `services/agent_tasks/host.rs` is Unluminous's answers.
+- **A new command about the board goes in the crate's `commands.rs`**, which the app tries after its own.
+- **`BoardStore` is a trait.** `ServiceBoard` is in the crate and `Store`, the file, is in the app (`board_store.rs`).
+- **The statuses and the default project are kept in two places**: change the configuration only through
+  `take_the_configuration`, which gives the pane its copy.
+- **The tests that start a `tasks-api` skip themselves in a ticket's worktree**, because the binary is looked for beside
+  the checkout. Set `AGENT_TASKS_BIN=C:/jason/dev/agent-tasks-service/target/release/tasks-api.exe` for the gate.
 
 `unluminous-app` is laid out in four folders and a new file belongs in one of them:
 

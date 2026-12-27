@@ -28,7 +28,7 @@ use rusqlite::{Connection, OpenFlags};
 
 /// The marker a Codex or OpenCode ticket is recorded with until its own session is found, carrying the time
 /// it started so the search survives a restart: `pending-<milliseconds since the epoch>-<id>`.
-pub const PENDING: &str = "pending-";
+pub use unluminous_tasks_pane::agents::PENDING;
 
 /// A marker for a ticket started now.
 pub fn pending_marker(id: &str) -> String {

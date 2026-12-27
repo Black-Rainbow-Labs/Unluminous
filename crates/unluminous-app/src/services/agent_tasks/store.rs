@@ -50,6 +50,8 @@
 use std::path::{Path, PathBuf};
 
 use super::db::{params, Db, Optional, Outcome, Problem, Row};
+pub use unluminous_tasks_pane::store::{Candidate, NewTask, Schedule, TaskEdit};
+
 use super::model::{
     Assignee, Author, Board, Comment, Epic, Lane, Priority, Source, Sprint, SprintStatus, Status,
     Task, Todo,
@@ -1518,109 +1520,6 @@ impl Store {
     fn in_transaction<T>(&self, work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
         self.connection.in_transaction(work)
     }
-}
-
-/// One row of `task_schedule`: a command an agent runs on a clock.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Schedule {
-    pub id: String,
-    pub project: String,
-    pub agent: String,
-    pub command: String,
-    /// The five field cron expression, as text. Read by whatever runs it rather than by the board.
-    pub cron: String,
-    pub enabled: bool,
-    pub last_run_at: Option<String>,
-    pub next_run_at: Option<String>,
-    pub last_status: Option<String>,
-}
-
-/// A card the watchdog is looking at, with the arithmetic already done by the database.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Candidate {
-    pub id: i64,
-    pub key: String,
-    pub session_id: String,
-    pub strikes: i64,
-    pub nudges: i64,
-    pub nudged_at: Option<String>,
-    /// How long since the board last heard from the agent, by a todo, a comment or a heartbeat.
-    pub board_idle_minutes: i64,
-    /// This card's lease, or the default when it has not asked for one.
-    pub lease_minutes: i64,
-    /// How long since the last continue instruction was typed, and a large number when there has been
-    /// none, so a first nudge is never held back by an interval it has not had yet.
-    pub minutes_since_nudge: i64,
-}
-
-impl Candidate {
-    pub fn lease_expired(&self) -> bool {
-        self.board_idle_minutes >= self.lease_minutes
-    }
-}
-
-/// A ticket about to be created.
-#[derive(Debug, Clone, PartialEq)]
-pub struct NewTask {
-    pub title: String,
-    pub description: String,
-    pub priority: Priority,
-    pub status: Status,
-    pub assignee: Assignee,
-    /// The AI endpoint it is given to, by name. See [`Task::endpoint`].
-    pub endpoint: Option<String>,
-    pub model: Option<String>,
-    pub effort: Option<String>,
-    pub epic_id: Option<i64>,
-    pub sprint_id: Option<i64>,
-    pub project: Option<String>,
-}
-
-impl Default for NewTask {
-    /// What `Add Task` creates: an empty ticket in New, for Claude, in the default project.
-    ///
-    /// The row exists from the moment the editor opens, which is what makes the editor able to save as
-    /// it is typed into rather than having a Create button somebody forgets to press.
-    fn default() -> Self {
-        Self {
-            title: String::new(),
-            description: String::new(),
-            priority: Priority::Medium,
-            status: Status::New,
-            assignee: Assignee::Claude,
-            endpoint: None,
-            model: None,
-            effort: None,
-            epic_id: None,
-            sprint_id: None,
-            project: None,
-        }
-    }
-}
-
-/// The fields an edit changes. `None` leaves one alone, so one field is one call.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct TaskEdit {
-    pub title: Option<String>,
-    pub description: Option<String>,
-    pub priority: Option<Priority>,
-    pub assignee: Option<Assignee>,
-    /// The AI endpoint, which is changed with the assignee. See [`Task::endpoint`].
-    pub endpoint: Option<Option<String>>,
-    pub model: Option<Option<String>>,
-    pub effort: Option<Option<String>>,
-    pub epic_id: Option<Option<i64>>,
-    pub project: Option<Option<String>>,
-    /// The computer the ticket's agent runs on (ai-service task-3454): `None` in the inner option is the PC, otherwise a
-    /// machine id such as `macbook-pro` or `old-mac`. Only agent-tasks-service's board keeps it; the plugin's own board
-    /// runs every agent on this computer and leaves it alone.
-    pub machine: Option<Option<String>>,
-    /// The JIRA issue this ticket is about, which the JIRA panel on the ticket sets.
-    ///
-    /// Nothing here talks to JIRA — the board has no HTTP client — so this is the key somebody typed rather than
-    /// a key a sync brought in. It is what makes the panel able to name an issue at all on a board whose tickets
-    /// are all its own.
-    pub jira_key: Option<Option<String>>,
 }
 
 /// The columns every ticket read selects, with the three counts the card shows.

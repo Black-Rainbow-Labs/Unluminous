@@ -40,6 +40,7 @@ unluminous-terminal.workspace = true
 # The Agent-Chat plugin's half with no window in it: the endpoints, the two wire shapes, the
 # server-sent-event framing, the conversation and the thread a request runs on.
 unluminous-chat.workspace = true
+unluminous-tasks-pane.workspace = true
 # Speech to text for the Agent-Chat prompt: the microphone, the "Sable" wake word, Moonshine and an endpoint.
 # `task-2290`.
 unluminous-voice.workspace = true

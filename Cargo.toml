@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/unluminous-core", "crates/unluminous-shell", "crates/unluminous-chat", "crates/unluminous-db", "crates/unluminous-dap", "crates/unluminous-lsp", "crates/unluminous-git", "crates/unluminous-terminal", "crates/unluminous-jupyter", "crates/unluminous-word", "crates/unluminous-sheet", "crates/unluminous-voice", "crates/unluminous-app", "unluminous-cli"]
+members = ["crates/unluminous-core", "crates/unluminous-shell", "crates/unluminous-tasks-pane", "crates/unluminous-chat", "crates/unluminous-db", "crates/unluminous-dap", "crates/unluminous-lsp", "crates/unluminous-git", "crates/unluminous-terminal", "crates/unluminous-jupyter", "crates/unluminous-word", "crates/unluminous-sheet", "crates/unluminous-voice", "crates/unluminous-app", "unluminous-cli"]
 # A crate taken from crates.io and changed here, through `[patch.crates-io]` below. Not a member, so the
 # workspace's lints, tests and formatting leave it as its authors wrote it.
 exclude = ["vendor"]
@@ -17,6 +17,8 @@ unluminous-core = { path = "crates/unluminous-core" }
 # built on the same ones. `crates/unluminous-shell/README.md` says how. `task-3834`.
 unluminous-shell = { path = "crates/unluminous-shell" }
 unluminous-chat = { path = "crates/unluminous-chat" }
+# The Tasks board as a pane, for Unluminous and for any other application on the shell. `task-3837`.
+unluminous-tasks-pane = { path = "crates/unluminous-tasks-pane" }
 unluminous-db = { path = "crates/unluminous-db" }
 unluminous-dap = { path = "crates/unluminous-dap" }
 unluminous-lsp = { path = "crates/unluminous-lsp" }

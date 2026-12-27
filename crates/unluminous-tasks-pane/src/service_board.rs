@@ -1,7 +1,7 @@
 //! The board read and written through agent-tasks-service, the board the phone and the iPad show.
 //!
 //! `tasks/agent-tasks-through-the-service-tdd.md` is the design. [`ServiceBoard`] answers the same calls as
-//! [`super::store::Store`], so [`super::board_store::BoardStore`] can hand either to the rest of Agent-Tasks.
+//! [`crate::store::BoardStore`], so an application can hand either to the rest of Agent-Tasks.
 //!
 //! - **Reads come from a copy of `GET /tasks/board?view=summary`**, every ticket as a card with its counts, so the
 //!   pane never waits on the network while it draws. A ticket is read in full (`GET /tasks/:id`, with its
@@ -24,13 +24,14 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tasks_client::{
-    AgentProject, CreateTask, Credential, EventListener, FullBoard, StreamEvent, TasksClient,
-    UpdateTask, UpdateTodo,
+    AgentProject, CreateTask, EventListener, FullBoard, StreamEvent, TasksClient, UpdateTask,
+    UpdateTodo,
 };
 
-use super::model::{Author, Board, Comment, Epic, Sprint, SprintStatus, Status, Task, Todo};
-use super::service_mapping::{self as mapping, assignee_word, author_word};
-use super::store::{NewTask, TaskEdit};
+use crate::connection::{Connection, Waker};
+use crate::model::{Author, Board, Comment, Epic, Sprint, SprintStatus, Status, Task, Todo};
+use crate::service_mapping::{self as mapping, assignee_word, author_word};
+use crate::store::{NewTask, TaskEdit};
 
 /// How often the board is read again when the event stream has said nothing, in case the stream is down.
 const READ_AGAIN_EVERY: Duration = Duration::from_secs(30);
@@ -51,10 +52,8 @@ struct Pending {
 /// The board kept by agent-tasks-service.
 pub struct ServiceBoard {
     client: TasksClient,
-    address: String,
-    token: String,
-    /// Whether `token` is a password session (a board on another computer) rather than the machine secret.
-    session: bool,
+    /// Where the board is and how this application authenticates with it.
+    connection: Connection,
     copy: RefCell<FullBoard>,
     /// The tickets in `copy` that were read in full. Every other ticket is a summary with no description, todos or
     /// comments.
@@ -72,7 +71,7 @@ pub struct ServiceBoard {
 
 impl std::fmt::Debug for ServiceBoard {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        out.debug_struct("ServiceBoard").field("address", &self.address).finish()
+        out.debug_struct("ServiceBoard").field("address", &self.connection.address).finish()
     }
 }
 
@@ -100,48 +99,11 @@ fn note(pending: &Mutex<Pending>, tickets: Option<Vec<i64>>) {
 }
 
 impl ServiceBoard {
-    /// Connect to the service on this machine and read its board.
-    /// @param port - the service's port on loopback
-    /// @param token - the machine secret from `boards/<port>.conf`
-    /// @param wake - asks the window to draw again, called when the service says the board changed
-    pub fn connect(
-        port: u16,
-        token: &str,
-        wake: Option<unluminous_terminal::Waker>,
-    ) -> Result<Self, String> {
-        Self::open(&format!("http://127.0.0.1:{port}"), token, false, wake)
-    }
-
-    /// Connect to a board on another computer, such as the PC board at `https://tasks.jasonmcaffee.com`, with a
-    /// password session from `plugins run agent-tasks sign-in` (task-2879).
-    /// @param address - the board's address
-    /// @param session - the session token the sign in answered
-    /// @param wake - asks the window to draw again, called when the service says the board changed
-    pub fn connect_to(
-        address: &str,
-        session: &str,
-        wake: Option<unluminous_terminal::Waker>,
-    ) -> Result<Self, String> {
-        Self::open(address.trim().trim_end_matches('/'), session, true, wake)
-    }
-
-    /// Read the board's summary and start listening to its events.
-    /// @param address - the board's address
-    /// @param token - the machine secret, or a session token when `session` is set
-    /// @param session - whether `token` is a session
+    /// Read the board's summary and start listening to its events. See [`Connection::open`].
+    /// @param connection - where the board is and how to authenticate with it
     /// @param wake - asks the window to draw again
-    fn open(
-        address: &str,
-        token: &str,
-        session: bool,
-        wake: Option<unluminous_terminal::Waker>,
-    ) -> Result<Self, String> {
-        let credential = match session {
-            true => Credential::Session(token.to_owned()),
-            false => Credential::Machine(token.to_owned()),
-        };
-        // Every change made here is a person's, and a board behind ai-service records it as one (task-2879).
-        let client = TasksClient::new(address, credential).acting_for_person();
+    pub(crate) fn open(connection: Connection, wake: Option<Waker>) -> Result<Self, String> {
+        let client = connection.client();
         let copy = client
             .summary_board()
             .map_err(said("agent-tasks-service did not answer with its board"))?;
@@ -161,9 +123,7 @@ impl ServiceBoard {
         let root = RefCell::new(client.agent_projects_root().ok().and_then(|answer| answer.root));
         Ok(Self {
             client,
-            address: address.to_owned(),
-            token: token.to_owned(),
-            session,
+            connection,
             copy: RefCell::new(copy),
             whole_tickets: RefCell::default(),
             pending,
@@ -175,19 +135,14 @@ impl ServiceBoard {
         })
     }
 
-    /// Whether the credential is a password session, which the ticket terminal presents as a bearer token.
-    pub fn uses_a_session(&self) -> bool {
-        self.session
+    /// Where the board is and how this application authenticates with it.
+    pub fn connection(&self) -> &Connection {
+        &self.connection
     }
 
-    /// The service's address, as the pane names the board.
+    /// The board's address.
     pub fn address(&self) -> &str {
-        &self.address
-    }
-
-    /// The machine secret, which the ticket terminal's attach client is handed.
-    pub fn token(&self) -> &str {
-        &self.token
+        &self.connection.address
     }
 
     /// The client, for the agent calls `mod.rs` makes in this mode.

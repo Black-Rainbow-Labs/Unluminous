@@ -539,7 +539,8 @@ mod tests_task_2556 {
             .join(format!("unluminous-task-2556-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).expect("a folder");
-        let board = AgentTasks { folder: Some(folder.clone()), ..AgentTasks::default() };
+        let mut board = AgentTasks::default();
+        board.folder = Some(folder.clone());
         (board, folder)
     }
 
@@ -567,7 +568,8 @@ mod tests_task_2556 {
             board.asking.contains(&Request::ReloadFile(board.supervisor_skill_path())),
             "the window's tab holding the file is read again"
         );
-        let again = AgentTasks { folder: Some(folder.clone()), ..AgentTasks::default() };
+        let mut again = AgentTasks::default();
+        again.folder = Some(folder.clone());
         assert_eq!(again.read_the_supervisor_skill(), "# Work at most 3 tickets at a time\n");
         assert!(!again.supervisor_skill_is_the_default());
         board.reset_the_supervisor_skill().expect("reset");

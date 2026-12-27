@@ -1,0 +1,31 @@
+[package]
+name = "unluminous-tasks-pane"
+description = "The Tasks board as a pane: agent-tasks-service's tickets in lanes, for any application built on unluminous-shell."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+readme = "README.md"
+
+[dependencies]
+unluminous-core.workspace = true
+unluminous-shell.workspace = true
+rux.workspace = true
+egui.workspace = true
+serde_json.workspace = true
+base64.workspace = true
+# The board over HTTP, the client the phone app uses. Default features off and `native-tls` on, as in the workspace.
+tasks-client.workspace = true
+# A ticket's terminal on the board is a WebSocket (`board_terminal`).
+tungstenite.workspace = true
+native-tls.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[dev-dependencies]
+unluminous-shell = { workspace = true, features = ["testing"] }
+egui_kittest.workspace = true

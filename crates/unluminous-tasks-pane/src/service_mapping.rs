@@ -5,7 +5,7 @@
 //! back in the service's words. A word the service sends that the desktop has no name for is read as the
 //! closest one the desktop has, because a ticket the pane refused to draw would be a ticket nobody could see.
 
-use super::model::{
+use crate::model::{
     Assignee, Author, Board, Comment, Epic, Lane, Priority, Source, Sprint, SprintStatus, Status,
     Task, Todo,
 };

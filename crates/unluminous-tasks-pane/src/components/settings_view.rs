@@ -6,7 +6,7 @@
 //! is one status: two round chips that move it up and down the order, a disc in the colour the web board gives
 //! that status, its name in a carved field that renames it, the word the board stores, a switch for whether it is
 //! a column on the board and a switch for whether the Status dropdown offers it, and how many tickets of the
-//! active sprint are in it. Every change goes through `AgentTasks::change_the_statuses`, which is what
+//! active sprint are in it. Every change goes through `TasksHost::change_the_statuses`, which is what
 //! `plugins run agent-tasks statuses` calls, and is written to the plugin's settings at once.
 //!
 //! The view draws and reports. What a press asks for is collected in [`Asked`] and done after the drawing, which
@@ -16,12 +16,12 @@ use egui::{Pos2, Rect, Vec2};
 
 use super::listings::{quiet_button_named, Deco};
 use super::text;
-use crate::components::controls::TextBoxes;
-use crate::services::agent_tasks::model::Status;
-use crate::services::agent_tasks::statuses::default_name;
-use crate::services::agent_tasks::AgentTasks;
-use crate::services::plugin_ui::{Look, Request};
-use crate::theme::crisp::CrispPainter;
+use crate::host::TasksHost;
+use crate::model::Status;
+use crate::statuses::default_name;
+use unluminous_shell::components::controls::TextBoxes;
+use unluminous_shell::services::pane::{Look, Request};
+use unluminous_shell::theme::crisp::CrispPainter;
 
 /// How tall a status row is, at a zoom of one.
 const ROW: f32 = 56.0;
@@ -56,7 +56,7 @@ fn tint_of(status: Status) -> egui::Color32 {
         Status::Wait => "#C9922E",
         Status::GitHub => "#3FB950",
     };
-    crate::services::plugins::colour(hex)
+    unluminous_core::Color::from_hex(hex)
         .map(|found| egui::Color32::from_rgb(found.r, found.g, found.b))
         .unwrap_or(egui::Color32::GRAY)
 }
@@ -67,7 +67,7 @@ fn tint_of(status: Status) -> egui::Color32 {
 /// @param area - the room under the header
 /// @param in_the_header - the room the header left beside the view's name, where `Reset to defaults` goes
 pub fn show(
-    board: &mut AgentTasks,
+    board: &mut dyn TasksHost,
     state: &rux::RuxState,
     ui: &mut egui::Ui,
     look: &Look<'_>,
@@ -85,7 +85,7 @@ pub fn show(
 }
 
 /// Do what was pressed, and say a refusal.
-fn act(board: &mut AgentTasks, asked: Asked) -> Vec<Request> {
+fn act(board: &mut dyn TasksHost, asked: Asked) -> Vec<Request> {
     let mut problems = Vec::new();
     if let Some(status) = asked.renamed {
         problems.push(board.keep_the_status_draft(status));
@@ -113,7 +113,7 @@ fn act(board: &mut AgentTasks, asked: Asked) -> Vec<Request> {
 
 /// The card and its rows.
 fn draw(
-    board: &mut AgentTasks,
+    board: &mut dyn TasksHost,
     rux: &mut rux::Rux<'_>,
     look: &Look<'_>,
     deco: &Deco<'_>,
@@ -142,7 +142,7 @@ fn draw(
     asked.reset = reset;
 
     let body = Rect::from_min_max(Pos2::new(area.min.x, top), area.max);
-    let choices = board.configuration().statuses.choices.clone();
+    let choices = board.statuses().choices.clone();
     let rows = choices.len() as f32;
     let tall = (INSET * 2.0 + HEADING + HEADS + rows * ROW + (rows - 1.0) * ROW_GAP) * scale;
     let down = board.listing_scroll(rux.ui, body, (tall + 24.0 * scale - body.height()).max(0.0));
@@ -193,7 +193,10 @@ fn heading(ui: &egui::Ui, look: &Look<'_>, card: Rect) {
     let left = card.min.x + INSET * scale;
     let title = painter.crisp_layout_no_wrap(
         "Statuses".to_owned(),
-        egui::FontId::new(17.0 * scale, egui::FontFamily::Name(crate::theme::BOLD_FAMILY.into())),
+        egui::FontId::new(
+            17.0 * scale,
+            egui::FontFamily::Name(unluminous_shell::theme::BOLD_FAMILY.into()),
+        ),
         look.palette.text_strong,
     );
     let title_height = title.size().y;
@@ -293,7 +296,7 @@ struct RowFacts {
 /// One status's row.
 #[allow(clippy::too_many_arguments)]
 fn status_row(
-    board: &mut AgentTasks,
+    board: &mut dyn TasksHost,
     rux: &mut rux::Rux<'_>,
     ui: &mut egui::Ui,
     look: &Look<'_>,
@@ -340,7 +343,7 @@ fn status_row(
     let field_name = format!("Name of {}", status.name());
     let field_id = ui.id().with(("agent-tasks-status-name", status.name()));
     let font = egui::FontId::proportional(look.font_size);
-    let inner = crate::components::controls::field_takes_the_whole_rectangle_at(
+    let inner = unluminous_shell::components::controls::field_takes_the_whole_rectangle_at(
         ui,
         field,
         14.0 * scale,
@@ -355,7 +358,7 @@ fn status_row(
                 egui::TextEdit::singleline(board.status_draft(status))
                     .id(field_id)
                     .frame(egui::Frame::NONE)
-                    .hint_text(crate::components::controls::placeholder(
+                    .hint_text(unluminous_shell::components::controls::placeholder(
                         default_name(status),
                         &font,
                         look.palette.text_faint,
@@ -392,7 +395,7 @@ fn status_row(
     };
     let mut lane = facts.lane;
     let lane_track = track(columns.column);
-    if crate::components::settings_kit::switch(
+    if unluminous_shell::components::settings_kit::switch(
         rux,
         lane_track,
         &format!("Show {name} as a column"),
@@ -403,7 +406,7 @@ fn status_row(
     }
     let mut offered = facts.offered;
     let offered_track = track(columns.dropdown);
-    if crate::components::settings_kit::switch(
+    if unluminous_shell::components::settings_kit::switch(
         rux,
         offered_track,
         &format!("Offer {name} in the Status dropdown"),
@@ -459,14 +462,14 @@ fn round_chip(
         ui.painter().circle_filled(
             area.center(),
             area.height() / 2.0,
-            crate::theme::color::hover_wash().gamma_multiply(22.0 / 255.0),
+            unluminous_shell::theme::color::hover_wash().gamma_multiply(22.0 / 255.0),
         );
     }
     let draw: fn(&egui::Painter, Pos2, egui::Color32) = match up {
-        true => crate::theme::icon::chevron_up,
-        false => crate::theme::icon::chevron_down,
+        true => unluminous_shell::theme::icon::chevron_up,
+        false => unluminous_shell::theme::icon::chevron_down,
     };
-    crate::theme::icon::scaled(
+    unluminous_shell::theme::icon::scaled(
         ui.painter(),
         area.center(),
         look.palette.text_control,

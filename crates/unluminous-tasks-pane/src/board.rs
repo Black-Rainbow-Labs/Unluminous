@@ -3,7 +3,7 @@
 //! No user interface dependency, no database and no window, so every rule is a unit test. That is the
 //! same division `app::dock` makes: the model and the arithmetic are here, and `components` draws.
 
-use super::model::{Status, Task};
+use crate::model::{Status, Task};
 
 /// Where in a lane a card dropped at `y` belongs: how many cards it goes after.
 ///
@@ -73,7 +73,7 @@ pub fn todos_complete(task: &Task) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::agent_tasks::model::{Assignee, Priority, Source};
+    use crate::model::{Assignee, Priority, Source};
 
     fn card(key: &str, title: &str) -> Task {
         Task {

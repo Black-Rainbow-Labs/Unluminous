@@ -19,6 +19,7 @@
 
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+pub use unluminous_tasks_pane::agents::{chat_is_readable, why_the_chat_is_empty, AgentTab};
 
 use unluminous_chat::transcript::{self, Transcript};
 
@@ -80,61 +81,6 @@ fn a_reader(pi: bool) -> Transcript {
         true => Transcript::for_pi(),
         false => Transcript::new(),
     }
-}
-
-/// Which tab of the ticket modal's Agent section is showing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AgentTab {
-    Chat,
-    Terminal,
-}
-
-impl AgentTab {
-    /// The word `agent-tab` takes and answers.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Chat => "chat",
-            Self::Terminal => "terminal",
-        }
-    }
-
-    pub fn parse(said: &str) -> Option<Self> {
-        match said.trim().to_ascii_lowercase().as_str() {
-            "chat" => Some(Self::Chat),
-            "terminal" => Some(Self::Terminal),
-            _ => None,
-        }
-    }
-
-    /// The tab a ticket opens on when nobody has chosen one: the chat for an agent whose transcript Unluminous
-    /// can read, which is Claude, and the terminal for every other.
-    pub fn default_for(agent: Assignee) -> Self {
-        // An ACP agent's conversation is the board's own chat, and it has no terminal (`task-3297`).
-        if agent == Assignee::Acp {
-            return Self::Chat;
-        }
-        match chat_is_readable(agent) {
-            true => Self::Chat,
-            false => Self::Terminal,
-        }
-    }
-}
-
-/// Whether the Chat tab can show `agent`'s conversation.
-///
-/// Claude Code and Pi write their conversation under the session id the ticket chose, so the file can be found
-/// (Pi since `task-2302`). Codex and OpenCode name their own sessions, so the id on the ticket names nothing they
-/// wrote: the reason `agent::can_resume` gives, about the same fact.
-pub fn chat_is_readable(agent: Assignee) -> bool {
-    matches!(agent, Assignee::Claude | Assignee::Pi)
-}
-
-/// What the Chat tab says for an agent whose conversation it cannot read.
-pub fn why_the_chat_is_empty(agent: Assignee) -> String {
-    format!(
-        "{} keeps its conversation where Unluminous does not read it, so its work is in the Terminal tab.",
-        agent.name()
-    )
 }
 
 /// What the first read of a transcript came to, handed back from its thread.

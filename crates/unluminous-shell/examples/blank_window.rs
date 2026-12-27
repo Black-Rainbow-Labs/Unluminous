@@ -126,8 +126,21 @@ impl BlankWindow {
         }
     }
 
-    /// Draw one frame. The order matters: egui gives a pointer to the last widget that asked for the point.
+    /// Draw one frame with the page of cards in it.
     pub fn ui(&mut self, ui: &mut egui::Ui) {
+        let mut action = None;
+        let (themes, chosen) = (self.themes.clone(), self.chosen);
+        self.ui_with(ui, |ui, page| action = page_of_cards(ui, page.shrink(28.0), &themes, chosen));
+        if let Some(action) = action {
+            self.run(action, &ui.ctx().clone());
+        }
+    }
+
+    /// Draw one frame with something else as the page, which is how another application puts a pane in this window.
+    /// The order matters: egui gives a pointer to the last widget that asked for the point.
+    /// @param ui - the whole window
+    /// @param draw - draws the page into the room it is given
+    pub fn ui_with(&mut self, ui: &mut egui::Ui, draw: impl FnOnce(&mut egui::Ui, Rect)) {
         let ctx = ui.ctx().clone();
         theme::keep_egui_on_the_theme(&ctx);
         keyboard::hold_the_keyboard(ui, false);
@@ -145,8 +158,7 @@ impl BlankWindow {
             self.unlatch.asked(ctx.input(|input| input.time));
         }
 
-        let page = Rect::from_min_max(Pos2::new(full.left(), bar.bottom()), full.max).shrink(28.0);
-        action = action.or(self.page(ui, page));
+        draw(ui, Rect::from_min_max(Pos2::new(full.left(), bar.bottom()), full.max));
         self.show_the_dialog(&ctx);
         self.show_the_notices(ui, full);
         self.show_the_grips(ui, full);
@@ -155,41 +167,6 @@ impl BlankWindow {
         }
         chrome_kit::end_frame(&ctx);
         theme::glass::glaze_the_popups(&ctx);
-    }
-
-    /// The page: a card choosing the theme, and one with a button for the dialog and one for a notice.
-    fn page(&self, ui: &mut egui::Ui, page: Rect) -> Option<Action> {
-        let mut action = None;
-        let mut column = settings_kit::Column::new(
-            page.left(),
-            page.right().min(page.left() + 640.0),
-            page.top(),
-        );
-        settings_kit::card(
-            ui,
-            &mut column,
-            "Theme",
-            Some("The three themes the shell carries."),
-            |card| {
-                let names: Vec<&str> =
-                    self.themes.iter().map(|theme| theme.name.as_str()).collect();
-                let picked = card.row("In use", None, |row| {
-                    row.segmented("Theme", &names, Some(self.chosen), 90.0, false)
-                });
-                action = picked.map(Action::Choose);
-            },
-        );
-        settings_kit::card(ui, &mut column, "Window", None, |card| {
-            card.row("Try", None, |row| {
-                if row.button("Open the dialog") {
-                    action = Some(Action::OpenTheDialog);
-                }
-                if row.ghost("Say hello") {
-                    action = Some(Action::SayHello);
-                }
-            });
-        });
-        action
     }
 
     /// The one modal: a field and two buttons.
@@ -265,6 +242,37 @@ impl BlankWindow {
     }
 }
 
+/// The page: a card choosing the theme, and one with a button for the dialog and one for a notice.
+fn page_of_cards(ui: &mut egui::Ui, page: Rect, themes: &[Theme], chosen: usize) -> Option<Action> {
+    let mut action = None;
+    let mut column =
+        settings_kit::Column::new(page.left(), page.right().min(page.left() + 640.0), page.top());
+    settings_kit::card(
+        ui,
+        &mut column,
+        "Theme",
+        Some("The three themes the shell carries."),
+        |card| {
+            let names: Vec<&str> = themes.iter().map(|theme| theme.name.as_str()).collect();
+            let picked = card.row("In use", None, |row| {
+                row.segmented("Theme", &names, Some(chosen), 90.0, false)
+            });
+            action = picked.map(Action::Choose);
+        },
+    );
+    settings_kit::card(ui, &mut column, "Window", None, |card| {
+        card.row("Try", None, |row| {
+            if row.button("Open the dialog") {
+                action = Some(Action::OpenTheDialog);
+            }
+            if row.ghost("Say hello") {
+                action = Some(Action::SayHello);
+            }
+        });
+    });
+    action
+}
+
 /// The action of the first menu entry whose shortcut was pressed on this frame.
 fn action_for_the_keys(ctx: &egui::Context, menus: &[Menu<Action>]) -> Option<Action> {
     ctx.input(|input| {
@@ -304,7 +312,14 @@ impl eframe::App for BlankWindow {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        // What a frame asks of the real window: its transparency, the keyboard, and the edges Windows resizes.
+        self.settle(ui, frame);
+        BlankWindow::ui(self, ui);
+    }
+}
+
+impl BlankWindow {
+    /// What a frame asks of the real window: its transparency, the keyboard, and the edges Windows resizes.
+    pub fn settle(&mut self, ui: &egui::Ui, frame: &eframe::Frame) {
         #[cfg(windows)]
         unluminous_shell::services::windows_transparency::keep_transparent(frame);
         let focused = ui.ctx().input(|input| input.viewport().focused).unwrap_or(false);
@@ -314,7 +329,6 @@ impl eframe::App for BlankWindow {
         }
         let now = ui.ctx().input(|input| input.time);
         windows_resize::settle(frame, &mut self.unlatch, now);
-        BlankWindow::ui(self, ui);
     }
 }
 

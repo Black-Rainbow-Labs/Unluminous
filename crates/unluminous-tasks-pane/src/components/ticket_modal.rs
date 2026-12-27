@@ -42,14 +42,14 @@
 //! above the comments, shut until somebody opens them, and have no field to add one: they are the plan the agent
 //! writes (`task-2263`). `Chat` is the side panel's own
 //! Agent-Chat pane showing the conversation the agent in the ticket's terminal is having, read from Claude
-//! Code's transcript by `services::agent_tasks::ticket_chat`; what is typed there is typed into the terminal.
+//! Code's transcript by the application; what is typed there is typed into the terminal.
 //! `Terminal` is the terminal itself. A ticket whose agent's transcript cannot be read opens on the terminal.
 //! The round chip beside the close button puts the card of fields away and gives the left column the whole
 //! width.
 //!
 //! ## Every field writes through one function
 //!
-//! The controls down the right are calls to `AgentTasks::edit_field`, so there is one place a column is written.
+//! The controls down the right are calls to `TasksHost::edit_field`, so there is one place a column is written.
 //! `Model` and `Effort` are **absent** for a ticket assigned to a person rather than disabled, which is
 //! Unluminous's rule.
 
@@ -58,12 +58,14 @@ use rux::components::{ChipButton, PillSwitch, Select, SelectLead};
 use rux::icon::{Icon, Mark};
 use rux::text::Style;
 
-use crate::components::controls::TextBoxes;
-use crate::components::modal;
-use crate::services::agent_tasks::model::{Assignee, Priority, Status, Task};
-use crate::services::agent_tasks::ticket_chat::{self, AgentTab};
-use crate::services::agent_tasks::{clock, AgentTasks, Field, TicketKit, EFFORTS};
-use crate::services::plugin_ui::{Look, Request};
+use crate::agents::{self, AgentTab};
+use crate::clock;
+use crate::host::TasksHost;
+use crate::model::{Assignee, Priority, Status, Task};
+use crate::pane::{Field, TasksPane, TicketKit, EFFORTS};
+use unluminous_shell::components::controls::TextBoxes;
+use unluminous_shell::components::modal;
+use unluminous_shell::services::pane::{Look, Request};
 
 /// The id the modal is drawn under, which is what its place and its zoom are kept against.
 pub const MODAL_ID: &str = "agent-tasks-ticket";
@@ -150,7 +152,7 @@ pub struct Outcome {
 }
 
 /// Draw the ticket that is open in the detail, as a modal. Does nothing when none is.
-pub fn show(board: &mut AgentTasks, ctx: &egui::Context, look: &Look<'_>) -> Outcome {
+pub fn show(board: &mut dyn TasksHost, ctx: &egui::Context, look: &Look<'_>) -> Outcome {
     let mut outcome = Outcome::default();
     let Some(task) = board.detail().task.clone() else {
         return outcome;
@@ -244,7 +246,7 @@ pub fn the_next_box(
 
 /// The dialog's surface, its header row, and the two columns under it.
 fn contents(
-    board: &mut AgentTasks,
+    board: &mut dyn TasksHost,
     kit: &mut TicketKit,
     ui: &mut egui::Ui,
     area: Rect,
@@ -254,7 +256,7 @@ fn contents(
 ) -> Outcome {
     let mut outcome = Outcome::default();
     let state = &kit.rux;
-    crate::theme::in_step(state);
+    unluminous_shell::theme::in_step(state);
     let selects = &mut kit.selects;
     let order = &mut kit.tab_order;
     let main_id = ui.id().with("agent-tasks-ticket-rux");
@@ -262,10 +264,15 @@ fn contents(
         ui,
         state,
         main_id,
-        area.expand(crate::components::modal::SHADOW_REACH),
+        area.expand(unluminous_shell::components::modal::SHADOW_REACH),
         |rux| {
             let chat = rux.theme().chat;
-            rux.chrome.surface(area, RADIUS, chat.ground, crate::components::modal::shadow());
+            rux.chrome.surface(
+                area,
+                RADIUS,
+                chat.ground,
+                unluminous_shell::components::modal::shadow(),
+            );
             let mut requests = Vec::new();
             let inner = Rect::from_min_max(
                 Pos2::new(area.min.x + PAD_LEFT, area.min.y + PAD_TOP),
@@ -348,7 +355,7 @@ fn contents(
 /// the keyboard put in it (`task-2263`); any other failure is a notice that goes by itself after three seconds,
 /// because the person is looking at the dialog they pressed the button in.
 fn press_start_work(
-    board: &mut AgentTasks,
+    board: &mut dyn TasksHost,
     ui: &egui::Ui,
     task: &Task,
     requests: &mut Vec<Request>,
@@ -369,7 +376,7 @@ fn press_start_work(
 fn not_started(problem: &str) -> Request {
     Request::Notice {
         text: format!("The agent was not started: {problem}"),
-        kind: crate::components::toast::Kind::Brief,
+        kind: unluminous_shell::components::toast::Kind::Brief,
     }
 }
 
@@ -377,13 +384,13 @@ fn not_started(problem: &str) -> Request {
 pub fn not_created(problem: &str) -> Request {
     Request::Notice {
         text: format!("The ticket was not created: {problem}"),
-        kind: crate::components::toast::Kind::Brief,
+        kind: unluminous_shell::components::toast::Kind::Brief,
     }
 }
 
 /// The key in a carved chip, the title as a field, and the round close button. Answers whether it was closed.
 fn header_row(
-    board: &mut AgentTasks,
+    board: &mut dyn TasksHost,
     rux: &mut rux::Rux<'_>,
     order: &mut Vec<egui::Id>,
     area: Rect,
@@ -437,7 +444,7 @@ fn header_row(
         Pos2::new(fold.min.x - 16.0, area.max.y),
     );
     let id = rux.ui.id().with("agent-tasks-ticket-title");
-    let text = crate::components::controls::field_takes_the_whole_rectangle_at(
+    let text = unluminous_shell::components::controls::field_takes_the_whole_rectangle_at(
         rux.ui,
         field,
         0.0,
@@ -450,7 +457,7 @@ fn header_row(
     let response = child.text_box(
         egui::TextEdit::singleline(&mut title)
             .id(id)
-            .hint_text(crate::components::controls::placeholder(
+            .hint_text(unluminous_shell::components::controls::placeholder(
                 "Task title",
                 &font,
                 theme.ink.i400,
@@ -497,7 +504,7 @@ fn title_is_missing(rux: &mut rux::Rux<'_>, field: Rect) {
         egui::Stroke::new(1.5, red),
         egui::StrokeKind::Outside,
     );
-    let said = crate::services::agent_tasks::TITLE_MISSING;
+    let said = crate::pane::TITLE_MISSING;
     let galley = rux.text(Style::sans(11.5), said, red);
     let at = Pos2::new(ring.min.x + 12.0, ring.max.y + 4.0);
     let size = galley.size();
@@ -541,7 +548,13 @@ struct Budget {
 
 /// Share the column's height out, taking the shortfall from the terminal, then the description down to three
 /// lines, then the comments, and the todos last, because the todos are the plan an agent is working through.
-fn budget(board: &AgentTasks, _rux: &rux::Rux<'_>, area: Rect, task: &Task, new: bool) -> Budget {
+fn budget(
+    board: &dyn TasksHost,
+    _rux: &rux::Rux<'_>,
+    area: Rect,
+    task: &Task,
+    new: bool,
+) -> Budget {
     let room = area.height();
     let composer = super::detail::composer_room(board) + DESCRIPTION_GRIP;
     // A new ticket draws its todos and comments only when they fit under a description of its least height
@@ -563,26 +576,32 @@ fn budget(board: &AgentTasks, _rux: &rux::Rux<'_>, area: Rect, task: &Task, new:
         false => (0.0, 0.0),
     };
     let chatting = board.agent_tab_for(task) == AgentTab::Chat && board.has_a_chat_for(task.id);
-    let live = board.terminal_for(task.id).is_some() || chatting;
+    let live = board.has_a_terminal_for(task.id) || chatting;
     let terminal_open = !board.terminal_shut;
     let (share, smallest, largest) = match chatting {
         true => (CHAT_SHARE, CHAT_SMALLEST, CHAT_LARGEST),
         false => (TERMINAL_SHARE, TERMINAL_SMALLEST, TERMINAL_LARGEST),
     };
-    let (terminal_want, terminal_least) = match (new, live, terminal_open) {
-        (true, _, _) | (false, _, false) => (0.0, 0.0),
-        (false, true, true) => (
-            board
-                .terminal_height
-                .map(|height| height.max(TERMINAL_LEAST))
-                .unwrap_or_else(|| (room * share).clamp(smallest, largest)),
-            match chatting {
-                true => CHAT_LEAST.min(board.terminal_height.unwrap_or(CHAT_LEAST)),
-                false => TERMINAL_LEAST,
-            },
-        ),
-        (false, false, true) => (TERMINAL_EMPTY, TERMINAL_EMPTY),
+    // An application with no chat and no terminal to show has no agent section, so nothing is kept for it.
+    let sections = match board.shows_the_agent() {
+        true => 4.0,
+        false => 3.0,
     };
+    let (terminal_want, terminal_least) =
+        match (new || !board.shows_the_agent(), live, terminal_open) {
+            (true, _, _) | (false, _, false) => (0.0, 0.0),
+            (false, true, true) => (
+                board
+                    .terminal_height
+                    .map(|height| height.max(TERMINAL_LEAST))
+                    .unwrap_or_else(|| (room * share).clamp(smallest, largest)),
+                match chatting {
+                    true => CHAT_LEAST.min(board.terminal_height.unwrap_or(CHAT_LEAST)),
+                    false => TERMINAL_LEAST,
+                },
+            ),
+            (false, false, true) => (TERMINAL_EMPTY, TERMINAL_EMPTY),
+        };
     let (comment_want, comment_least) = match !rest || board.comments_shut {
         true => (0.0, 0.0),
         false => {
@@ -604,7 +623,7 @@ fn budget(board: &AgentTasks, _rux: &rux::Rux<'_>, area: Rect, task: &Task, new:
     let headings = match (new, rest) {
         (true, false) => LABEL + LABEL_GAP,
         (true, true) => LABEL + LABEL_GAP + (TODO_HEAD + LABEL_GAP) * 2.0 + SECTION_GAP * 2.0 + 2.0,
-        (false, _) => (TODO_HEAD + LABEL_GAP) * 4.0 + SECTION_GAP * 3.0 + 2.0,
+        (false, _) => (TODO_HEAD + LABEL_GAP) * sections + SECTION_GAP * (sections - 1.0) + 2.0,
     };
     let description_shut = board.description_shut && !new;
     let description_least = match (description_shut, board.description_height) {
@@ -740,7 +759,7 @@ fn budget(board: &AgentTasks, _rux: &rux::Rux<'_>, area: Rect, task: &Task, new:
 
 /// How tall the description's well has to be to show all of its words without scrolling: the words laid out at
 /// the width the well gives them, and the well's own padding above and below.
-fn description_fits(rux: &rux::Rux<'_>, board: &AgentTasks, width: f32) -> f32 {
+fn description_fits(rux: &rux::Rux<'_>, board: &dyn TasksHost, width: f32) -> f32 {
     let text = board.description_text();
     let wrap = (width - 18.0 - 32.0).max(1.0);
     let font = egui::FontId::proportional(BODY);
@@ -805,9 +824,9 @@ const MIC: f32 = 24.0;
 fn description_microphone(
     rux: &mut rux::Rux<'_>,
     mic: Rect,
-    voice: &crate::services::plugin_ui::VoiceView,
+    voice: &unluminous_shell::services::pane::VoiceView,
 ) -> bool {
-    use crate::components::controls::WithHint;
+    use unluminous_shell::components::controls::WithHint;
     let chat = rux.theme().chat;
     let ink = rux.theme().ink;
     let response =
@@ -839,12 +858,12 @@ fn description_microphone(
     if hovered {
         rux.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    crate::theme::icon::scaled(
+    unluminous_shell::theme::icon::scaled(
         rux.painter(),
         mic.center(),
         tint,
         0.9,
-        crate::theme::icon::microphone,
+        unluminous_shell::theme::icon::microphone,
     );
     let hint = match (&voice.refused, voice.dictating) {
         (Some(why), _) => format!("The microphone cannot be used: {why}"),
@@ -865,7 +884,7 @@ fn description_microphone(
 
 /// The description, the todos, the terminal and the comments.
 fn main_column(
-    board: &mut AgentTasks,
+    board: &mut dyn TasksHost,
     rux: &mut rux::Rux<'_>,
     order: &mut Vec<egui::Id>,
     area: Rect,
@@ -912,7 +931,7 @@ fn main_column(
             Vec2::splat(MIC),
         );
         if description_microphone(rux, mic, &board.voice) {
-            requests.push(AgentTasks::dictation_request(!board.voice.dictating));
+            requests.push(TasksPane::dictation_request(!board.voice.dictating));
         }
     }
     // The two view buttons, on the heading's own row and right aligned, which is where a section's controls go.
@@ -972,9 +991,9 @@ fn main_column(
     // ticket's are: `+ Add Task` made the row before anything was typed, so both can be written while the ticket
     // is being made (`task-2302`: *"sometimes when I create a new task in agent tasks, only the description is
     // shown, and not the todos and comments"*).
-    if !new {
+    if !new && board.shows_the_agent() {
         let tab = board.agent_tab_for(task);
-        let live = board.terminal_for(task.id).is_some();
+        let live = board.has_a_terminal_for(task.id);
         let attached = board.agent_is_running(task.id);
         let title = match attached {
             true => format!("Agent \u{b7} live \u{b7} {}", task.key),
@@ -1010,7 +1029,7 @@ fn main_column(
         // The two tabs, at the right hand end of the heading row, which is where a section's controls go.
         // An ACP ticket has no terminal, so it has only its Chat and no tabs to choose between (`task-3297`).
         // An Umbra ticket on agent-tasks-service's board runs in the service's terminal, so it has both (`task-3311`).
-        let (chosen, tabs_left) = match board.is_an_acp_chat(task) {
+        let (chosen, tabs_left) = match board.is_a_chat_only(task) {
             true => (None, area.max.x),
             false => agent_tabs(rux, Pos2::new(area.max.x, disc.center().y), tab),
         };
@@ -1020,10 +1039,7 @@ fn main_column(
         let tab = board.agent_tab_for(task);
         // `To Side Pane`, before the tabs while the Chat tab shows a conversation (`task-2269`): the same agent and the
         // same conversation in the Agent-Chat side pane, with the modal closed so the files can be seen beside it.
-        if tab == AgentTab::Chat
-            && (board.ticket_chat.is_some() || board.acp_for(task.id).is_some())
-            && !board.runs_on_the_services_umbra(task)
-        {
+        if tab == AgentTab::Chat && board.can_go_to_the_side_pane(task) {
             let pill = rux::components::PillButton::new(TO_SIDE_PANE).mark(Icon::ArrowRight);
             let width = pill.measure(rux).x;
             let at = Rect::from_center_size(
@@ -1033,7 +1049,7 @@ fn main_column(
             let words_end = disc.max.x + 10.0 + rux.measure(style, &title).x;
             if at.left() > words_end + 8.0 && pill.show(rux, at).clicked() {
                 let key = task.key.clone();
-                match board.to_the_side_pane(&key) {
+                match board.send_to_the_side_pane(&key) {
                     Ok(said) => requests.push(Request::Message(said.message)),
                     Err(problem) => requests.push(Request::Message(problem)),
                 }
@@ -1049,24 +1065,21 @@ fn main_column(
             );
             rux.chrome.surface(at, 20.0, chat.well, chat.carved_sm());
             match (tab, live, chatting) {
-                (AgentTab::Chat, _, true) => requests.extend(agent_chat(board, rux, look, at)),
+                (AgentTab::Chat, _, true) => requests.extend(board.draw_the_chat(rux, look, at)),
                 (AgentTab::Chat, _, false) if task.session_id.is_some() => {
                     let agent = board.agent_of(task);
-                    let said = match ticket_chat::chat_is_readable(agent) {
+                    let said = match agents::chat_is_readable(agent) {
                     true => format!(
                         "{} names no folder that is there, so its agent's conversation cannot be found. Its                          work is in the Terminal tab.",
                         task.key
                     ),
-                    false => ticket_chat::why_the_chat_is_empty(agent),
+                    false => agents::why_the_chat_is_empty(agent),
                 };
                     note_in_a_well(rux, at, &said);
                 }
                 (AgentTab::Terminal, true, _) => {
                     let grid = at.shrink2(Vec2::new(10.0, 10.0));
-                    let focused = board.terminal_focused;
-                    requests.extend(super::detail::terminal(
-                        board, rux.ui, look, grid, task.id, focused,
-                    ));
+                    requests.extend(board.draw_the_terminal(rux.ui, look, grid, task.id));
                 }
                 _ => requests.extend(no_terminal(board, rux, at, task)),
             }
@@ -1241,51 +1254,17 @@ fn agent_tabs(rux: &mut rux::Rux<'_>, right: Pos2, chosen: AgentTab) -> (Option<
     (picked, track.left())
 }
 
-/// The ticket's conversation in the Agent-Chat pane, inside the section's well (`task-2261`).
-///
-/// The side panel's own drawing, `components::agent_chat::pane`, handed the chat that reads the ticket's
-/// transcript. It is taken off the board for the length of the drawing because the pane needs it mutably.
-fn agent_chat(
-    board: &mut AgentTasks,
-    rux: &mut rux::Rux<'_>,
-    look: &Look<'_>,
-    at: Rect,
-) -> Vec<Request> {
-    let inside = at.shrink2(Vec2::new(2.0, 4.0));
-    // **An ACP ticket's chat is the board's own** (`task-3297`): a real conversation with its agent, so what is
-    // typed into it is a turn and Stop stops the turn.
-    if let Some(task_id) = board.detail().task.as_ref().map(|task| task.id) {
-        if let Some(one) = board.acp_for_mut(task_id) {
-            let mut child = rux.ui.new_child(
-                egui::UiBuilder::new().max_rect(inside).id_salt(("agent-tasks-acp-chat", task_id)),
-            );
-            child.set_clip_rect(inside.intersect(rux.ui.clip_rect()));
-            return crate::components::agent_chat::pane(&mut one.chat, &mut child, look);
-        }
-    }
-    let Some(mut chat) = board.ticket_chat.take() else {
-        return Vec::new();
-    };
-    let mut child = rux.ui.new_child(
-        egui::UiBuilder::new().max_rect(inside).id_salt(("agent-tasks-ticket-chat", chat.task_id)),
-    );
-    child.set_clip_rect(inside.intersect(rux.ui.clip_rect()));
-    let requests = crate::components::agent_chat::pane(&mut chat.chat, &mut child, look);
-    board.ticket_chat = Some(chat);
-    requests
-}
-
 /// A raised card along the bottom of the Chat tab: the question the agent's terminal is waiting on, and a pill
 /// button for each option, the last of them filled in the action's gradient. Pressing one types the arrow keys and
 /// Enter that choose it, through the same `choice` command an agent uses.
 ///
 /// Drawn in a `rux` layer of its own, opened after the chat, so it sits over the conversation rather than under it.
 fn choice_card(
-    board: &mut AgentTasks,
+    board: &mut dyn TasksHost,
     rux: &mut rux::Rux<'_>,
     at: Rect,
     task: &Task,
-    choice: &crate::services::agent_tasks::screen_choice::Choice,
+    choice: &crate::screen_choice::Choice,
 ) -> Vec<Request> {
     let state = rux.state;
     // The buttons' row is the card's width less its padding. A label wider than that is shortened, and the
@@ -1465,7 +1444,7 @@ fn todo_track(rux: &mut rux::Rux<'_>, track: Rect, task: &Task) {
 /// The strip that says a ticket has no terminal, with `Resume session` when there is a conversation to hand
 /// back.
 fn no_terminal(
-    board: &mut AgentTasks,
+    board: &mut dyn TasksHost,
     rux: &mut rux::Rux<'_>,
     at: Rect,
     task: &Task,
@@ -1476,8 +1455,7 @@ fn no_terminal(
         Rect::from_center_size(Pos2::new(at.min.x + 14.0 + 17.0, at.center().y), Vec2::splat(34.0));
     rux::components::chip_disc(rux, disc);
     terminal_mark(rux, disc.center(), theme.ink.i400);
-    let resumable =
-        crate::services::agent_tasks::agent::can_resume(task.assignee, task.session_id.as_deref());
+    let resumable = crate::agents::can_resume(task.assignee, task.session_id.as_deref());
     let mut right = at.max.x - 14.0;
     if resumable {
         let button = rux::components::PillButton::new("Resume session");
@@ -1622,7 +1600,7 @@ fn section_grip(
 /// in a dialog dragged towards its smallest it cannot be made to fit, and the date and `Delete task`
 /// are under the priority, past the design's own fields.
 fn fields(
-    board: &mut AgentTasks,
+    board: &mut dyn TasksHost,
     rux: &mut rux::Rux<'_>,
     selects: &mut std::collections::HashMap<&'static str, rux::components::SelectState>,
     area: Rect,
@@ -1719,7 +1697,7 @@ fn action_pill(
 /// The fields themselves, answering where the last of them ended.
 #[allow(clippy::too_many_lines, clippy::too_many_arguments)]
 fn field_column(
-    board: &mut AgentTasks,
+    board: &mut dyn TasksHost,
     rux: &mut rux::Rux<'_>,
     selects: &mut std::collections::HashMap<&'static str, rux::components::SelectState>,
     area: Rect,
@@ -1741,11 +1719,7 @@ fn field_column(
         let (label, command, icon) = match () {
             _ if attached => ("Stop", "stop", Icon::Pause),
             _ if task.session_id.is_none() => ("Start Work", "start", Icon::Play),
-            _ if crate::services::agent_tasks::agent::can_resume(
-                task.assignee,
-                task.session_id.as_deref(),
-            ) =>
-            {
+            _ if crate::agents::can_resume(task.assignee, task.session_id.as_deref()) => {
                 ("Resume session", "resume", Icon::Play)
             }
             // **`Start Work again`, not `Resume session`.** Codex and OpenCode name their own sessions, and a
@@ -1769,8 +1743,7 @@ fn field_column(
     // The statuses the Statuses view offers, with this board's names for them (`task-3135`). The ticket's own
     // status is always among them, so a ticket in a lane nobody offers still shows where it is.
     let options: Vec<(String, String)> = board
-        .configuration()
-        .statuses
+        .statuses()
         .offered(task.status)
         .into_iter()
         .map(|status| (status.name().to_owned(), board.status_name(status)))
@@ -1798,7 +1771,7 @@ fn field_column(
     // **The endpoints that run an agent, then a person** (`task-2247`): what a ticket is given to is one of
     // the endpoints in `Settings -> AI Configuration`, by name. A ticket that names one no longer there keeps it
     // in the list, so opening a ticket cannot quietly change who it belongs to.
-    let said = crate::services::agent_tasks::AgentTasks::assignee_said(task);
+    let said = TasksPane::assignee_said(task);
     let mut names = board.assignee_choices();
     if !names.contains(&said) {
         names.insert(0, said.clone());
@@ -1807,7 +1780,7 @@ fn field_column(
         names.into_iter().map(|name| (name.clone(), name)).collect();
     let who = match task.assignee {
         Assignee::Human => SelectLead::Mark(Icon::User, theme.ink.i400),
-        _ => SelectLead::Mark(Icon::Spark, crate::theme::color::agent()),
+        _ => SelectLead::Mark(Icon::Spark, unluminous_shell::theme::color::agent()),
     };
     if let Some(chosen) = choice(
         rux, selects, &mut pen, area.min.x, width, "Assignee", who, &options, &said, None, gap,
@@ -1821,7 +1794,7 @@ fn field_column(
         // identifier had to be typed from memory. `models_for` keeps whatever the row already names in the list.
         let model = task.model.clone().unwrap_or_default();
         let models: Vec<(String, String)> =
-            crate::services::agent_tasks::agent::models_for(task.assignee, task.model.as_deref())
+            crate::agents::models_for(task.assignee, task.model.as_deref())
                 .into_iter()
                 .map(|name| (name.clone(), name))
                 .collect();
@@ -1880,8 +1853,11 @@ fn field_column(
     // **And any other folder at all** (`task-2270`), last, through the window's folder picker. The row's value is
     // not a path, so it can never be written to the ticket as one. The service starts an agent only in one of its own
     // projects, so its board has no such row.
-    if board.service_board().is_none() {
-        projects.push((OTHER_FOLDER.to_owned(), crate::services::folder_choice::OTHER.to_owned()));
+    if board.offers_other_folders() {
+        projects.push((
+            OTHER_FOLDER.to_owned(),
+            unluminous_shell::services::folder_choice::OTHER.to_owned(),
+        ));
     }
     let no_project = board.no_project_words();
     if let Some(chosen) = choice(
@@ -1899,7 +1875,7 @@ fn field_column(
     ) {
         match chosen == OTHER_FOLDER {
             true => requests.push(Request::PickFolder {
-                id: format!("{}{}", crate::services::agent_tasks::PICK_FOLDER, task.id),
+                id: format!("{}{}", crate::pane::PICK_FOLDER, task.id),
                 title: format!("The folder {}'s agent starts in", task.key),
                 start: task.project.as_ref().map(std::path::PathBuf::from),
             }),
@@ -2016,7 +1992,7 @@ fn priority_name(priority: Priority) -> &'static str {
 }
 
 /// A field's caption, `font-size: 11px` in the quiet ink, answering where the control under it goes.
-pub(super) fn caption(rux: &mut rux::Rux<'_>, pen: f32, left: f32, name: &str) -> f32 {
+pub fn caption(rux: &mut rux::Rux<'_>, pen: f32, left: f32, name: &str) -> f32 {
     let theme = rux.theme();
     let galley = rux.text(Style::sans(11.0), name, theme.ink.i400);
     let tall = galley.size().y;
@@ -2030,7 +2006,7 @@ pub(super) fn caption(rux: &mut rux::Rux<'_>, pen: f32, left: f32, name: &str) -
 /// pairs: the value written to the row and the words a person reads. `empty` is what the list calls holding
 /// nothing, for a field that may, and it is the first row; `None` means the field is required.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn choice(
+pub fn choice(
     rux: &mut rux::Rux<'_>,
     selects: &mut std::collections::HashMap<&'static str, rux::components::SelectState>,
     pen: &mut f32,
@@ -2073,7 +2049,7 @@ pub(super) fn choice(
 /// plugin's own board runs every agent on this computer.
 /// @param board - the board the ticket is on
 /// @param task - the ticket
-fn offers_a_machine(board: &AgentTasks, task: &Task) -> bool {
+fn offers_a_machine(board: &dyn TasksHost, task: &Task) -> bool {
     board.service_board().is_some() && task.assignee == Assignee::Claude
 }
 
@@ -2090,7 +2066,7 @@ fn offers_a_machine(board: &AgentTasks, task: &Task) -> bool {
 /// @param gap - the space between fields
 #[allow(clippy::too_many_arguments)]
 fn machine_choice(
-    board: &mut AgentTasks,
+    board: &mut dyn TasksHost,
     rux: &mut rux::Rux<'_>,
     selects: &mut std::collections::HashMap<&'static str, rux::components::SelectState>,
     requests: &mut Vec<Request>,
@@ -2125,7 +2101,7 @@ fn machine_choice(
 const OTHER_FOLDER: &str = "\u{1}other-folder";
 
 /// Write one field, and report what could not be written.
-fn write(board: &mut AgentTasks, task: &Task, field: Field) -> Vec<Request> {
+fn write(board: &mut dyn TasksHost, task: &Task, field: Field) -> Vec<Request> {
     match board.edit_field(task.id, field) {
         Ok(()) => Vec::new(),
         Err(problem) => vec![Request::Message(problem)],
@@ -2135,8 +2111,8 @@ fn write(board: &mut AgentTasks, task: &Task, field: Field) -> Vec<Request> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::text_renderer::TextRenderer;
-    use crate::settings::Settings;
+    use unluminous_shell::services::pane::LookValues;
+    use unluminous_shell::services::text_renderer::TextRenderer;
 
     /// A `Context` answers `content_rect()` from the size a pass began with — `begin_pass` is what
     /// reads it, and it is the only thing this needs; no `Ui` is ever built.
@@ -2156,7 +2132,7 @@ mod tests {
     #[test]
     fn a_ticket_fills_the_window_less_its_margin() {
         let renderer = TextRenderer::new();
-        let look = Look::of(&Settings::new(), &renderer);
+        let look = Look::of(&LookValues::default(), &renderer);
         let (width, height) = size(&a_context(2560.0, 1440.0), &look);
         assert!((width - 2560.0 * 0.94).abs() < 0.01, "{width}");
         assert!((height - 1440.0 * 0.94).abs() < 0.01, "{height}");
@@ -2167,7 +2143,7 @@ mod tests {
         // `modal::fit` clamps anything larger than the window, so a modal that asked for more than a
         // small window has would simply be shrunk back down there — the floor costs nothing to keep.
         let renderer = TextRenderer::new();
-        let look = Look::of(&Settings::new(), &renderer);
+        let look = Look::of(&LookValues::default(), &renderer);
         let context = a_context(500.0, 400.0);
         let (width, height) = size(&context, &look);
         assert!(width <= 500.0, "{width} should not exceed the window's own width");
@@ -2194,7 +2170,7 @@ mod tests {
     #[test]
     fn the_dialog_is_set_in_one_size_whatever_the_editor_is_set_to() {
         let renderer = TextRenderer::new();
-        let mut settings = Settings::new();
+        let mut settings = LookValues::default();
         settings.font_size = 32.0;
         let look = Look::of(&settings, &renderer).at_a_fixed_size(BODY);
         assert_eq!(look.font_size, BODY);

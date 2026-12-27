@@ -38,37 +38,38 @@
 use egui::{CornerRadius, Pos2, Rect, Sense, Stroke, Vec2};
 
 use super::{clipped_in, darken, lighten, text, PAD};
-use crate::components::controls;
-use crate::components::controls::TextBoxes;
-use crate::services::agent_tasks::model::{Priority, Sprint, SprintStatus, Status, Task};
-use crate::services::agent_tasks::{AgentTasks, Group, View, SWATCHES};
-use crate::services::plugin_ui::{Look, Request};
-use crate::theme::crisp::CrispPainter;
-use crate::theme::icon;
+use crate::host::TasksHost;
+use crate::model::{Priority, Sprint, SprintStatus, Status, Task};
+use crate::pane::{Group, View, SWATCHES};
+use unluminous_shell::components::controls;
+use unluminous_shell::components::controls::TextBoxes;
+use unluminous_shell::services::pane::{Look, Request};
+use unluminous_shell::theme::crisp::CrispPainter;
+use unluminous_shell::theme::icon;
 
 /// What a listing draws its surfaces with: the board's `rux` decoration, in the Agent-Tasks design's values.
 ///
 /// `task-2241`. The board's lanes and cards are `rux::components::board`; a listing is the same board seen as a
 /// list, so a group is a well carved into the page as a lane is, a row is a chip raised out of it, an epic is a
 /// card, and a field is a small carved well. One value handed down rather than four recipes repeated.
-pub(super) struct Deco<'a> {
-    pub(super) chrome: &'a rux::Chrome,
-    pub(super) chat: rux::theme::Chat,
+pub struct Deco<'a> {
+    pub chrome: &'a rux::Chrome,
+    pub chat: rux::theme::Chat,
 }
 
 impl Deco<'_> {
     /// A well carved into the page: `--in`.
-    pub(super) fn well(&self, rect: Rect, radius: f32) {
+    pub fn well(&self, rect: Rect, radius: f32) {
         self.chrome.surface(rect, radius, self.chat.well, self.chat.carved());
     }
 
     /// A small well for a field: `--in-sm`.
-    pub(super) fn field(&self, rect: Rect, radius: f32) {
+    pub fn field(&self, rect: Rect, radius: f32) {
         self.chrome.surface(rect, radius, self.chat.well, self.chat.carved_sm());
     }
 
     /// A card extruded from the page: `--card` with `--out`.
-    pub(super) fn card(&self, rect: Rect, radius: f32) {
+    pub fn card(&self, rect: Rect, radius: f32) {
         self.chrome.surface(
             rect,
             radius,
@@ -78,7 +79,7 @@ impl Deco<'_> {
     }
 
     /// A chip, flatter than a card: `--chip` with the board's `--out-sm`.
-    pub(super) fn chip(&self, rect: Rect, radius: f32) {
+    pub fn chip(&self, rect: Rect, radius: f32) {
         self.chrome.surface(
             rect,
             radius,
@@ -88,7 +89,7 @@ impl Deco<'_> {
     }
 
     /// A surface of a colour the data chose, lit along its diagonal, raised as a chip.
-    pub(super) fn coloured(&self, rect: Rect, radius: f32, tint: egui::Color32) {
+    pub fn coloured(&self, rect: Rect, radius: f32, tint: egui::Color32) {
         let fill = rux::Fill::Linear {
             from: rect.left_top(),
             to: rect.right_bottom(),
@@ -110,7 +111,7 @@ impl Deco<'_> {
 }
 
 /// The action pill a listing's strip ends in: `Add epic`, in white on the action's gradient.
-pub(super) fn action_pill(
+pub fn action_pill(
     ui: &mut egui::Ui,
     look: &Look<'_>,
     deco: &Deco<'_>,
@@ -124,19 +125,24 @@ pub(super) fn action_pill(
         ui.painter().rect_filled(
             area,
             CornerRadius::same((area.height() / 2.0) as u8),
-            crate::theme::color::hover_wash().gamma_multiply(22.0 / 255.0),
+            unluminous_shell::theme::color::hover_wash().gamma_multiply(22.0 / 255.0),
         );
     }
     let scale = look.scale();
-    let font =
-        egui::FontId::new(13.0 * scale, egui::FontFamily::Name(crate::theme::BOLD_FAMILY.into()));
-    let galley =
-        ui.painter().crisp_layout_no_wrap(label.to_owned(), font, crate::theme::color::on_accent());
+    let font = egui::FontId::new(
+        13.0 * scale,
+        egui::FontFamily::Name(unluminous_shell::theme::BOLD_FAMILY.into()),
+    );
+    let galley = ui.painter().crisp_layout_no_wrap(
+        label.to_owned(),
+        font,
+        unluminous_shell::theme::color::on_accent(),
+    );
     let mark = 14.0 * scale;
     let width = mark + 8.0 * scale + galley.size().x;
     let left = area.center().x - width / 2.0;
     let centre = Pos2::new(left + mark / 2.0, area.center().y);
-    let stroke = Stroke::new(2.0 * scale, crate::theme::color::on_accent());
+    let stroke = Stroke::new(2.0 * scale, unluminous_shell::theme::color::on_accent());
     ui.painter().line_segment(
         [centre - Vec2::new(mark * 0.4, 0.0), centre + Vec2::new(mark * 0.4, 0.0)],
         stroke,
@@ -148,7 +154,7 @@ pub(super) fn action_pill(
     ui.painter().crisp_galley(
         Pos2::new(left + mark + 8.0 * scale, area.center().y - galley.size().y / 2.0),
         galley,
-        crate::theme::color::on_accent(),
+        unluminous_shell::theme::color::on_accent(),
     );
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
@@ -263,7 +269,7 @@ pub struct Pressed {
 }
 
 /// Apply what a listing reported. The one place any of these views changes the board.
-pub fn act(board: &mut AgentTasks, pressed: Pressed) -> Vec<Request> {
+pub fn act(board: &mut dyn TasksHost, pressed: Pressed) -> Vec<Request> {
     let mut requests = Vec::new();
     let mut say = |problem: String| requests.push(Request::Message(problem));
     // The drag first, because it is the one that runs every frame while a row is in the air and the rest
@@ -381,7 +387,7 @@ pub fn act(board: &mut AgentTasks, pressed: Pressed) -> Vec<Request> {
 /// One function for both, because they are one layout with two differences — what can be done to a group,
 /// and whether its rows can be carried — and two copies would be two things to keep in step.
 pub fn groups(
-    board: &mut AgentTasks,
+    board: &mut dyn TasksHost,
     state: &rux::RuxState,
     ui: &mut egui::Ui,
     look: &Look<'_>,
@@ -398,7 +404,7 @@ pub fn groups(
 
 #[allow(clippy::too_many_arguments)]
 fn groups_in(
-    board: &mut AgentTasks,
+    board: &mut dyn TasksHost,
     ui: &mut egui::Ui,
     look: &Look<'_>,
     deco: &Deco<'_>,
@@ -412,7 +418,7 @@ fn groups_in(
     // few hundred rows of small values, rebuilt only when the board changes.
     let groups: Vec<Group> = board.groups().to_vec();
     let epics = board.board().epics.clone();
-    let statuses = board.configuration().statuses.clone();
+    let statuses = board.statuses().clone();
     if groups.is_empty()
         || groups.iter().all(|group| group.tasks.is_empty() && group.sprint.is_none())
     {
@@ -517,7 +523,7 @@ fn groups_in(
 }
 
 /// How tall one group is: its heading, and its rows unless it is folded shut.
-fn group_height(board: &AgentTasks, group: &Group, look: &Look<'_>, finished: bool) -> f32 {
+fn group_height(board: &dyn TasksHost, group: &Group, look: &Look<'_>, finished: bool) -> f32 {
     let scale = look.scale();
     let head = group_head(look) + GROUP_PAD * scale;
     if finished && group.id().is_some_and(|id| board.is_collapsed(id)) {
@@ -532,9 +538,9 @@ fn group_height(board: &AgentTasks, group: &Group, look: &Look<'_>, finished: bo
 struct GroupLook<'a> {
     /// The epics, so a row can name and colour its own: a `Task` carries an `epic_id` and nothing else, and
     /// the board is what turns one into a name — which is the rule a card on the board already follows.
-    epics: &'a [crate::services::agent_tasks::model::Epic],
+    epics: &'a [crate::model::Epic],
     /// What this board calls each status (`task-3135`), so a row's lane chip says the lane's own name.
-    statuses: &'a crate::services::agent_tasks::statuses::Statuses,
+    statuses: &'a crate::statuses::Statuses,
     finished: bool,
     folded: bool,
     landing: bool,
@@ -656,7 +662,7 @@ fn group_heading(
         group.name().to_owned(),
         egui::FontId::new(
             look.font_size + 1.0,
-            egui::FontFamily::Name(crate::theme::BOLD_FAMILY.into()),
+            egui::FontFamily::Name(unluminous_shell::theme::BOLD_FAMILY.into()),
         ),
         look.palette.text_strong,
     );
@@ -675,7 +681,7 @@ fn group_heading(
             group.name(),
             egui::FontId::new(
                 look.font_size + 1.0,
-                egui::FontFamily::Name(crate::theme::BOLD_FAMILY.into()),
+                egui::FontFamily::Name(unluminous_shell::theme::BOLD_FAMILY.into()),
             ),
             look.palette.text_strong,
             widest,
@@ -800,7 +806,7 @@ fn quiet_button(
 /// test and an agent find a control by. Three sprints each drawing a button that says `Complete` are three
 /// controls called the same thing, so what is *written* on the button stays short and what it is *called*
 /// carries the thing it is about.
-pub(super) fn quiet_button_named(
+pub fn quiet_button_named(
     ui: &mut egui::Ui,
     look: &Look<'_>,
     right: f32,
@@ -811,7 +817,7 @@ pub(super) fn quiet_button_named(
 ) -> (f32, bool) {
     let scale = look.scale();
     let tint = match danger {
-        true => crate::theme::color::close(),
+        true => unluminous_shell::theme::color::close(),
         false => look.palette.text_control,
     };
     let galley = ui.painter().crisp_layout_no_wrap(
@@ -828,7 +834,7 @@ pub(super) fn quiet_button_named(
         ui.painter().rect_filled(
             area,
             CornerRadius::same((area.height() / 2.0) as u8),
-            crate::theme::color::hover_wash().gamma_multiply(16.0 / 255.0),
+            unluminous_shell::theme::color::hover_wash().gamma_multiply(16.0 / 255.0),
         );
     }
     ui.painter().crisp_galley(
@@ -849,7 +855,7 @@ fn row(
     deco: &Deco<'_>,
     area: Rect,
     task: &Task,
-    epics: &[crate::services::agent_tasks::model::Epic],
+    epics: &[crate::model::Epic],
     lane: &str,
     draggable: bool,
     pressed: &mut Pressed,
@@ -866,13 +872,13 @@ fn row(
         ui.painter().rect_filled(
             area,
             CornerRadius::same(radius as u8),
-            crate::theme::color::hover_wash().gamma_multiply(10.0 / 255.0),
+            unluminous_shell::theme::color::hover_wash().gamma_multiply(10.0 / 255.0),
         );
     }
     // The coloured edge naming the epic, which is `.row-task`'s own `border-left-color` and what a card on
     // the board already draws.
     let epic = task.epic_id.and_then(|id| epics.iter().find(|epic| epic.id == id));
-    if let Some(colour) = epic.and_then(|epic| crate::services::plugins::colour(&epic.color)) {
+    if let Some(colour) = epic.and_then(|epic| unluminous_core::Color::from_hex(&epic.color)) {
         ui.painter().rect_filled(
             Rect::from_min_size(area.min, Vec2::new(EDGE * scale, area.height())),
             CornerRadius { nw: radius as u8, sw: radius as u8, ne: 0, se: 0 },
@@ -899,7 +905,7 @@ fn row(
     if task.priority != Priority::Medium {
         let up = task.priority == Priority::High;
         let tint = match up {
-            true => crate::theme::color::close(),
+            true => unluminous_shell::theme::color::close(),
             false => look.palette.text_faint,
         };
         chevron(&painter, Pos2::new(pen + 4.0 * scale, middle), up, tint, scale);
@@ -984,7 +990,7 @@ fn epic_chip(
     colour: Option<&str>,
 ) -> f32 {
     let tint = colour
-        .and_then(crate::services::plugins::colour)
+        .and_then(unluminous_core::Color::from_hex)
         .map(|found| egui::Color32::from_rgb(found.r, found.g, found.b))
         .unwrap_or(look.palette.text_dim);
     controls::chip(
@@ -1003,7 +1009,7 @@ fn epic_chip(
 fn avatar(painter: &egui::Painter, look: &Look<'_>, at: Pos2, task: &Task) -> f32 {
     let radius = look.font_size * 0.62;
     let ground = match task.assignee {
-        crate::services::agent_tasks::model::Assignee::Human => look.palette.control,
+        crate::model::Assignee::Human => look.palette.control,
         _ => look.palette.agent,
     };
     painter.circle_filled(Pos2::new(at.x - radius, at.y), radius, ground);
@@ -1075,7 +1081,7 @@ fn carried_name(ui: &egui::Ui, look: &Look<'_>, area: Rect, name: &str, at: Pos2
 
 /// The strip above the Backlog view's groups: `+ New sprint`, or the box that names one.
 fn new_sprint_bar(
-    board: &mut AgentTasks,
+    board: &mut dyn TasksHost,
     ui: &mut egui::Ui,
     look: &Look<'_>,
     deco: &Deco<'_>,
@@ -1146,7 +1152,7 @@ fn plain_field(
 ) -> bool {
     deco.field(area, area.height() / 2.0);
     let field_id = ui.id().with(("agent-tasks-listing-field", name));
-    let inner = crate::components::controls::field_takes_the_whole_rectangle_at(
+    let inner = unluminous_shell::components::controls::field_takes_the_whole_rectangle_at(
         ui,
         area,
         14.0,
@@ -1161,7 +1167,7 @@ fn plain_field(
                 egui::TextEdit::singleline(value)
                     .id(field_id)
                     .frame(egui::Frame::NONE)
-                    .hint_text(crate::components::controls::placeholder(
+                    .hint_text(unluminous_shell::components::controls::placeholder(
                         hint,
                         &egui::FontId::proportional(look.less(1.0)),
                         look.palette.text_faint,
@@ -1177,7 +1183,7 @@ fn plain_field(
 
 /// The Epics view: a bar that makes one, and a grid of cards.
 pub fn epics(
-    board: &mut AgentTasks,
+    board: &mut dyn TasksHost,
     state: &rux::RuxState,
     ui: &mut egui::Ui,
     look: &Look<'_>,
@@ -1199,7 +1205,7 @@ pub fn epics(
 }
 
 fn epics_in(
-    board: &mut AgentTasks,
+    board: &mut dyn TasksHost,
     ui: &mut egui::Ui,
     look: &Look<'_>,
     deco: &Deco<'_>,
@@ -1314,7 +1320,7 @@ fn epics_in(
 
 /// The strip above the Epics grid: a name, the seven colours, and `+ Add epic`.
 fn new_epic_bar(
-    board: &mut AgentTasks,
+    board: &mut dyn TasksHost,
     ui: &mut egui::Ui,
     look: &Look<'_>,
     deco: &Deco<'_>,
@@ -1377,7 +1383,7 @@ fn swatch(
     chosen: bool,
     what: &str,
 ) -> bool {
-    let Some(found) = crate::services::plugins::colour(colour) else {
+    let Some(found) = unluminous_core::Color::from_hex(colour) else {
         return false;
     };
     let tint = egui::Color32::from_rgb(found.r, found.g, found.b);
@@ -1395,7 +1401,7 @@ fn swatch(
         ui.painter().circle_filled(
             area.center(),
             radius,
-            crate::theme::color::hover_wash().gamma_multiply(24.0 / 255.0),
+            unluminous_shell::theme::color::hover_wash().gamma_multiply(24.0 / 255.0),
         );
     }
     response.widget_info(|| {
@@ -1413,7 +1419,7 @@ fn swatch(
 /// it, and whether it is being renamed or is the one asked about for deletion.
 struct EpicCard<'a> {
     area: Rect,
-    epic: &'a crate::services::agent_tasks::model::Epic,
+    epic: &'a crate::model::Epic,
     count: i64,
     renaming: bool,
     asked: bool,
@@ -1439,7 +1445,7 @@ fn epic_card(
         Pos2::new(area.min.x + inset, area.min.y + inset),
         Vec2::splat(26.0 * scale),
     );
-    if let Some(found) = crate::services::plugins::colour(&epic.color) {
+    if let Some(found) = unluminous_core::Color::from_hex(&epic.color) {
         let tint = egui::Color32::from_rgb(found.r, found.g, found.b);
         deco.coloured(mark, 8.0 * scale, tint);
     }
@@ -1465,7 +1471,7 @@ fn epic_card(
             &epic.name,
             egui::FontId::new(
                 look.font_size + 1.0,
-                egui::FontFamily::Name(crate::theme::BOLD_FAMILY.into()),
+                egui::FontFamily::Name(unluminous_shell::theme::BOLD_FAMILY.into()),
             ),
             look.palette.text_strong,
             (area.width() - inset * 2.0 - 36.0 * scale - count_said.size().x - 10.0).max(20.0),
@@ -1581,12 +1587,13 @@ fn epic_card(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::agent_tasks::model::{Assignee, Priority, Source, SprintStatus, Task};
-    use crate::services::text_renderer::TextRenderer;
-    use crate::settings::Settings;
+    use crate::host::TasksBoard;
+    use crate::model::{Assignee, Priority, Source, SprintStatus, Task};
+    use unluminous_shell::services::pane::LookValues;
+    use unluminous_shell::services::text_renderer::TextRenderer;
 
     fn a_look(renderer: &TextRenderer) -> Look<'_> {
-        Look::of(&Settings::new(), renderer)
+        Look::of(&LookValues::default(), renderer)
     }
 
     /// A ticket with nothing in it worth naming, for tests that only count rows.
@@ -1633,13 +1640,13 @@ mod tests {
     #[test]
     fn a_row_and_a_group_head_scale_with_the_editor_font() {
         let renderer = TextRenderer::new();
-        let mut settings = Settings::new();
-        settings.font_size = crate::settings::DEFAULT_FONT_SIZE;
+        let mut settings = LookValues::default();
+        settings.font_size = unluminous_shell::zoom::DEFAULT_FONT_SIZE;
         let normal = Look::of(&settings, &renderer);
         assert_eq!(row_height(&normal), ROW_AT_DEFAULT);
         assert_eq!(group_head(&normal), GROUP_HEAD_AT_DEFAULT);
 
-        settings.font_size = crate::settings::DEFAULT_FONT_SIZE * 3.0;
+        settings.font_size = unluminous_shell::zoom::DEFAULT_FONT_SIZE * 3.0;
         let large = Look::of(&settings, &renderer);
         assert_eq!(large.scale(), 3.0);
         assert_eq!(row_height(&large), ROW_AT_DEFAULT * 3.0);
@@ -1676,26 +1683,26 @@ mod tests {
         let empty = Group { sprint: None, tasks: Vec::new() };
         // An empty group still draws one row's worth of height, for its own empty message.
         assert_eq!(
-            group_height(&AgentTasks::new(), &empty, &look, false),
+            group_height(&TasksBoard::new(), &empty, &look, false),
             head + row_height(&look) + GROUP_PAD * scale
         );
 
         let three = Group { sprint: None, tasks: vec![a_task(1), a_task(2), a_task(3)] };
         assert_eq!(
-            group_height(&AgentTasks::new(), &three, &look, false),
+            group_height(&TasksBoard::new(), &three, &look, false),
             head + 3.0 * row_height(&look) + 2.0 * ROW_GAP * scale + GROUP_PAD * scale
         );
 
         // A completed sprint that has been folded shut is its heading and nothing else, whatever it
         // holds — that is the whole point of folding it.
-        let mut board = AgentTasks::new();
+        let mut board = TasksBoard::new();
         let sprint = a_sprint(9, SprintStatus::Completed);
         let full = Group { sprint: Some(sprint.clone()), tasks: vec![a_task(1), a_task(2)] };
         assert!(
             group_height(&board, &full, &look, true) > head,
             "not folded, so its rows still count"
         );
-        board.toggle_collapsed(9);
+        board.pane.toggle_collapsed(9);
         assert_eq!(
             group_height(&board, &full, &look, true),
             head + GROUP_PAD * scale,
