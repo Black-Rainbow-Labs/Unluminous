@@ -6,6 +6,11 @@ Written by `tools/changelog.mjs` from the git history, and rewritten by `tools/r
 `tools/release.sh` on every release, so it cannot fall behind. One line per ticket; the version
 bumps the release script makes are left out, because they are the boundaries rather than the work.
 
+## 1.41.1 — 2026-12-27
+
+- Move the command channel, the parser and the MCP server into unluminous-control (`task-3835`)
+- The lock file names unluminous-control at 1.41.0 (`task-3835`)
+
 ## 1.41.0 — 2026-12-27
 
 - Move the pane types, the vello canvas and four small helpers into unluminous-shell, for the tasks and chat panes (`task-3837`)
