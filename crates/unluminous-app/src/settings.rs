@@ -122,13 +122,10 @@ pub const MAX_FONT_SIZE: f32 = 144.0;
 /// The sizes the terminal font size control offers.
 pub const TERMINAL_FONT_SIZES: &[f32] = &[10.0, 11.0, 12.0, 13.0, 14.0, 16.0, 18.0, 20.0];
 
-/// The point size the window's own text is designed at: egui's body text, and every size the style guide
-/// gives the menus, the rail, the explorer and the status bar.
-///
-/// `appearance.ui.font.size` is read against it. At this size the interface is drawn exactly as the design
-/// has it, and at twice this size every part of the interface is twice as large. See
-/// [`Settings::interface_scale`].
-pub const DESIGN_UI_FONT_SIZE: f32 = 12.5;
+pub use unluminous_shell::zoom::{
+    step_zoom, DEFAULT_ZOOM, DESIGN_UI_FONT_SIZE, MAX_UI_FONT_SIZE, MAX_ZOOM, MIN_UI_FONT_SIZE,
+    MIN_ZOOM, ZOOMS,
+};
 /// The default of `appearance.ui.font.size`.
 ///
 /// `task-2280`: *"The font size is a bit too small and hard to read."* It was the design size, 12.5; a fresh
@@ -140,12 +137,6 @@ pub const DEFAULT_UI_FONT_SIZE: f32 = 14.0;
 /// `task-2280`: *"doesn't go up high enough (stops at 20)."* The list now goes to 32.
 pub const UI_FONT_SIZES: &[f32] =
     &[10.0, 11.0, 12.5, 14.0, 15.0, 16.0, 18.0, 20.0, 22.0, 24.0, 28.0, 32.0];
-/// The smallest and largest the interface may be set to, whether from the dialog or a hand edited file.
-///
-/// Bounded harder than the editor's font, because this one moves the menus, the rail and the status bar:
-/// a window whose furniture is set in six points cannot be used to put it back.
-pub const MIN_UI_FONT_SIZE: f32 = 8.0;
-pub const MAX_UI_FONT_SIZE: f32 = 40.0;
 
 /// The next size up or down the list the Settings window offers.
 ///
@@ -161,24 +152,6 @@ pub fn step_font_size(from: f32, up: bool) -> f32 {
     };
     next.unwrap_or(if up { FONT_SIZES[FONT_SIZES.len() - 1] } else { FONT_SIZES[0] })
 }
-
-/// The zoom levels a pane that has no font size of its own steps through.
-///
-/// `task-1771` asks that **every** pane be zoomable, not only the editing area. Two of them already have
-/// a point size a person chooses — the editor's font and the terminal's — and a zoom there walks that
-/// setting, so there is one number saying how big the text is rather than a setting and a multiplier that
-/// can disagree. The explorer and a pane a plugin contributed have no such setting, so their zoom is a
-/// multiplier over everything they draw, and this is the ladder it walks.
-///
-/// It steps by about a sixth, which is the same feel as [`FONT_SIZES`] does around the default: 16 to 20
-/// is a quarter, 13 to 16 is a fifth. Both ends are far enough out to be useless and are there so that
-/// nobody finds a wheel that stops working — a fifth of normal is unreadable and three times it is a
-/// heading, and one notch always moves.
-pub const ZOOMS: &[f32] = &[0.5, 0.6, 0.7, 0.85, 1.0, 1.15, 1.35, 1.6, 1.9, 2.25, 2.65, 3.0];
-pub const MIN_ZOOM: f32 = 0.5;
-pub const MAX_ZOOM: f32 = 3.0;
-/// What a pane is zoomed to until somebody changes it, and what `Reset Font Size` puts it back to.
-pub const DEFAULT_ZOOM: f32 = 1.0;
 
 /// The next terminal font size up or down the list the Settings window offers for it.
 ///
@@ -196,16 +169,6 @@ pub fn step_terminal_font_size(from: f32, up: bool) -> f32 {
     } else {
         TERMINAL_FONT_SIZES[0]
     })
-}
-
-/// The next zoom up or down [`ZOOMS`], by the rule [`step_font_size`] follows for the font sizes.
-pub fn step_zoom(from: f32, up: bool) -> f32 {
-    let next = if up {
-        ZOOMS.iter().copied().find(|zoom| *zoom > from + 0.001)
-    } else {
-        ZOOMS.iter().rev().copied().find(|zoom| *zoom < from - 0.001)
-    };
-    next.unwrap_or(if up { MAX_ZOOM } else { MIN_ZOOM })
 }
 
 /// Whether the completion popup appears without being asked for.

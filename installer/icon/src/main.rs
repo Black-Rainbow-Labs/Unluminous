@@ -5,7 +5,7 @@
 //! `U` with eight coloured pages turning round its bowl. `mark.rs` draws it, from the design's own numbers.
 //!
 //! **Nothing moves.** Both icons and the title bar's mark are the design's still version, the turn
-//! stopped half way. The title bar's mark is `crates/unluminous-app/icons/logo/logo.png`, the letter on
+//! stopped half way. The title bar's mark is `crates/unluminous-shell/icons/logo/logo.png`, the letter on
 //! nothing, and it is the same picture in a light and a dark theme. An animated version was built on
 //! `task-2258` and taken out at Jason's request, and `task-2271` put this blue `U` back after a black and
 //! white one had replaced it.
@@ -65,7 +65,7 @@ fn main() {
         ICO_SIZES.iter().map(|&size| (size, resample(&windows, MASTER, size))).collect();
     write_ico(&out.join("unluminous.ico"), &windows);
 
-    let logo = out.join("..").join("..").join("crates").join("unluminous-app").join("icons").join("logo");
+    let logo = out.join("..").join("..").join("crates").join("unluminous-shell").join("icons").join("logo");
     fs::create_dir_all(&logo).expect("the logo folder");
     let still = letter_alone(1024, mark::STILL);
     fs::write(logo.join("logo.png"), png(&resample(&still, 1024, 512), 512)).expect("logo.png");

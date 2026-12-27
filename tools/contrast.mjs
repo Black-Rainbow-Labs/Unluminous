@@ -2,7 +2,7 @@
 //
 // `task-1804` §3.4: *"there is no mention of contrast, colour-blindness or WCAG in the 458-line style
 // guide."* This is the missing measurement rather than an opinion about it — the palette is a closed
-// list in `crates/unluminous-app/src/theme/mod.rs`, so the ratios can be computed from the source of
+// list in `crates/unluminous-shell/src/theme/mod.rs`, so the ratios can be computed from the source of
 // truth rather than sampled off a screenshot, and they can be computed again the day a colour moves.
 //
 // ## What the numbers mean
@@ -40,7 +40,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..')
-const source = readFileSync(join(repo, 'crates/unluminous-app/src/theme/mod.rs'), 'utf8')
+const source = readFileSync(join(repo, 'crates/unluminous-shell/src/theme/mod.rs'), 'utf8')
 
 /** Every `name = Color32::from_rgb(r, g, b);` in the palette macro's own list. */
 function palette() {

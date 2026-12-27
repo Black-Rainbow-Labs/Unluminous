@@ -166,9 +166,18 @@ fn collect_cell(
             return;
         }
     }
-    if let Some(sprite) =
-        renderer.sprite_glyph(cell.character, pixels(snapped.width()), pixels(snapped.height()))
-    {
+    let sprite = unluminous_terminal::sprite::is_sprite(cell.character)
+        .then(|| {
+            let (width, height) = (pixels(snapped.width()), pixels(snapped.height()));
+            renderer.sprite_glyph(
+                cell.character,
+                width,
+                height,
+                unluminous_terminal::sprite::coverage,
+            )
+        })
+        .flatten();
+    if let Some(sprite) = sprite {
         quads.tinted.push((snapped, sprite.uv, colour));
         return;
     }

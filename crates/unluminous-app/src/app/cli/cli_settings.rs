@@ -9,6 +9,7 @@
 //! handler itself, only inside `settings get`/`set`/`reset` and `settings list`.
 
 use super::*;
+use crate::theme::CodeColours as _;
 
 /// The channel `--channel` names, `None` when it names none, or the refusal for one that is not a channel.
 fn channel_asked(request: &Request) -> Result<Option<crate::services::update::Channel>, String> {
@@ -1481,7 +1482,7 @@ impl UnluminousApp {
                                 "unsaved": Self::hex_colour(theme.palette.unsaved),
                                 "close": Self::hex_colour(theme.palette.close),
                             }),
-                            "colours_the_tokens": theme.syntax.is_some(),
+                            "colours_the_tokens": theme.syntax().is_some(),
                         })
                     })
                     .collect();
@@ -1507,7 +1508,7 @@ impl UnluminousApp {
                         colours.insert((*role).to_owned(), Value::String(Self::hex_colour(colour)));
                     }
                 }
-                let syntax = theme.syntax.as_ref().map(|scheme| {
+                let syntax = theme.syntax().as_ref().map(|scheme| {
                     let mut named = serde_json::Map::new();
                     for token in unluminous_core::Token::ALL {
                         if let Some(colour) = scheme.colour(token) {
@@ -1537,7 +1538,7 @@ impl UnluminousApp {
                         "{} \u{2014} {} icons, {}",
                         theme.name,
                         theme.icons.name(),
-                        match theme.syntax.is_some() {
+                        match theme.syntax().is_some() {
                             true => "and it colors the tokens",
                             false => "and each language plugin colors its own files",
                         }

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="crates/unluminous-app/icons/logo/logo.png" width="96" alt="The Unluminous mark">
+  <img src="crates/unluminous-shell/icons/logo/logo.png" width="96" alt="The Unluminous mark">
 </p>
 
 <h1 align="center">Unluminous</h1>

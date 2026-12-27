@@ -82,7 +82,7 @@ impl UnluminousApp {
         }
         // Counted on every frame, so a press nothing selectable was drawn under still counts. `task-2374`.
         crate::components::editor_view::presses_in_a_row(ui.ctx());
-        let_a_press_elsewhere_take_the_focus(ui.ctx());
+        unluminous_shell::components::keyboard::let_a_press_elsewhere_take_the_focus(ui.ctx());
         // How full egui's glyph atlas is, in percent. At 80 epaint throws the atlas away and lays every glyph
         // out again in one frame, which is a stall the other phases cannot name. `task-2374`.
         if crate::services::frame_trace::watching() {
@@ -1975,10 +1975,14 @@ impl UnluminousApp {
             return;
         }
         let making = self.background_thumbnails_making.clone();
-        crate::services::backgrounds::thumbnails::make_the_missing_later(folder, move || {
-            making.store(false, Ordering::Release);
-            ctx.request_repaint();
-        });
+        crate::services::backgrounds::thumbnails::make_the_missing_later(
+            folder,
+            crate::services::backgrounds::list_in,
+            move || {
+                making.store(false, Ordering::Release);
+                ctx.request_repaint();
+            },
+        );
     }
 
     /// Make the thumbnails for every background already in the folder, as the released window starts.
@@ -2655,59 +2659,16 @@ impl UnluminousApp {
                 // left is about to move is a window whose size and origin change together, and asking
                 // for the size first draws one frame with the far edge in the wrong place.
                 resize_edges::Gesture::Move { direction, by } => {
-                    self.move_the_windows_own_edge(ui.ctx(), direction, by);
+                    self.edge_drag = Some(resize_edges::move_the_window(
+                        ui.ctx(),
+                        self.edge_drag,
+                        direction,
+                        by,
+                        crate::app::SMALLEST_WINDOW,
+                    ));
                 }
             }
         }
-    }
-
-    /// Move one edge of the window by `by`, for the platform with no window manager drag to hand a
-    /// resize to.
-    ///
-    /// The **position** is the outer rectangle's and the **size** the inner one's, which is the pair the
-    /// `ViewportBuilder` takes back and the pair `note_where_the_window_is` writes down.
-    ///
-    /// **Where egui has reported no position, the size is still changed.** Only a west or a north drag
-    /// needs to know where the window is — those move it as well as resize it — so a window whose
-    /// position is unknown can still be made larger or smaller from its right or bottom edge. Returning
-    /// early on the whole thing instead left every grip dead in a window that had not been told its own
-    /// position yet, which is what `egui_kittest` is and is where this was caught.
-    fn move_the_windows_own_edge(
-        &mut self,
-        ctx: &egui::Context,
-        direction: egui::viewport::ResizeDirection,
-        by: egui::Vec2,
-    ) {
-        // Where the pointer is on the screen, which does not move when the window does. See
-        // `resize_edges::EdgeDrag` for what measuring inside the window cost.
-        let on_screen = crate::services::system_files::pointer_on_screen();
-        let drag = self.edge_drag.unwrap_or_else(|| {
-            let (position, inner) = ctx.input(|input| {
-                let viewport = input.viewport();
-                (
-                    viewport.outer_rect.map(|outer| outer.min),
-                    viewport.inner_rect.map(|inner| inner.size()),
-                )
-            });
-            // The size the window is now. `content_rect` is what the frame was drawn into and is the
-            // honest fallback: it is what `unluminous-cli window size` reports and reads back.
-            let was = inner.unwrap_or_else(|| ctx.content_rect().size());
-            resize_edges::EdgeDrag::begin(position, was, on_screen)
-        });
-        let step = drag.step(direction, by, on_screen, crate::app::SMALLEST_WINDOW);
-        // Position first, for the reason the caller gives. The position is only sent where it was
-        // really known when the drag began: sent from a guessed origin, a west drag would fling the
-        // window to the top left of the screen.
-        if let Some(at) = step.position {
-            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(at));
-        }
-        if let Some(size) = step.size {
-            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
-        }
-        // Drawn again until the button comes up, because the pointer can carry on across the screen
-        // while staying put inside a window that is moving with it, and nothing else would ask.
-        ctx.request_repaint();
-        self.edge_drag = Some(step.drag);
     }
 
     /// What is written down at the end of a frame, and the two things that wait for the second one.
@@ -3072,24 +3033,6 @@ fn footer_words(state: &unluminous_lsp::ServerState) -> String {
         unluminous_lsp::ServerState::Failed(_) => "stopped".to_owned(),
         unluminous_lsp::ServerState::Absent(_) => "not found".to_owned(),
         other => other.describe(),
-    }
-}
-
-/// Make a press anywhere outside a focused text box take the keyboard from it (`task-2374`).
-///
-/// egui's default is to let go of a text box's focus on a *click* elsewhere, and a drag is not a click. So
-/// a person who had typed in the chat's prompt box and then dragged over words in an answer, the preview or
-/// a ticket's comments still had the prompt box holding the keyboard, and `Ctrl`/`Cmd`+`C` copied the
-/// prompt box's empty selection instead of the words just selected: *"I continue having issues selecting
-/// partial text in the UI and being able to use common keyboard shortcuts like cmd + c."* Every program on
-/// the desktop moves the keyboard on the press, and so does this window now. Asked every frame and set only
-/// when it differs, because it is one comparison.
-///
-/// @param ctx - the window's context
-fn let_a_press_elsewhere_take_the_focus(ctx: &egui::Context) {
-    let on = egui::SurrenderFocusOn::Presses;
-    if ctx.options(|options| options.input_options.surrender_focus_on != on) {
-        ctx.options_mut(|options| options.input_options.surrender_focus_on = on);
     }
 }
 

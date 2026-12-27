@@ -88,15 +88,18 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+/// Where Unluminous asks, which is part of what makes it Unluminous rather than another application.
+const URLS: unluminous_shell::product::UpdateUrls =
+    unluminous_shell::product::Product::UNLUMINOUS.updates;
 /// The manifest unluminous.com publishes, which is where the installer a person downloads is. It names
 /// the newest stable version, which is what every Unluminous before `task-2328` reads.
-const SITE: &str = "https://unluminous.com/releases/latest.json";
+const SITE: &str = URLS.latest;
 /// The stable channel's manifest, with the newest ten stable versions in it.
-const STABLE: &str = "https://unluminous.com/releases/stable.json";
+const STABLE: &str = URLS.stable;
 /// The nightly channel's manifest: every release, the newest ten of them listed.
-const NIGHTLY: &str = "https://unluminous.com/releases/nightly.json";
+const NIGHTLY: &str = URLS.nightly;
 /// The public repository, asked when the site does not answer. Never the private one: it is 404.
-const GITHUB: &str = "https://api.github.com/repos/Black-Rainbow-Labs/Unluminous/releases/latest";
+const GITHUB: &str = URLS.github;
 /// Where a stable check asks, in order. The first that answers with a version is the answer.
 /// `latest.json` is second so a site not yet rebuilt with the channel manifests still answers.
 pub const SOURCES: [&str; 3] = [STABLE, SITE, GITHUB];
@@ -150,7 +153,7 @@ impl Channel {
     }
 }
 /// Where a person goes to get one. The Install section of the site, which holds the installer.
-pub const RELEASES_PAGE: &str = "https://unluminous.com/#install";
+pub const RELEASES_PAGE: &str = URLS.page;
 /// GitHub refuses a request with no `user-agent` outright, so it names the program and nothing else.
 const AGENT: &str = "Unluminous";
 /// How long the whole thing is given. It is a background question and a slow answer is no answer.

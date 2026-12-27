@@ -7146,7 +7146,6 @@ dependencies = [
  "ab_glyph",
  "arboard",
  "atrius-index",
- "backtrace",
  "block2 0.6.2",
  "dispatch2",
  "eframe",
@@ -7171,7 +7170,6 @@ dependencies = [
  "objc2-quartz-core 0.3.2",
  "objc2-web-kit",
  "percent-encoding",
- "profiling",
  "qrcode",
  "resvg",
  "rfd",
@@ -7182,7 +7180,6 @@ dependencies = [
  "serde_json",
  "sha2",
  "tasks-client",
- "tracing-core",
  "ttf-parser",
  "tungstenite",
  "unicode-segmentation",
@@ -7195,6 +7192,7 @@ dependencies = [
  "unluminous-jupyter",
  "unluminous-lsp",
  "unluminous-sheet",
+ "unluminous-shell",
  "unluminous-terminal",
  "unluminous-voice",
  "unluminous-word",
@@ -7294,6 +7292,37 @@ dependencies = [
  "roxmltree",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "unluminous-shell"
+version = "1.40.0"
+dependencies = [
+ "ab_glyph",
+ "arboard",
+ "backtrace",
+ "base64 0.22.1",
+ "dispatch2",
+ "eframe",
+ "egui",
+ "egui_kittest",
+ "emf-core",
+ "fontdb 0.24.0",
+ "image",
+ "libc",
+ "memmap2",
+ "naga",
+ "objc2 0.6.4",
+ "objc2-foundation 0.3.2",
+ "profiling",
+ "resvg",
+ "rux",
+ "serde_json",
+ "tracing-core",
+ "unicode-segmentation",
+ "unluminous-core",
+ "vello_cpu",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

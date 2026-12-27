@@ -54,9 +54,9 @@ const MEDIA = /!\[[^\]]*\]\([^)]+\)|<img\s|<video\s|https:\/\/github\.com\/user-
  * to `services/` or to a crate with no window is not on this list, because nobody can photograph it.
  */
 const SEEN = [
-  /^crates\/unluminous-app\/src\/components\//,
-  /^crates\/unluminous-app\/src\/theme\//,
-  /^crates\/unluminous-app\/tests\/snapshots\/.*\.png$/,
+  /^crates\/unluminous-(app|shell)\/src\/components\//,
+  /^crates\/unluminous-(app|shell)\/src\/theme\//,
+  /^crates\/unluminous-(app|shell)\/tests\/snapshots\/.*\.png$/,
   /^installer\/icon\//,
   /^design\//,
 ];

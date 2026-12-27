@@ -1,6 +1,6 @@
 Unluminous's own drawn marks: the rail, the explorer, the title bar, the debugger and the symbol kinds.
 
-These are not rux icons. Unluminous draws each mark with egui painter calls in `crates/unluminous-app/src/theme/icon.rs`, and `cargo run -p unluminous-app --example export_icons_svg` writes those exact shapes out as SVG. The data here is that export, so a mark shown here is the mark the window draws.
+These are not rux icons. Unluminous draws each mark with egui painter calls in `crates/unluminous-shell/src/theme/icon.rs`, and `cargo run -p unluminous-app --example export_icons_svg` writes those exact shapes out as SVG. The data here is that export, so a mark shown here is the mark the window draws.
 
 ## Props
 | Prop | Type | Default | Notes |

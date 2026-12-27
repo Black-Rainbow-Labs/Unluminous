@@ -48,6 +48,8 @@ use unluminous_app::arguments::{self, Arguments, Start};
 use unluminous_app::components::title_bar::MenuPlacement;
 use unluminous_app::services::console;
 use unluminous_app::UnluminousApp;
+use unluminous_shell::product::Product;
+use unluminous_shell::window::{self, WindowOptions};
 
 /// Read the command line, and answer it here if it was a question rather than a request for a window.
 ///
@@ -167,7 +169,10 @@ fn main() -> eframe::Result {
         unsafe { std::env::set_var("RUST_BACKTRACE", "1") };
     }
     unluminous_app::services::crash_log::install(
+        Product::UNLUMINOUS,
         unluminous_app::services::store::folder_for_this_person(),
+        // What was last used, so the next start can say so in `app_crash` (`task-3116`).
+        unluminous_app::services::telemetry::breadcrumb::write_for_a_crash,
     );
     unluminous_app::services::frame_trace::mark("crash-log");
 
@@ -338,32 +343,18 @@ fn main() -> eframe::Result {
     let place = unluminous_app::services::project_state::load(&folder).window;
     unluminous_app::services::frame_trace::mark("project-state");
 
-    let mut viewport = egui::ViewportBuilder::default()
-        .with_title("Unluminous")
-        .with_inner_size([1100.0, 720.0])
-        // One number, shared with `unluminous-cli window size` and with the resize grips, so that a
-        // size the window refuses to open at cannot be asked for from anywhere else.
-        .with_min_inner_size(unluminous_app::app::SMALLEST_WINDOW)
-        // An empty icon, which eframe reads as "set none" (`task-2279`). Without one it decodes egui's own
-        // logo, keeps the 1 MB of pixels for the life of the window, and on Windows sets that logo over the
-        // icon `build.rs` compiles into `unluminous.exe`. The operating system takes the program's own icon
-        // from the executable on Windows and from the bundle on macOS.
-        .with_icon(std::sync::Arc::new(egui::IconData::default()));
-    if let Some(place) = place.filter(|place| place.is_sensible()) {
-        viewport = viewport
-            .with_position([place.x, place.y])
-            .with_inner_size([place.width, place.height])
-            .with_maximized(place.maximised);
-    }
-
-    // **`--background` opens the window without taking the keyboard.** `winit` turns this into
-    // `SW_SHOWNOACTIVATE` on Windows, so the window appears where it was started and the foreground window
-    // does not change - which also means the virtual desktop does not switch, and that is `task-1914`'s
-    // report. It is `open -g`'s answer for the other platform, and `tools/drive-a-window.ps1` is what
-    // asks for it. See `Arguments::background`.
-    if arguments.background {
-        viewport = viewport.with_active(false);
-    }
+    // Where the window was left, and whether it opens without taking the keyboard, which is what
+    // `tools/drive-a-window.ps1` asks for (`task-1914`, see `Arguments::background`). Everything else about
+    // building the window is `unluminous_shell::window`'s.
+    let mut window = WindowOptions::new(unluminous_app::services::store::folder_for_this_person());
+    window.background = arguments.background;
+    window.place = place.filter(|place| place.is_sensible()).map(|place| window::Place {
+        x: place.x,
+        y: place.y,
+        width: place.width,
+        height: place.height,
+        maximised: place.maximised,
+    });
     // And whether this window is part of the person's session, which a window something is driving is not.
     // See `store::joins_the_session`.
     unluminous_app::services::store::set_joins_the_session(
@@ -373,50 +364,6 @@ fn main() -> eframe::Result {
         ),
     );
 
-    let options = eframe::NativeOptions {
-        viewport: viewport
-            .with_transparent(true)
-            // Unluminous draws its own title bar, because rounded corners and a translucent background need the
-            // operating system's own window frame turned off.
-            .with_decorations(false)
-            .with_has_shadow(false),
-        // Run the event loop the way winit says to run it. eframe's default is `true`, which drives the
-        // loop through winit's `run_app_on_demand` so that `run_native` can return to its caller;
-        // winit's own documentation for it says "You are strongly encouraged to use
-        // `EventLoop::run_app()` for portability, unless you specifically need the ability to re-run a
-        // single event loop more than once", and eframe's own comment on the setting says the `false`
-        // option "is only there so we can revert if we find any bugs". Unluminous runs the loop once and
-        // then the process ends, so it needs none of what the default buys, and a window was found
-        // asleep on macOS inside `run_app_on_demand` with wakes no longer reaching it. This takes that
-        // difference out of the picture. `app::HEARTBEAT` is what makes the window recover by itself if
-        // a wake is ever lost again.
-        run_and_return: false,
-        ..Default::default()
-    };
-
-    // The desktop shows through the window on macOS with nothing more than `with_transparent`. Windows
-    // also needs a swapchain that can carry alpha, which is a wgpu setting rather than a window one.
-    #[cfg(windows)]
-    let options = unluminous_app::services::windows_transparency::with_direct_composition(options);
-    // A graphics device that allocates in blocks the size of what is drawn - `task-2218`.
-    let options = unluminous_app::services::graphics_memory::frugal(options);
-    // Every frame drawn into a texture a paint callback can read, so a modal's backdrop is the previous frame
-    // blurred on the GPU rather than a screenshot read back and blurred on this thread - `task-2288`.
-    let mut options = options;
-    options.wgpu_options.scene_texture = true;
-    // How frames are handed to the display, which `UNLUMINOUS_PRESENT` and `UNLUMINOUS_FRAME_LATENCY` can change
-    // for a measurement; see `services::graphics_memory::presentation`.
-    options.wgpu_options.surface = unluminous_app::services::graphics_memory::presentation(
-        options.wgpu_options.surface,
-        std::env::var("UNLUMINOUS_PRESENT").ok().as_deref(),
-        std::env::var("UNLUMINOUS_FRAME_LATENCY").ok().as_deref(),
-    );
-
-    // The window's thread is run first when the machine is busy - `task-2288`. This is the thread
-    // `run_native` runs the window on, so it is asked here, before the window exists.
-    unluminous_app::services::scheduling::favour_the_window_thread();
-    // rux draws its depth at this processor's widest SIMD level, which no test does - `task-2288`.
-    unluminous_app::theme::use_the_fastest_raster();
     // egui's own marks in the frame trace, in a build made for it - `task-2288`.
     #[cfg(feature = "diagnostic-spans")]
     unluminous_app::services::span_trace::start();
@@ -424,109 +371,94 @@ fn main() -> eframe::Result {
     // Before the event loop, so the file a launch was asked to open is not missed - `task-2270`.
     unluminous_app::services::opened_by_the_system::listen();
 
-    eframe::run_native(
-        "Unluminous",
-        options,
-        Box::new(move |cc| {
-            unluminous_app::services::frame_trace::mark("eframe-window");
-            if let Some(render_state) = cc.wgpu_render_state.as_ref() {
-                // A graphics error, such as a card that has run out of memory, costs a frame and not the
-                // window - `task-2401`.
-                unluminous_app::services::crash_log::survive_graphics_errors(
-                    &render_state.device,
-                    unluminous_app::services::store::folder_for_this_person(),
-                );
-                unluminous_app::services::scene_blur::install(render_state, &cc.egui_ctx);
-            }
-            let mut app = UnluminousApp::new(folder);
-            if waiting {
-                app.wait_for_a_project();
-            }
-            unluminous_app::services::frame_trace::mark("app-new");
-            app.prepare(&cc.egui_ctx);
-            unluminous_app::services::opened_by_the_system::wake_with(&cc.egui_ctx);
-            unluminous_app::services::frame_trace::mark("prepare");
-            // The settings, the pane sizes and the recent projects come from disk here rather than in
-            // `UnluminousApp::new`, so that a test never reads or writes the settings of the person running it.
-            app.load_settings();
-            // The operating system's clipboard is the person's, so the binary switches it on and a
-            // test, which does not, never overwrites what they copied.
-            app.use_the_system_clipboard();
-            // Usage statistics, while `telemetry.enabled` is on. A test never calls this, so a window a
-            // test builds sends nothing; a `--background` window sends nothing unless the environment
-            // asks. See `app::telemetry`.
-            app.allow_telemetry(arguments.background, arguments.path.is_none());
-            // The code index's file is in the person's own cache, so the binary lets the window be the
-            // project's index host and a test, which does not, holds its index in memory.
-            app.index_on_disk();
-            // And it may start rust-analyzer and tsserver, which a test's window does not.
-            app.allow_language_servers();
-            // And open the microphone for dictation and for "Sable", which a test's window never does.
-            app.allow_the_microphone();
-            // And hand a Word document's PDF to the system's print dialog, which a test's window never does.
-            unluminous_app::services::word::print::allow_printing();
-            // And start a new Word document from Word's own Normal.dotm and the locale's page size.
-            unluminous_app::services::word::files::allow_the_office_template();
-            // And read the ACP registry when the AI Configuration page is shown, which a test's window does not.
-            app.endpoints.acp.read_when_shown();
-            // And read unluminous.com's skills catalogue when the Skills Manager is shown (`task-2396`).
-            unluminous_app::services::skills::allow_fetching();
-            // The Background grid's thumbnails for every picture already there, on a thread, so the grid opens
-            // at once (`task-2293`). A test's window makes them only when its grid asks.
-            app.make_the_missing_background_thumbnails(&cc.egui_ctx);
-            // The Set Up Unluminous dialog looks at this machine, and opens by itself while setup is not
-            // finished: the command line tool, the coding agents, the speech model and the microphone. A
-            // test never calls this, so a test's window never reads or changes any of them. `task-2301`.
-            // A window started with `--background` is one something is driving, so it never opens it by itself.
-            app.allow_the_setup(!arguments.background);
-            // An update the helper could not install says so in the window it started again (`task-2730`).
-            app.say_a_failed_update();
-            unluminous_app::services::frame_trace::mark("settings");
-            // What was left open in this project last time. After the settings, because it opens files
-            // and they have to be set in the font the settings name; before the file argument, so a file
-            // named on the command line is the tab that ends up showing.
-            // A window waiting for a project is on a placeholder with nothing in it to restore.
-            if !waiting {
-                app.restore_project();
-            }
-            unluminous_app::services::frame_trace::mark("restore-project");
-            if let Some(file) = file {
-                // A file named on the command line that will not open leaves its reason in the
-                // status bar of the window that has just come up, which is where a person is
-                // looking. Unluminous still starts.
-                let _ = app.open_path(&file);
-            }
-            if let Some(opacity) = arguments.opacity {
-                app.settings.opacity = opacity.clamp(0.05, 1.0);
-                // Asking for an opacity is asking for the background (`task-2293`).
-                app.settings.background_enabled = true;
-            }
-            if let Some(view) = arguments.view {
-                app.set_view_mode(view);
-            }
-            app.menu_placement =
-                arguments.menu_bar.unwrap_or_else(MenuPlacement::for_this_platform);
-            if app.menu_placement == MenuPlacement::Native {
-                // The bar along the top of the screen. Built here rather than in `prepare`, because it needs
-                // a real application to attach itself to and the screenshot tests have none.
-                app.install_native_menu();
-            }
-            if arguments.terminal {
-                // Through the one function that shows a tile, as everything else does. Nothing is
-                // running yet at this point, so it changes nothing here — but a path that set the
-                // flag by hand would be the next one to forget the other tile.
-                app.show_the_terminal_tile(true);
-            }
-            // Last, so that a command arriving at once finds the window as the switches left it.
-            if arguments.control {
-                app.open_control_channel(&cc.egui_ctx);
-            }
-            // **A window of project tabs** (`task-2322`): this project is its first tab, and the others it was
-            // restored with or named with `--tab` open after it, each set up the way this one has just been.
-            let mut window = unluminous_app::app::project_tabs::ProjectWindow::new(app);
-            window.open_the_other_tabs(&other_tabs, show_tab, &cc.egui_ctx);
-            unluminous_app::services::frame_trace::mark("ready");
-            Ok(Box::new(window))
-        }),
-    )
+    window::run(Product::UNLUMINOUS, window, move |cc| {
+        let mut app = UnluminousApp::new(folder);
+        if waiting {
+            app.wait_for_a_project();
+        }
+        unluminous_app::services::frame_trace::mark("app-new");
+        app.prepare(&cc.egui_ctx);
+        unluminous_app::services::opened_by_the_system::wake_with(&cc.egui_ctx);
+        unluminous_app::services::frame_trace::mark("prepare");
+        // The settings, the pane sizes and the recent projects come from disk here rather than in
+        // `UnluminousApp::new`, so that a test never reads or writes the settings of the person running it.
+        app.load_settings();
+        // The operating system's clipboard is the person's, so the binary switches it on and a
+        // test, which does not, never overwrites what they copied.
+        app.use_the_system_clipboard();
+        // Usage statistics, while `telemetry.enabled` is on. A test never calls this, so a window a
+        // test builds sends nothing; a `--background` window sends nothing unless the environment
+        // asks. See `app::telemetry`.
+        app.allow_telemetry(arguments.background, arguments.path.is_none());
+        // The code index's file is in the person's own cache, so the binary lets the window be the
+        // project's index host and a test, which does not, holds its index in memory.
+        app.index_on_disk();
+        // And it may start rust-analyzer and tsserver, which a test's window does not.
+        app.allow_language_servers();
+        // And open the microphone for dictation and for "Sable", which a test's window never does.
+        app.allow_the_microphone();
+        // And hand a Word document's PDF to the system's print dialog, which a test's window never does.
+        unluminous_app::services::word::print::allow_printing();
+        // And start a new Word document from Word's own Normal.dotm and the locale's page size.
+        unluminous_app::services::word::files::allow_the_office_template();
+        // And read the ACP registry when the AI Configuration page is shown, which a test's window does not.
+        app.endpoints.acp.read_when_shown();
+        // And read unluminous.com's skills catalogue when the Skills Manager is shown (`task-2396`).
+        unluminous_app::services::skills::allow_fetching();
+        // The Background grid's thumbnails for every picture already there, on a thread, so the grid opens
+        // at once (`task-2293`). A test's window makes them only when its grid asks.
+        app.make_the_missing_background_thumbnails(&cc.egui_ctx);
+        // The Set Up Unluminous dialog looks at this machine, and opens by itself while setup is not
+        // finished: the command line tool, the coding agents, the speech model and the microphone. A
+        // test never calls this, so a test's window never reads or changes any of them. `task-2301`.
+        // A window started with `--background` is one something is driving, so it never opens it by itself.
+        app.allow_the_setup(!arguments.background);
+        // An update the helper could not install says so in the window it started again (`task-2730`).
+        app.say_a_failed_update();
+        unluminous_app::services::frame_trace::mark("settings");
+        // What was left open in this project last time. After the settings, because it opens files
+        // and they have to be set in the font the settings name; before the file argument, so a file
+        // named on the command line is the tab that ends up showing.
+        // A window waiting for a project is on a placeholder with nothing in it to restore.
+        if !waiting {
+            app.restore_project();
+        }
+        unluminous_app::services::frame_trace::mark("restore-project");
+        if let Some(file) = file {
+            // A file named on the command line that will not open leaves its reason in the
+            // status bar of the window that has just come up, which is where a person is
+            // looking. Unluminous still starts.
+            let _ = app.open_path(&file);
+        }
+        if let Some(opacity) = arguments.opacity {
+            app.settings.opacity = opacity.clamp(0.05, 1.0);
+            // Asking for an opacity is asking for the background (`task-2293`).
+            app.settings.background_enabled = true;
+        }
+        if let Some(view) = arguments.view {
+            app.set_view_mode(view);
+        }
+        app.menu_placement = arguments.menu_bar.unwrap_or_else(MenuPlacement::for_this_platform);
+        if app.menu_placement == MenuPlacement::Native {
+            // The bar along the top of the screen. Built here rather than in `prepare`, because it needs
+            // a real application to attach itself to and the screenshot tests have none.
+            app.install_native_menu();
+        }
+        if arguments.terminal {
+            // Through the one function that shows a tile, as everything else does. Nothing is
+            // running yet at this point, so it changes nothing here — but a path that set the
+            // flag by hand would be the next one to forget the other tile.
+            app.show_the_terminal_tile(true);
+        }
+        // Last, so that a command arriving at once finds the window as the switches left it.
+        if arguments.control {
+            app.open_control_channel(&cc.egui_ctx);
+        }
+        // **A window of project tabs** (`task-2322`): this project is its first tab, and the others it was
+        // restored with or named with `--tab` open after it, each set up the way this one has just been.
+        let mut window = unluminous_app::app::project_tabs::ProjectWindow::new(app);
+        window.open_the_other_tabs(&other_tabs, show_tab, &cc.egui_ctx);
+        unluminous_app::services::frame_trace::mark("ready");
+        Box::new(window)
+    })
 }

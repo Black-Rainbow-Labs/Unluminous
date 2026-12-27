@@ -20,7 +20,7 @@ Both are private to Jason's account until shared from their Share menu.
   `light` and `dark` are rux's Light and Dark Neumorphic, transcribed from `reference/neumorphic-tokens.css`
   and `reference/incognito-theme.css` in rux. `unluminous-dark` and `unluminous-light` are rux retoned
   from Unluminous's palettes, computed with the same arithmetic as `theme::rux_theme` and
-  `theme::retoned_rux` in `crates/unluminous-app/src/theme/mod.rs`. Every Unluminous palette role is also
+  `theme::retoned_rux` in `crates/unluminous-shell/src/theme/mod.rs`. Every Unluminous palette role is also
   a token, prefixed `ul-` (`ul-editor`, `ul-title-bar`, `ul-accent`, `ul-syntax-keyword`), and the
   measurements in `theme::size` are `ul-size-*`.
 - **rux components** (`rux/src/components/*.jsx` without the `Ul` prefix). Each is a port of one Rust type
@@ -68,11 +68,11 @@ imitates enough of it (holes, `sc-for`, `sc-if`, `x-import`) to photograph an ar
 | What changed on the web | Where it goes in Rust |
 |---|---|
 | A rux token (surface, ink, accent, elevation, gradient, radius) | `crates/rux/src/theme/mod.rs` in `black-rainbow-labs-rux`, then bump the `rev` in Unluminous's `Cargo.toml` |
-| A `ul-*` colour | `palette!` and `Palette::UNLUMINOUS_LIGHT` in `crates/unluminous-app/src/theme/mod.rs` |
+| A `ul-*` colour | `palette!` and `Palette::UNLUMINOUS_LIGHT` in `crates/unluminous-shell/src/theme/mod.rs` |
 | A `ul-size-*` measurement | `theme::size` in the same file |
 | A rux component's look or behaviour | the component's file in `crates/rux/src/components/`, then the `rev` bump |
 | An Unluminous window part (`Ul*`) | `crates/unluminous-app/src/components/<part>.rs` |
-| A window mark | its function in `crates/unluminous-app/src/theme/icon.rs`; re-run `export_icons_svg` and the icon sheet test |
+| A window mark | its function in `crates/unluminous-shell/src/theme/icon.rs`; re-run `export_icons_svg` and the icon sheet test |
 | The retone (how rux takes Unluminous's palette) | `theme::retoned_rux`, and `retone()` in `tools/build-tokens.mjs` to match |
 
 After a change in Rust, run the build here again so the web copy stays the same as what ships.

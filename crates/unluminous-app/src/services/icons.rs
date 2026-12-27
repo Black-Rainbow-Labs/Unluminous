@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 
 /// The size an icon is drawn at in a tab and in an explorer row.
-pub const SIZE: f32 = 14.0;
+pub const SIZE: f32 = unluminous_shell::components::controls::PICTURE_SIZE;
 
 /// The decoded icons, by the plugin they came from.
 #[derive(Default)]

@@ -1809,19 +1809,7 @@ fn pasting(ui: &egui::Ui, in_the_composer: bool) -> bool {
     ui.ctx().input(|input| is_a_paste_chord(&input.events))
 }
 
-/// Whether this frame's events carry the paste chord as Unluminous can actually see it.
-///
-/// Its own function so a test can hold the two event shapes side by side: the one that was being
-/// watched for and never arrives, and the one that does.
-pub(crate) fn is_a_paste_chord(events: &[egui::Event]) -> bool {
-    events.iter().any(|event| {
-        matches!(
-            event,
-            egui::Event::Key { key: egui::Key::V, pressed: false, modifiers, .. }
-                if modifiers.command
-        )
-    })
-}
+pub(crate) use unluminous_shell::components::keyboard::is_a_paste_chord;
 
 /// Whether a file the window manager dropped belongs to the pane at `area`.
 ///

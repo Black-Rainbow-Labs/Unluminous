@@ -23,7 +23,7 @@
 
 pub mod add_modal;
 pub mod colour_picker;
-pub mod dialog;
+pub use unluminous_shell::components::dialog_kit as dialog;
 pub mod manager;
 pub mod recent;
 pub mod shape;

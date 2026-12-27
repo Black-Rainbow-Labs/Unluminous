@@ -307,7 +307,7 @@ cargo run --release --manifest-path installer/icon/Cargo.toml
 ```
 
 Draws the mark once at 1024 points and writes `unluminous.ico`, `unluminous.icns` and `Unluminous.iconset/` beside
-itself, and the still mark the title bar draws, `crates/unluminous-app/icons/logo/logo.png`, on nothing. It is
+itself, and the still mark the title bar draws, `crates/unluminous-shell/icons/logo/logo.png`, on nothing. It is
 a workspace of its own, so `cargo build` on Unluminous does not build it, and its output is committed:
 `unluminous.ico` is a build input for `unluminous.exe` and `logo.png` is built into the window, so a fresh
 checkout has to have them already.

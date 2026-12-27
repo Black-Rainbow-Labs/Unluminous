@@ -1,0 +1,63 @@
+[package]
+name = "unluminous-shell"
+description = "The window, theme and widgets Unluminous is drawn with, for any application."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+readme = "README.md"
+
+[features]
+# The window harness and the source rules, for an application's own tests.
+testing = ["dep:egui_kittest"]
+# A counting allocator behind the frame trace, and with `<PREFIX>_HEAP_PROFILE` the live heap by call site
+# (`services::allocation_profile`).
+diagnostic-allocations = ["dep:backtrace"]
+# egui's, eframe's and egui-wgpu's own `profiling::scope!` marks in the frame trace (`services::span_trace`).
+diagnostic-spans = ["dep:profiling", "dep:tracing-core", "profiling/profile-with-tracing"]
+
+[dependencies]
+backtrace = { version = "0.3", optional = true }
+profiling = { version = "1", optional = true, default-features = false }
+tracing-core = { version = "0.1", optional = true }
+egui_kittest = { workspace = true, optional = true }
+# Text layout, colors and the Markdown reader. It has no user interface dependency of its own.
+unluminous-core.workspace = true
+rux.workspace = true
+egui.workspace = true
+eframe.workspace = true
+vello_cpu.workspace = true
+fontdb.workspace = true
+# Font files are mapped rather than copied into the heap (`services::text_renderer::Face`).
+memmap2 = "0.9"
+ab_glyph.workspace = true
+unicode-segmentation.workspace = true
+arboard.workspace = true
+base64.workspace = true
+image.workspace = true
+resvg.workspace = true
+# EMF and WMF pictures.
+emf-core.workspace = true
+serde_json.workspace = true
+libc.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-foundation.workspace = true
+objc2.workspace = true
+dispatch2.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[[example]]
+name = "blank_window"
+
+[[test]]
+name = "blank_window"
+required-features = ["testing"]
+
+[dev-dependencies]
+egui_kittest.workspace = true
+# wgpu's own shader compiler, so a test can validate `services/scene_blur.wgsl` with no graphics card. The
+# version is the one wgpu already builds.
+naga = { version = "30", features = ["wgsl-in"] }

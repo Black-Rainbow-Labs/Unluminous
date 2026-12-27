@@ -27,7 +27,7 @@
 //! removes it for good.
 
 pub mod bundled;
-pub mod thumbnails;
+pub use unluminous_shell::services::thumbnails;
 
 use std::path::{Path, PathBuf};
 
@@ -277,28 +277,7 @@ pub struct Wallpaper {
     looked: Option<std::time::Instant>,
 }
 
-/// Where the count of background picture changes is kept in a window's `egui` memory.
-fn changes_slot() -> egui::Id {
-    egui::Id::new("unluminous-background-changes")
-}
-
-/// How many times the picture the window is drawn on has changed: arrived, been replaced or been taken
-/// away. The modal backdrop is a photograph of the window, and takes a new one when this moves.
-///
-/// @param ctx - the window's context
-pub fn changes(ctx: &egui::Context) -> u64 {
-    ctx.data(|data| data.get_temp(changes_slot())).unwrap_or(0)
-}
-
-/// Count one change of the picture the window is drawn on.
-///
-/// @param ctx - the window's context
-fn note_a_change(ctx: &egui::Context) {
-    ctx.data_mut(|data| {
-        let count: &mut u64 = data.get_temp_mut_or_default(changes_slot());
-        *count += 1;
-    });
-}
+pub use unluminous_shell::services::backdrop_blur::{changes, note_a_change};
 
 /// A picture on the graphics card, as strips one above another.
 pub struct Picture {

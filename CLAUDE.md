@@ -425,8 +425,24 @@ publish. Five rules:
 | `unluminous-git` | Reading and changing a git repository: the status, blame, the log, diffs, branches, and every operation on the Git menu, plus the thread they run on. | Any user interface dependency, and any decision about what a dialog looks like. Its tests build real repositories in a temporary folder and ask git what happened. |
 | `unluminous-dap` | The Debug Adapter Protocol: the `Content-Length` framing, the typed messages, the session state machine, and the thread an adapter is spoken to on. | Any user interface dependency, and any knowledge of *which* adapter to start — where `lldb-dap` lives on this machine is knowledge about the machine, and it lives in `unluminous-app`. Its tests run against scripted adapters with no process. |
 | `unluminous-db` | Reading and changing a database: the PostgreSQL v3 wire protocol, SCRAM-SHA-256, SQLite through `rusqlite`, Inillucent through `inillucent-driver`, the vector a search index stores, the values a grid draws, the statements a pending change becomes, and the thread a query runs on. | Any user interface dependency. Its tests run with no window and, for the PostgreSQL half, against a scripted server on `127.0.0.1:0` replaying fixed bytes. |
+| `unluminous-shell` | The window with no editor in it, for Unluminous and for every other application built on it (`task-3834`): the frameless window and what each platform needs for it, the theme, the controls, dialogs, title bar, rail and docking, the text renderer, pictures, the settings folder, the keychain, and the window test harness. | Anything that knows it is an editor, and the word Unluminous: the product name, the settings folder, the environment variable prefix and the update addresses come from a `Product`. |
 | `unluminous-app` | The window: drawing, input, real fonts, the settings on disk, the menus, and the plugin registry. | Editor behavior, terminal emulation or git plumbing. Those belong in the crates above. |
 | `unluminous-cli` | The command line: the catalogue of commands, the wire format, and the client program. It lives in `unluminous-cli/` beside its own documentation rather than under `crates/`, because the two are read together. | Anything that depends on `unluminous-app`. The dependency points one way, so the client stays a small program with no window, no graphics card and no fonts behind it. |
+
+### The shell is shared, and four rules keep it that way (`task-3834`)
+
+`crates/unluminous-shell/README.md` says what is in it and how another workspace depends on it by git revision.
+`examples/blank_window.rs` is a whole application under another name, and `tests/blank_window.rs` photographs it.
+
+- **A module that moved is re-exported at its old path**, so `crate::components::modal` and `crate::theme::color` still
+  name what they always did in `unluminous-app`. Change the file in the shell. A path in this document such as
+  `components/controls.rs` or `services/text_renderer.rs` is in the shell when the app has no file there.
+- **The app's own types reach a shared component as a type parameter**: `Action` in menus, the title bar and the
+  command palette, `Panel` in the dock and the rail, `Act` in a notice. `unluminous-app` keeps an alias for each.
+- **Nothing in the shell names Unluminous.** An environment variable is read with `product::variable("NAME")`, and
+  anything that writes to the disk or holds a secret is handed the product, the folder or the service name.
+- **The colors of code are the theme's extension** (`theme::CodeColours`); every other color, git's included, is a
+  role in the shell's palette.
 
 `unluminous-app` is laid out in four folders and a new file belongs in one of them:
 
@@ -7368,7 +7384,7 @@ be a screenshot test.
 The application's own menu at the left of the bar is the Unluminous mark rather than the word: the blue `U`
 with eight colored pages turning round its bowl, from the Claude Design canvas "unluminous — App Icon",
 stopped half way through its turn. `installer/icon` draws it from the design's own numbers and writes it on
-nothing as `crates/unluminous-app/icons/logo/logo.png`, the same picture in a light and a dark theme.
+nothing as `crates/unluminous-shell/icons/logo/logo.png`, the same picture in a light and a dark theme.
 `components::logo` shrinks it to the display's pixels once. **It does not move**: an animated version was
 built and taken out at Jason's request, and there is no setting for it. A black and white "Arches U" replaced
 it on `task-2258` and `task-2271` put the blue one back, in the title bar and in the application icons, which

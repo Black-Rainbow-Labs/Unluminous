@@ -849,7 +849,7 @@ impl UnluminousApp {
     pub(crate) fn show_the_link_menu(&mut self, ctx: &egui::Context) {
         use crate::components::markdown_text::{self, LinkChoice};
         match markdown_text::show_the_link_menu(ctx) {
-            Some(LinkChoice::InUnluminous(target)) => {
+            Some(LinkChoice::InATab(target)) => {
                 markdown_text::ask_to_open_a_link(ctx, &target);
                 self.settle_the_link_click();
             }

@@ -4,6 +4,7 @@
 //! switched on or off once, and its palettes arrive or leave together. Every refusal here names
 //! what was asked for and what this version has, the rule `plugin.kind` set first.
 
+use crate::theme::CodeColours as _;
 use unluminous_core::syntax::Token;
 use unluminous_core::Color;
 
@@ -143,7 +144,7 @@ fn one_theme(values: &Values, plugin: &str, id: &str) -> Result<crate::theme::Th
         // Naming none keeps each language plugin's own scheme on a dark theme, which is what every theme
         // before `task-2215` did. On a light one it keeps Unluminous Light's, because every language
         // plugin's own scheme was written for a dark ground.
-        (true, _) => parent.syntax.clone(),
+        (true, _) => parent.syntax(),
         (false, true) => Some(SyntaxTheme::of(name.clone(), named)),
         (false, false) => {
             return Err(format!(
@@ -176,11 +177,12 @@ fn one_theme(values: &Values, plugin: &str, id: &str) -> Result<crate::theme::Th
         plugin: plugin.to_owned(),
         dark,
         palette,
-        syntax,
+        extension: crate::theme::Extension::none(),
         icons,
         // `task-2281`: glass is drawn over a dark ground only, so a light theme cannot ask for it.
         glass: dark && values.flag(&format!("theme.{id}.glass")).unwrap_or(false),
-    })
+    }
+    .with_syntax(syntax))
 }
 
 #[cfg(test)]
@@ -215,7 +217,7 @@ mod tests {
         assert_eq!(dracula.icons, crate::theme::IconSet::Material);
         // The blue comment is what makes Dracula **Colorful** rather than plain Dracula, and it is the
         // one number a theme called Dracula is most likely to be wrong about.
-        let scheme = dracula.syntax.as_ref().expect("it colors the tokens");
+        let scheme = dracula.syntax().expect("it colors the tokens");
         assert_eq!(scheme.colour(Token::Comment), Some(Color::rgb(0x98, 0xAF, 0xFF)));
         assert_eq!(scheme.colour(Token::Keyword), Some(Color::rgb(0xFF, 0x79, 0xC6)));
         // And One Dark keeps the marks Unluminous shipped with, so the bundle has one of each.
@@ -234,7 +236,7 @@ mod tests {
             crate::theme::Palette::UNLUMINOUS_DARK.editor,
             "and every other is Unluminous's own"
         );
-        assert!(theme.syntax.is_none(), "naming no token colors leaves the plugins alone");
+        assert!(theme.syntax().is_none(), "naming no token colors leaves the plugins alone");
         assert_eq!(
             theme.icons,
             crate::theme::IconSet::Material,
@@ -261,8 +263,8 @@ mod tests {
             "and the light ground under it, not the dark one"
         );
         assert_eq!(
-            paper.syntax,
-            crate::theme::Theme::unluminous_light().syntax,
+            paper.syntax(),
+            crate::theme::Theme::unluminous_light().syntax(),
             "and code colored for a light ground, since every language plugin's own scheme is for a dark one"
         );
     }

@@ -69,7 +69,8 @@ threshold in milliseconds would be a different number on every machine, so what 
 | the Debug Adapter Protocol | `unluminous-dap` |
 | PostgreSQL, SQLite, Inillucent, the grid | `unluminous-db` |
 | streaming from a model or an agent program | `unluminous-chat` |
-| drawing, input, fonts, settings, menus, plugins | `unluminous-app` |
+| the window itself, the theme, the controls, dialogs, docking, fonts | `unluminous-shell` |
+| the editor's panes, input, settings, menus, plugins | `unluminous-app` |
 | the command line, the catalogue, the MCP server | `unluminous-cli` |
 
 None of the first six may depend on a user interface, and their tests run with no window, no graphics
