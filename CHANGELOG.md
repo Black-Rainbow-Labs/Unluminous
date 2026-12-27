@@ -6,6 +6,15 @@ Written by `tools/changelog.mjs` from the git history, and rewritten by `tools/r
 `tools/release.sh` on every release, so it cannot fall behind. One line per ticket; the version
 bumps the release script makes are left out, because they are the boundaries rather than the work.
 
+## 1.41.0 — 2026-12-27
+
+- Move the pane types, the vello canvas and four small helpers into unluminous-shell, for the tasks and chat panes (`task-3837`)
+- Move the browser into unluminous-webview, with ranged media from memory and a player page (`task-3836`)
+- Drop an import the browser move left unused (`task-3836`)
+- Move the chat pane into unluminous-chat-pane behind host traits, with an @ list and a scripted chat in the example (`task-3836`)
+- Name the placeholder helper the way the style rule reads it (`task-3836`)
+- Say the application's name in the four sentences the move had reworded (`task-3836`)
+
 ## 1.40.1 — 2026-12-27
 
 - Move the window, theme, widgets, frame pieces, text renderer and test harness into unluminous-shell (`task-3834`)
