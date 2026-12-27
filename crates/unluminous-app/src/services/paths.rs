@@ -6,33 +6,7 @@
 
 use unluminous_db::Source;
 
-/// A path cut to the folder it is in and its own name.
-///
-/// `C:\Users\jason\AppData\Local\Temp\unluminous-database-shot-tree\library.db` becomes
-/// `…\unluminous-database-shot-tree\library.db`.
-///
-/// **The first reason is that it reads better.** A row in the database tree has room for about
-/// eighteen characters before it is cut off, and cutting an absolute path at the *end* throws away the
-/// file's name and keeps `C:\Users\jason\AppData`, which is the part nobody is looking for. What
-/// somebody wants to see is which file this is and which folder it is in.
-///
-/// **The second is that a picture of the window holding a path holds the path of the machine that took
-/// it.** `components/settings_dialog.rs` already says this about the path it is handed: *"a screenshot
-/// test has to be able to pin it: a picture holding this machine's own path is a picture no other
-/// machine can match."* Nine accepted pictures held one, and every one of them failed on a CI runner,
-/// whose temporary folder is under `C:\Users\RUNNER~1`. `task-1922`.
-///
-/// The separators are the ones the path already had rather than the platform's, so nothing is
-/// normalised on the way to being shown: a path typed with `/` on Windows is shown with `/`.
-pub fn the_useful_end_of(path: &str) -> String {
-    let cuts: Vec<usize> =
-        path.char_indices().filter(|(_, c)| *c == '/' || *c == '\\').map(|(at, _)| at).collect();
-    // Nothing to cut: no separator at all, or one folder and a name, which is already the answer.
-    if cuts.len() < 2 {
-        return path.to_owned();
-    }
-    format!("…{}", &path[cuts[cuts.len() - 2]..])
-}
+pub use unluminous_shell::services::folder_choice::the_useful_end_of;
 
 /// Where a data source points, as it is drawn.
 ///

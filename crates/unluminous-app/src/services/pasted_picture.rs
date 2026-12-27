@@ -15,6 +15,8 @@
 
 use std::path::{Path, PathBuf};
 
+pub use unluminous_shell::services::picture::on_a_line_of_its_own;
+
 /// The folder beside the Markdown file that pasted pictures are written into.
 pub const FOLDER: &str = "images";
 
@@ -91,29 +93,6 @@ pub struct Saved {
     pub path: PathBuf,
     /// The Markdown that draws it, relative to the document: `![name](images/name-1.png)`.
     pub link: String,
-}
-
-/// The text to type at the caret for a picture: the link as a paragraph of its own, with a blank line before
-/// and after it where there is text, because the preview draws a picture only when its mark is a paragraph on
-/// its own. A link on the line straight after some words is read as more of that paragraph, which is
-/// Markdown's lazy continuation, and is drawn as its alt text.
-///
-/// @param link - the Markdown link to the picture
-/// @param before - the text before the caret, of which the end is read
-/// @param after - the text after the caret, of which the start is read
-pub fn on_a_line_of_its_own(link: &str, before: &str, after: &str) -> String {
-    let lead = match () {
-        _ if before.is_empty() || before.ends_with("\n\n") => "",
-        _ if before.ends_with('\n') => "\n",
-        _ => "\n\n",
-    };
-    let tail = match () {
-        _ if after.is_empty() => "\n",
-        _ if after.starts_with("\n\n") => "",
-        _ if after.starts_with('\n') => "\n",
-        _ => "\n\n",
-    };
-    format!("{lead}{link}{tail}")
 }
 
 /// The document's name without its extension, with anything a link would have to escape made a dash.
