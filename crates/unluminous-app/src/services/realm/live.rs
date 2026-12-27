@@ -122,7 +122,6 @@ impl Live {
 
     /// Hand every chat node the AI endpoints, which changed in `Settings -> AI Configuration`.
     pub fn tell_the_chats_the_endpoints(&mut self, endpoints: &[unluminous_chat::Provider]) {
-        use crate::services::plugin_ui::UiProvider;
         for chat in self.chats.values_mut() {
             chat.endpoints(endpoints);
         }

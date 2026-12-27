@@ -3070,7 +3070,7 @@ mod tests_task_2063 {
 #[cfg(test)]
 mod tests_task_2592 {
     use super::{drop_the_keyboards_paste_release, note_a_paste_release_was_sent};
-    use crate::components::agent_chat::is_a_paste_chord;
+    use unluminous_shell::components::keyboard::is_a_paste_chord;
 
     fn release() -> egui::Event {
         egui::Event::Key {

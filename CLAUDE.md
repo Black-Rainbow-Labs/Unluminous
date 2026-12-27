@@ -427,6 +427,8 @@ publish. Five rules:
 | `unluminous-db` | Reading and changing a database: the PostgreSQL v3 wire protocol, SCRAM-SHA-256, SQLite through `rusqlite`, Inillucent through `inillucent-driver`, the vector a search index stores, the values a grid draws, the statements a pending change becomes, and the thread a query runs on. | Any user interface dependency. Its tests run with no window and, for the PostgreSQL half, against a scripted server on `127.0.0.1:0` replaying fixed bytes. |
 | `unluminous-shell` | The window with no editor in it, for Unluminous and for every other application built on it (`task-3834`): the frameless window and what each platform needs for it, the theme, the controls, dialogs, title bar, rail and docking, the text renderer, pictures, the settings folder, the keychain, and the window test harness. | Anything that knows it is an editor, and the word Unluminous: the product name, the settings folder, the environment variable prefix and the update addresses come from a `Product`. |
 | `unluminous-tasks-pane` | The Tasks board as a pane on agent-tasks-service, for Unluminous and for every other application (`task-3837`): the ticket, the board and its store trait, the lanes, listings and ticket modal, and the commands about them. | Launching an agent, a file on this computer's disk, a keychain, and the word Unluminous. What the pane needs from its application is a method of `TasksHost`. |
+| `unluminous-webview` | Web pages in a window, for Unluminous and for any other application (`task-3836`): the native views, the browsing session, the address bar, media served from memory with byte ranges, and the player page. | Unluminous's settings and its tabs: `WebSettings` and `WebTab` are the traits it reads them through. |
+| `unluminous-chat-pane` | The Agent-Chat pane, for the same (`task-3836`): the conversation and its tabs in `chat/`, the drawing in `view/`, and `host.rs`, which is what an application supplies. | Unluminous's commands, its settings folder, its board and its name. Those are `services/agent_chat/` in the app. |
 | `unluminous-app` | The window: drawing, input, real fonts, the settings on disk, the menus, and the plugin registry. | Editor behavior, terminal emulation or git plumbing. Those belong in the crates above. |
 | `unluminous-cli` | The command line: the catalogue of commands, the wire format, and the client program. It lives in `unluminous-cli/` beside its own documentation rather than under `crates/`, because the two are read together. | Anything that depends on `unluminous-app`. The dependency points one way, so the client stays a small program with no window, no graphics card and no fonts behind it. |
 
@@ -458,6 +460,22 @@ one that does. Unluminous's `AgentTasks` holds a `TasksPane` and is a `TasksHost
   `take_the_configuration`, which gives the pane its copy.
 - **The tests that start a `tasks-api` skip themselves in a ticket's worktree**, because the binary is looked for beside
   the checkout. Set `AGENT_TASKS_BIN=C:/jason/dev/agent-tasks-service/target/release/tasks-api.exe` for the gate.
+
+### The browser and the chat are crates of their own, and four rules keep them that way (`task-3836`)
+
+`crates/unluminous-webview/README.md` and `crates/unluminous-chat-pane/README.md` say how another application uses them.
+A path in this document such as `services/browser.rs`, `components/agent_chat/blocks.rs` or
+`services/agent_chat/store.rs` is in one of those crates when the app has no file there, and the old module path still
+names it.
+
+- **What the pane needs from its application goes through `host::Host`.** `services/agent_chat/mod.rs` in the app is
+  Unluminous's half: its catalogue as tools, `run_cli` as the command runner, its JSON files as the store, and the
+  ticket whose chat the side pane shows. A default host offers nothing and writes nothing.
+- **A page may only be sent to a scheme `WebOptions` allows**, and a media response always says `no-store`. The player
+  test looks for the clip's bytes in every file under the engine's folder, while it plays and after.
+- **Media is served from a `Read + Seek` source the application gives**, one range at a time, so nothing is written to a
+  disk to be played.
+- **`examples/blank_window.rs` in the shell uses both**, and its tests are the check that neither needs Unluminous.
 
 `unluminous-app` is laid out in four folders and a new file belongs in one of them:
 

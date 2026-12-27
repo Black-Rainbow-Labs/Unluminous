@@ -2860,8 +2860,7 @@ impl UnluminousApp {
             ctx.request_repaint();
         }
         // Which browser pages are told they are talking to, before any view is made. `task-2255`.
-        self.browser.set_agent(self.settings.browser_agent);
-        self.browser.set_links_open_new_tabs(self.settings.browser_links.opens_new_tabs());
+        self.browser.follow_the_settings(&self.settings);
         let on_the_canvas = self.realm.live.browsers().count();
         if self.files.iter().all(|file| file.browser.is_none())
             && on_the_canvas == 0

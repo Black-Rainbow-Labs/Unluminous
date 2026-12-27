@@ -600,6 +600,16 @@ impl BrowserAgent {
     }
 }
 
+impl unluminous_webview::settings::WebSettings for Settings {
+    fn user_agent(&self) -> Option<String> {
+        self.browser_agent.header()
+    }
+
+    fn links_open_new_tabs(&self) -> bool {
+        self.browser_links.opens_new_tabs()
+    }
+}
+
 /// Whether the debugger's value tooltip appears without being asked for.
 ///
 /// The reference editor's `Show value tooltip`, in `Suggestions`' shape and for its reason: `manual` is already

@@ -1,0 +1,21 @@
+[package]
+name = "unluminous-chat-pane"
+description = "A pane you talk to a model in, for any application built on unluminous-shell."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+readme = "README.md"
+
+[dependencies]
+# The endpoints, the wire shapes, the framing, the conversation and the thread a turn runs on.
+unluminous-chat.workspace = true
+unluminous-core.workspace = true
+unluminous-shell.workspace = true
+rux.workspace = true
+egui.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+unluminous-shell = { workspace = true, features = ["testing"] }
+egui_kittest.workspace = true

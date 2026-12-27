@@ -277,7 +277,13 @@ impl TicketChat {
             chat: {
                 // The ticket modal's microphone dictates into this chat (`task-3233`). A ticket shown in the side pane
                 // is dictated into through the pane, which `AgentChat::show_a_ticket` sets back.
-                let mut chat = AgentChat::mirroring(&title, speaker, READING, chat_folder);
+                let mut chat = AgentChat::mirroring(
+                    crate::services::agent_chat::host(None),
+                    &title,
+                    speaker,
+                    READING,
+                    chat_folder,
+                );
                 chat.voice_into = Some("ticket-chat");
                 chat
             },

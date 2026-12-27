@@ -467,7 +467,7 @@ pub fn provider(name: &str) -> Option<Box<dyn UiProvider>> {
         "agent-chat" => {
             // The side pane's chat is the one with tabs (`task-3233`); a chat node and a ticket's chat have one
             // conversation each.
-            let mut chat = crate::services::agent_chat::AgentChat::new();
+            let mut chat = crate::services::agent_chat::a_chat();
             chat.tab_strip = true;
             Some(Box::new(chat))
         }

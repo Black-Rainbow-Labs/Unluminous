@@ -34,7 +34,7 @@ impl TasksWindow {
     /// @param ctx - the window's context, woken when the board says it changed
     /// @param connection - the board, and how this application authenticates with it
     pub fn new(ctx: &egui::Context, connection: &Connection) -> Self {
-        let window = BlankWindow::new(ctx);
+        let window = BlankWindow::new(ctx, disk::settings_folder(&BLANK).join("web"));
         let woken = ctx.clone();
         let wake = std::sync::Arc::new(move || woken.request_repaint());
         Self {
@@ -51,8 +51,9 @@ impl TasksWindow {
         self.board.pane.read_again_when_it_changed();
         let Self { window, board, renderer, values, said } = self;
         let mut requests = Vec::new();
-        window.ui_with(ui, |ui, page| {
+        window.ui_with(ui, |_, ui, page| {
             requests = pane(board, ui, page, &Look::of(values, renderer));
+            None
         });
         let ctx = ui.ctx().clone();
         requests.extend(components::modal(board, &ctx, &Look::of(values, renderer)).0);

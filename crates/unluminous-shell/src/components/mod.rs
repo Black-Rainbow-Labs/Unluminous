@@ -4,6 +4,7 @@ pub mod activity_bar;
 pub mod chrome_kit;
 pub mod command_palette;
 pub mod controls;
+pub mod diagram_view;
 pub mod dialog_kit;
 pub mod dock;
 pub mod keyboard;

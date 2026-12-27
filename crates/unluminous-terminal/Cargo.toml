@@ -11,6 +11,8 @@ name = "unluminous_terminal"
 path = "src/lib.rs"
 
 [dependencies]
+# `paths`, which is re-exported from here.
+unluminous-core.workspace = true
 termoil-vt.workspace = true
 termoil-pty.workspace = true
 termoil-input.workspace = true

@@ -110,35 +110,51 @@ mod tests {
         }
     }
 
-    /// This crate's source, which the rules below read.
-    fn source() -> std::path::PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
+    /// The source the rules below read: this crate's, and that of the two crates that draw parts of its window.
+    /// The first folder of each is where its components are.
+    fn sources() -> [(std::path::PathBuf, &'static [&'static str]); 3] {
+        let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        [
+            (crates.join("unluminous-app/src"), &["components", "app"]),
+            (crates.join("unluminous-chat-pane/src"), &["view"]),
+            (crates.join("unluminous-webview/src"), &["."]),
+        ]
     }
 
     /// The palette is closed: a component uses a role in `theme::color` and never a color of its own. `app/` as
     /// well as `components/` since `task-2215`, where the Markdown preview's code color was a literal.
     #[test]
     fn no_component_writes_a_colour_of_its_own() {
-        source_rules::assert_no_literal_colours(&source(), &["components", "app"]);
+        for (source, folders) in sources() {
+            source_rules::assert_no_literal_colours(&source, folders);
+        }
     }
 
     #[test]
     fn no_component_paints_a_white_or_black_of_its_own() {
-        source_rules::assert_no_white_or_black(&source().join("components"));
+        for (source, folders) in sources() {
+            source_rules::assert_no_white_or_black(&source.join(folders[0]));
+        }
     }
 
     #[test]
     fn every_rux_drawing_follows_the_theme() {
-        source_rules::assert_rux_follows_the_theme(&source());
+        for (source, _) in sources() {
+            source_rules::assert_rux_follows_the_theme(&source);
+        }
     }
 
     #[test]
     fn every_tooltip_is_set_at_the_hint_size() {
-        source_rules::assert_tooltips_are_hints(&source());
+        for (source, _) in sources() {
+            source_rules::assert_tooltips_are_hints(&source);
+        }
     }
 
     #[test]
     fn every_placeholder_is_set_in_its_fields_font() {
-        source_rules::assert_placeholders_use_the_fields_font(&source());
+        for (source, _) in sources() {
+            source_rules::assert_placeholders_use_the_fields_font(&source);
+        }
     }
 }

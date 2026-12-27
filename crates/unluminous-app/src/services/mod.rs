@@ -17,11 +17,10 @@ pub use unluminous_shell::services::allocation_trace;
 pub use unluminous_shell::services::backdrop_blur;
 pub mod backgrounds;
 pub mod breakpoint_store;
-pub mod browser;
-pub mod browser_session;
+pub use unluminous_webview::{browser, browser_session};
 pub mod claude_allow;
 // The time of day on this machine's clock, for saying when a notebook cell finished.
-pub mod clock;
+pub use unluminous_shell::services::clock;
 // Color emoji for the terminal, drawn by `resvg` into a full color atlas of their own. `task-2514`.
 pub use unluminous_shell::services::color_glyphs;
 // Borrowing the terminal's console so that `--version` and `--help` can be read, which on
@@ -63,7 +62,7 @@ pub mod links;
 pub mod locators;
 pub mod login_shell;
 pub mod mcp;
-pub mod mermaid_scene;
+pub use unluminous_shell::services::mermaid_scene;
 pub mod native_menu;
 pub mod pairing;
 pub mod pairing_routes;
