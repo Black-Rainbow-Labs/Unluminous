@@ -610,8 +610,9 @@ impl AgentChat {
         };
         if waiting {
             return Err(format!(
-                "{} is waiting on a tool that is still running; send it when the tool has answered.",
-                view.name
+                "{} is waiting on a tool {} is running; send it when the tool has answered.",
+                view.name,
+                self.host.application.name(),
             ));
         }
         self.take_out_a_tab(index)
