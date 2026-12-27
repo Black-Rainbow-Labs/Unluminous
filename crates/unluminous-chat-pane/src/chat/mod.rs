@@ -1839,8 +1839,13 @@ impl AgentChat {
     pub fn attach(&mut self, path: &Path) -> Result<(), String> {
         let bytes = std::fs::read(path)
             .map_err(|problem| format!("{} could not be read: {problem}", path.display()))?;
-        let media = media_type_of(path, &bytes)
-            .ok_or_else(|| format!("{} is not a picture that can be sent.", path.display()))?;
+        let media = media_type_of(path, &bytes).ok_or_else(|| {
+            format!(
+                "{} is not a picture {} can send.",
+                path.display(),
+                self.host.application.name()
+            )
+        })?;
         let name = path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
@@ -3676,8 +3681,11 @@ impl AgentChat {
                 }
                 self.save_the_configuration()?;
                 Ok(Answer::said(match self.configuration.tools {
-                    true => "the application's own commands are offered to the model",
-                    false => "no tools are offered",
+                    true => format!(
+                        "{}'s own commands are offered to the model",
+                        self.host.application.name()
+                    ),
+                    false => "no tools are offered".to_owned(),
                 })
                 .with(serde_json::json!({ "tools": self.configuration.tools })))
             }
