@@ -1640,8 +1640,10 @@ mod tests {
     #[test]
     fn a_row_and_a_group_head_scale_with_the_editor_font() {
         let renderer = TextRenderer::new();
-        let mut settings = LookValues::default();
-        settings.font_size = unluminous_shell::zoom::DEFAULT_FONT_SIZE;
+        let mut settings = LookValues {
+            font_size: unluminous_shell::zoom::DEFAULT_FONT_SIZE,
+            ..LookValues::default()
+        };
         let normal = Look::of(&settings, &renderer);
         assert_eq!(row_height(&normal), ROW_AT_DEFAULT);
         assert_eq!(group_head(&normal), GROUP_HEAD_AT_DEFAULT);

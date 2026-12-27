@@ -533,14 +533,19 @@ impl AgentTasks {
 mod tests_task_2556 {
     use super::*;
 
+    /// A board that keeps its settings and its skill file in a folder.
+    fn a_board_kept_in(folder: &std::path::Path) -> AgentTasks {
+        let pane = TasksPane { folder: Some(folder.to_path_buf()), ..TasksPane::default() };
+        AgentTasks { pane, ..AgentTasks::default() }
+    }
+
     /// A board whose plugin folder is a fresh temporary folder, so its skill file and its settings are its own.
     fn board_in(name: &str) -> (AgentTasks, PathBuf) {
         let folder = std::env::temp_dir()
             .join(format!("unluminous-task-2556-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).expect("a folder");
-        let mut board = AgentTasks::default();
-        board.folder = Some(folder.clone());
+        let board = a_board_kept_in(&folder);
         (board, folder)
     }
 
@@ -568,8 +573,7 @@ mod tests_task_2556 {
             board.asking.contains(&Request::ReloadFile(board.supervisor_skill_path())),
             "the window's tab holding the file is read again"
         );
-        let mut again = AgentTasks::default();
-        again.folder = Some(folder.clone());
+        let again = a_board_kept_in(&folder);
         assert_eq!(again.read_the_supervisor_skill(), "# Work at most 3 tickets at a time\n");
         assert!(!again.supervisor_skill_is_the_default());
         board.reset_the_supervisor_skill().expect("reset");

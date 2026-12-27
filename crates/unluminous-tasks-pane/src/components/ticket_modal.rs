@@ -2170,8 +2170,7 @@ mod tests {
     #[test]
     fn the_dialog_is_set_in_one_size_whatever_the_editor_is_set_to() {
         let renderer = TextRenderer::new();
-        let mut settings = LookValues::default();
-        settings.font_size = 32.0;
+        let settings = LookValues { font_size: 32.0, ..LookValues::default() };
         let look = Look::of(&settings, &renderer).at_a_fixed_size(BODY);
         assert_eq!(look.font_size, BODY);
         assert_eq!(look.scale(), 1.0, "nothing in the dialog is scaled up with the editor");

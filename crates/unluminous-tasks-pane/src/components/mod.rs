@@ -781,8 +781,10 @@ mod tests {
     #[test]
     fn the_boards_own_fixed_heights_scale_with_the_editor_font() {
         let renderer = TextRenderer::new();
-        let mut settings = LookValues::default();
-        settings.font_size = unluminous_shell::zoom::DEFAULT_FONT_SIZE;
+        let mut settings = LookValues {
+            font_size: unluminous_shell::zoom::DEFAULT_FONT_SIZE,
+            ..LookValues::default()
+        };
         let normal = Look::of(&settings, &renderer);
         // `padding: 22px 26px 18px` round a row 44 points tall.
         assert_eq!(header_height(&normal), 22.0 + 44.0 + 18.0);
