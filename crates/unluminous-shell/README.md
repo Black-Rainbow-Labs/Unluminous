@@ -24,9 +24,13 @@ egui-wgpu = { git = "https://github.com/jasonmcaffee/unluminous.git", rev = "<co
 wgpu-hal = { git = "https://github.com/jasonmcaffee/unluminous.git", rev = "<commit>" }
 ```
 
-Use the same revision in all three. The versions of `egui`, `eframe` and `wgpu` have to be the ones Unluminous's
-`Cargo.toml` names, and `vello_cpu` has to keep its `multithreading` feature off: egui draws its own text with the same
-crate, and turning the feature on stops it.
+Use the same revision in all three. The shell pins the versions of `egui-wgpu` and `wgpu-hal` that are patched, so a new
+lock file picks those rather than a newer release the patch would not apply to. If Cargo prints `Patch ... was not used
+in the crate graph`, that has gone wrong and the build is not the one described here.
+
+**Use `unluminous_shell::egui`, `unluminous_shell::eframe` and `unluminous_shell::rux`** rather than depending on them
+again, so there is one version of each. `vello_cpu` has to keep its `multithreading` feature off: egui draws its own text with the same
+crate, and turning that feature on stops it.
 
 The repository is private, and Cargo's own git client cannot sign in to it. In the workspace's `.cargo/config.toml`:
 

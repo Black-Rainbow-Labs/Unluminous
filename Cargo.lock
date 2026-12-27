@@ -7305,6 +7305,7 @@ dependencies = [
  "dispatch2",
  "eframe",
  "egui",
+ "egui-wgpu",
  "egui_kittest",
  "emf-core",
  "fontdb 0.24.0",
@@ -7322,6 +7323,7 @@ dependencies = [
  "unicode-segmentation",
  "unluminous-core",
  "vello_cpu",
+ "wgpu-hal",
  "windows-sys 0.61.2",
 ]
 

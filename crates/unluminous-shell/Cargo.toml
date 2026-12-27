@@ -26,6 +26,12 @@ unluminous-core.workspace = true
 rux.workspace = true
 egui.workspace = true
 eframe.workspace = true
+# **The two patched crates, at exactly the versions that are patched.** Cargo uses a `[patch]` only when its version
+# is the one chosen, and a workspace with a new lock file chooses the newest: task-3834's scratch workspace took
+# egui-wgpu 0.36.2 from crates.io and left the patched 0.36.1 unused. Pinned here, every workspace that depends on
+# the shell chooses the patched ones. Change these when `vendor/egui-wgpu` or `vendor/wgpu-hal` changes version.
+egui-wgpu = { version = "=0.36.1", default-features = false }
+wgpu-hal = { version = "=30.0.1", default-features = false }
 vello_cpu.workspace = true
 fontdb.workspace = true
 # Font files are mapped rather than copied into the heap (`services::text_renderer::Face`).

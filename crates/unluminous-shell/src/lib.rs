@@ -5,6 +5,9 @@
 //! [`product::Product`], and gives the menus, the rail and the dock its own action and panel types. `README.md` says
 //! how another workspace depends on this crate.
 
+// The versions the shell is built with, so an application names one crate rather than keeping four in step.
+pub use {eframe, egui, rux};
+
 pub mod components;
 pub mod dock;
 pub mod menu;

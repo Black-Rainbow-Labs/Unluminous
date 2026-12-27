@@ -3,18 +3,19 @@
 //!
 //! `cargo run -p unluminous-shell --example blank_window` opens it. `tests/blank_window.rs` takes its picture.
 
-use egui::{CornerRadius, Pos2, Rect};
 use unluminous_shell::components::title_bar::{self, MenuPlacement, RightEnd};
 use unluminous_shell::components::toast::{self, Kind, OfferAct, Pressed, Toasts};
 use unluminous_shell::components::{
     chrome_kit, controls, keyboard, modal, resize_edges, settings_kit, splitter,
 };
+use unluminous_shell::egui::{self, CornerRadius, Pos2, Rect};
 use unluminous_shell::menu::{Entry, Menu, Shortcut};
 use unluminous_shell::product::{Product, UpdateUrls};
 use unluminous_shell::services::text_renderer::TextRenderer;
 use unluminous_shell::services::{disk, windows_focus, windows_resize};
 use unluminous_shell::theme::{self, color, size, Theme};
 use unluminous_shell::window::{self, WindowOptions, SMALLEST_WINDOW};
+use unluminous_shell::{eframe, rux};
 
 /// Which application this is. Nothing in it is Unluminous's but the picture on the menu.
 pub const BLANK: Product = Product {
