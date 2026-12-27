@@ -22,6 +22,17 @@ pub struct Color {
 }
 
 impl Color {
+    /// The color `#RRGGBB` or `RRGGBB` names, or `None` for anything else.
+    /// @param text - the six digits, with or without the `#`
+    pub fn from_hex(text: &str) -> Option<Color> {
+        let text = text.trim().trim_start_matches('#');
+        if text.len() != 6 || !text.chars().all(|digit| digit.is_ascii_hexdigit()) {
+            return None;
+        }
+        let value = u32::from_str_radix(text, 16).ok()?;
+        Some(Color::rgb((value >> 16) as u8, (value >> 8) as u8, value as u8))
+    }
+
     pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
         Self { r, g, b }
     }

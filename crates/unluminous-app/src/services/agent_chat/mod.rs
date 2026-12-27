@@ -1071,54 +1071,7 @@ pub fn voice_request_into(verb: &str, state: &str, into: Option<&str>) -> Reques
     }
 }
 
-/// What a dictation into the draft remembers, so the words it adds go after what was there and a word typed
-/// by hand in the middle of it is kept. `task-2290`.
-///
-/// The window hands over **everything said so far** each time, the newest words still provisional, so the
-/// draft is worked out again from `base` rather than added to. When the draft is not what was last written
-/// into it, somebody typed: what they typed becomes the new `base`, and the words already shown are not
-/// written again.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Dictating {
-    base: String,
-    applied: String,
-    skip: usize,
-    shown: usize,
-}
-
-impl Dictating {
-    /// A dictation starting over `draft`, whose words stay in front of what is said.
-    /// @param draft - the text as it is when dictation starts
-    pub fn starting(draft: &str) -> Self {
-        Dictating {
-            applied: draft.to_owned(),
-            base: draft.trim_end().to_owned(),
-            skip: 0,
-            shown: 0,
-        }
-    }
-
-    /// The text again, as what was there before dictation followed by the words heard. A change typed by hand
-    /// since the last call becomes the new start, and the words already shown are not written twice.
-    /// @param draft - the text as it is now
-    /// @param words - everything said so far
-    pub fn put(&mut self, draft: &str, words: &str) -> String {
-        if draft != self.applied {
-            self.base = draft.trim_end().to_owned();
-            self.skip = self.shown;
-        }
-        let said: Vec<&str> = words.split_whitespace().collect();
-        let heard = said.iter().skip(self.skip).copied().collect::<Vec<&str>>().join(" ");
-        let next = match (self.base.is_empty(), heard.is_empty()) {
-            (true, _) => heard,
-            (false, true) => self.base.clone(),
-            (false, false) => format!("{} {heard}", self.base),
-        };
-        self.applied = next.clone();
-        self.shown = said.len();
-        next
-    }
-}
+pub use unluminous_shell::services::pane::Dictating;
 
 impl std::fmt::Debug for AgentChat {
     /// Written by hand because a `Client` holds a channel and a `Session` holds a whole transcript,

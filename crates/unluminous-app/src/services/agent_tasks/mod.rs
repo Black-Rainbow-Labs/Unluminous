@@ -39,7 +39,7 @@ use terminal::{AGENT_SESSION_MARKERS, PROMPT_CEILING};
 pub mod agent;
 pub mod board;
 pub mod board_terminal;
-pub mod clock;
+pub use unluminous_shell::services::instant as clock;
 pub mod commands;
 pub mod db;
 pub mod folder_trust;

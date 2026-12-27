@@ -621,14 +621,9 @@ fn debug_adapter(values: &Values) -> Result<Option<String>, String> {
     optional_registry_entry(word(values, "debug.adapter"), "debug.adapter", DEBUGGERS, "drives")
 }
 
-/// `#RRGGBB`, or `RRGGBB`.
+/// `#RRGGBB`, or `RRGGBB`. See [`Color::from_hex`].
 pub fn colour(text: &str) -> Option<Color> {
-    let text = text.trim().trim_start_matches('#');
-    if text.len() != 6 || !text.chars().all(|c| c.is_ascii_hexdigit()) {
-        return None;
-    }
-    let value = u32::from_str_radix(text, 16).ok()?;
-    Some(Color::rgb((value >> 16) as u8, (value >> 8) as u8, value as u8))
+    Color::from_hex(text)
 }
 
 #[cfg(test)]
