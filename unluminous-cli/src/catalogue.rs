@@ -35,83 +35,18 @@
 //! a command from this catalogue can always name every value with a flag and never has to count
 //! positions.
 
+use std::time::Duration;
+
 use serde_json::{Map, Value};
 
-/// What a value has to be, when the catalogue knows more about it than that it is text.
-///
-/// [`Argument::values`] narrows a value to a closed set of words; this narrows one to a number, and
-/// the two are the same idea applied to the two halves of the values that are not free text. It is
-/// declared once here and read in two places: the MCP schema gives such a property `integer` or
-/// `number` rather than `string`, so a model is stopped before it sends a word; and
-/// [`wrong_numbers`] refuses one that arrives anyway.
-///
-/// `task-1922` B13 is why it exists. [`crate::protocol::Request::number`] answers `None` both when a
-/// key is absent and when its value will not parse, so `window size --width nonsense` set no width,
-/// reported `ok`, and left the caller with no way to tell the two apart — which is `task-1804`'s own
-/// rule about a mistyped flag, wearing the value's clothes rather than the name's.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
-    /// Anything at all: a path, a name, a sentence, a word out of a closed set.
-    Text,
-    /// A whole number: a line, a column, a tab, a count, a node's id, a number of milliseconds.
-    Whole,
-    /// A number that may have a fractional part: a size in points, a share of a width, a zoom.
-    Number,
-}
-
-impl Kind {
-    /// What a refusal calls it, in the sentence that says what arrived instead.
-    pub fn named(&self) -> &'static str {
-        match self {
-            Kind::Text => "text",
-            Kind::Whole => "a whole number",
-            Kind::Number => "a number",
-        }
-    }
-}
-
-/// One value typed after the verb.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Argument {
-    pub name: &'static str,
-    pub required: bool,
-    /// True when this argument swallows the rest of the line, which is what text arguments do so
-    /// that `terminal send git status` needs no quotes.
-    pub rest: bool,
-    pub help: &'static str,
-    /// The words this argument accepts, when it is one of a closed set. Empty for free text, a
-    /// path, a number or anything else with no fixed list of answers. `usage()` prints these words
-    /// and the MCP tools narrow the argument's schema to an `enum` of them, so a model is told what
-    /// is accepted rather than finding out from a refusal.
-    pub values: &'static [&'static str],
-    /// What the value has to be. [`Kind::Text`] unless the argument was written as a number.
-    pub kind: Kind,
-}
-
-/// One `--name` or `--name value`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Flag {
-    pub name: &'static str,
-    /// The name of the value it takes. `None` makes it a switch that is either given or not.
-    pub value: Option<&'static str>,
-    pub help: &'static str,
-    /// What the value has to be. [`Kind::Text`] for a switch, which has no value at all.
-    pub kind: Kind,
-}
-
-/// One command.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Command {
-    /// The grouping it is typed under, or `""` when it is typed on its own.
-    pub area: &'static str,
-    pub verb: &'static str,
-    pub summary: &'static str,
-    pub arguments: &'static [Argument],
-    pub flags: &'static [Flag],
-    pub examples: &'static [&'static str],
-    /// True when the client answers it without a running Unluminous.
-    pub local: bool,
-}
+use unluminous_control::catalogue::{
+    argument, closed, number, number_option, option, rest, switch, whole, whole_option,
+    NO_ARGUMENTS, NO_FLAGS,
+};
+pub use unluminous_control::catalogue::{
+    argument_name, canonical_argument_name, kind_of, normalise_arguments, unknown_arguments,
+    value_names, Aliases, Argument, Catalogue, Command, Flag, Kind, SLACK_MS,
+};
 
 /// How long `notebook run --wait` waits for a run to finish when `--timeout` was not given: ten
 /// minutes, because a cell runs for as long as the code in it takes. `task-2220`.
@@ -136,14 +71,9 @@ pub const DEBUG_WAIT_MS: u64 = 30_000;
 /// A cold `cargo build` of a real project is minutes rather than seconds. See [`DEBUG_WAIT_MS`].
 pub const BUILD_WAIT_MS: u64 = 600_000;
 
-/// Added to a waiting command's own deadline, so the window's timeout is the one that fires.
-///
-/// A reply that says what it was waiting for is more use than one that says there was no answer.
-pub const SLACK_MS: u64 = 5_000;
-
 /// The longest any command in the catalogue waits, in milliseconds.
 ///
-/// **Derived rather than written down** (`task-1984` L2). `services::control::BACKSTOP` was 120
+/// **Derived rather than written down** (`task-1984` L2). The channel's backstop, `unluminous_control::control::backstop`, was 120
 /// seconds with a comment saying it was longer than any command's own wait, and `BUILD_WAIT_MS` is
 /// five times that -- so `debug start --wait-for-pause` on a cold cargo build answered `timed-out`
 /// after two minutes while the window was still correctly waiting, and the answer went to a
@@ -151,22 +81,47 @@ pub const SLACK_MS: u64 = 5_000;
 /// same way.
 ///
 /// A `const fn` rather than a `max` over `COMMANDS`, because `Command::waits_for` is the one place
-/// that knows and `the_backstop_outlasts_every_command_that_waits` is what checks the two agree.
+/// that knows and `the_backstop_outlasts_every_command_that_waits` in this file's tests is what checks the two agree.
 pub const fn longest_wait_ms() -> u64 {
     // `waits_for` answers with this for every command that answers at all, and it is the largest
     // number in this file by a factor of twenty.
     BUILD_WAIT_MS
 }
 
-impl Command {
-    /// What a person types, with a space: `tab open`.
-    pub fn typed(&self) -> String {
-        if self.area.is_empty() {
-            self.verb.to_owned()
-        } else {
-            format!("{} {}", self.area, self.verb)
-        }
-    }
+/// Unluminous's catalogue: [`COMMANDS`], and what is known about the list as a whole.
+///
+/// The parser, the window's check of a request and the MCP tools are all handed this one value
+/// (`unluminous_control::Catalogue`). The functions below it are the same questions asked of this catalogue.
+pub static CATALOGUE: Catalogue = Catalogue {
+    area_title,
+    area_note,
+    // A model guesses `editor open` before it finds `tab open`.
+    aliases: &[Aliases {
+        area: "editor",
+        verbs: &["open", "reload", "save", "close"],
+        of: "tab",
+        note: "File verbs open, reload, save and close are aliases for the corresponding tab commands.",
+    }],
+    held_back: crate::mcp::tools::HELD_BACK,
+    narrow: crate::mcp::tools::NARROW,
+    // The code index's own host answers these.
+    windowless: &["search"],
+    // The answer's text is already cut to a budget, and the structured form is the same hits again (`task-2139`).
+    text_only: &["search"],
+    // `batch`'s steps. `batch::steps_from` reads the one string the command line gives and the array a tool call does.
+    lists: &["steps"],
+    // `editor lines move --by -1` is up.
+    signed: &["by"],
+    hint: argument_hint,
+    waits_for: |command| command.waits_for(),
+    longest_wait_ms: longest_wait_ms(),
+    ..Catalogue::new(COMMANDS)
+};
+
+/// What Unluminous knows about one of its commands that the command itself does not say.
+pub trait UnluminousCommand {
+    /// The usage line, `unluminous-cli` first: the command, then each argument, then each flag.
+    fn usage(&self) -> String;
 
     /// How long the **window** waits for this command when its wait switch was given and
     /// `--timeout` was not, in milliseconds. `None` for a command whose own wait is shorter than the
@@ -178,20 +133,7 @@ impl Command {
     /// than [`DEBUG_WAIT_MS`], because whether a build has to happen first is something the window
     /// knows and the client cannot -- and waiting too long costs nothing, since the window answers
     /// its own timeout as soon as it fires and says what it was waiting for.
-    pub fn waits_for(&self) -> Option<u64> {
-        match (self.area, self.verb) {
-            (
-                "debug",
-                "start" | "continue" | "step-over" | "step-into" | "step-out" | "run-to" | "status",
-            ) => Some(BUILD_WAIT_MS),
-            // A cell can run for as long as the code in it takes; ten minutes, which `--timeout`
-            // lengthens. `task-2220`.
-            ("notebook", "run") => Some(NOTEBOOK_WAIT_MS),
-            // Adding an agent from the ACP registry, which may download one (`task-2308`).
-            ("settings", "acp-add" | "acp-update") => Some(BUILD_WAIT_MS),
-            _ => None,
-        }
-    }
+    fn waits_for(&self) -> Option<u64>;
 
     /// Whether the window answers this command on a **later frame** than the one it arrived on.
     ///
@@ -207,7 +149,34 @@ impl Command {
     /// this crate cannot see, the dependency pointing the other way.
     /// `every_command_that_holds_its_answer_says_so_in_the_catalogue` in
     /// `crates/unluminous-app/tests/command_line.rs` drives them and is what keeps the two in step.
-    pub fn answered_later(&self) -> bool {
+    fn answered_later(&self) -> bool;
+
+    /// How long a client should wait for this command, given whatever `--timeout` or `--wait` said. The rule is
+    /// `unluminous_control::Catalogue::deadline`.
+    fn deadline(&self, asked: Option<u64>, default: Duration) -> Duration;
+}
+
+impl UnluminousCommand for Command {
+    fn usage(&self) -> String {
+        crate::PROGRAM.usage(self)
+    }
+
+    fn waits_for(&self) -> Option<u64> {
+        match (self.area, self.verb) {
+            (
+                "debug",
+                "start" | "continue" | "step-over" | "step-into" | "step-out" | "run-to" | "status",
+            ) => Some(BUILD_WAIT_MS),
+            // A cell can run for as long as the code in it takes; ten minutes, which `--timeout`
+            // lengthens. `task-2220`.
+            ("notebook", "run") => Some(NOTEBOOK_WAIT_MS),
+            // Adding an agent from the ACP registry, which may download one (`task-2308`).
+            ("settings", "acp-add" | "acp-update") => Some(BUILD_WAIT_MS),
+            _ => None,
+        }
+    }
+
+    fn answered_later(&self) -> bool {
         matches!(
             (self.area, self.verb),
             ("", "status")
@@ -242,231 +211,15 @@ impl Command {
         )
     }
 
-    /// How long a client should wait for this command, given whatever `--timeout` or `--wait` said.
-    ///
-    /// One reading of the rule, in the crate both the command line and the MCP driver depend on,
-    /// because `task-1691` had already found what two readings cost. `asked` is the largest number
-    /// the call gave for `timeout` or `wait`, in milliseconds.
-    ///
-    /// - A command that **waits on purpose** -- one with a `timeout` or `wait` flag of its own --
-    ///   gets whatever it was told to wait for plus [`SLACK_MS`], never less than the client's own
-    ///   default, and never less than [`Command::waits_for`] when the call named no number at all.
-    /// - Every other command uses `asked` exactly as given, so `--timeout 500 tab list` fails in half
-    ///   a second. `task-1691` reported that a floor made failing fast impossible.
-    pub fn deadline(
-        &self,
-        asked: Option<u64>,
-        default: std::time::Duration,
-    ) -> std::time::Duration {
-        let waits = self.flag("timeout").is_some() || self.flag("wait").is_some();
-        if !waits {
-            return asked.map(std::time::Duration::from_millis).unwrap_or(default);
-        }
-        let mine = match asked {
-            Some(asked) => asked + SLACK_MS,
-            None => self.waits_for().map(|wait| wait + SLACK_MS).unwrap_or(0),
-        };
-        default.max(std::time::Duration::from_millis(mine))
-    }
-
-    /// What goes over the wire, with a dot: `tab.open`. Two spellings of one name, because a
-    /// command line is typed with spaces and a JSON key holding a space is a nuisance in every
-    /// language that has to read it.
-    pub fn wire(&self) -> String {
-        if self.area.is_empty() {
-            self.verb.to_owned()
-        } else {
-            format!("{}.{}", self.area, self.verb)
-        }
-    }
-
-    /// The usage line: the command, then each argument, then each flag.
-    ///
-    /// An argument with a closed set of `values` prints those words joined by `|` in place of its
-    /// name -- `<add|remove|list>` rather than `<action>` -- so the words in the summary and the
-    /// words in the usage line cannot drift apart.
-    pub fn usage(&self) -> String {
-        let mut line = format!("unluminous-cli {}", self.typed());
-        for argument in self.arguments {
-            let shown = if argument.values.is_empty() {
-                argument.name.to_owned()
-            } else {
-                argument.values.join("|")
-            };
-            if argument.required {
-                line.push_str(&format!(" <{shown}>"));
-            } else {
-                line.push_str(&format!(" [{shown}]"));
-            }
-        }
-        for flag in self.flags {
-            match flag.value {
-                Some(value) => line.push_str(&format!(" [--{} <{value}>]", flag.name)),
-                None => line.push_str(&format!(" [--{}]", flag.name)),
-            }
-        }
-        line
-    }
-
-    /// The flag by this name, if the command has one.
-    pub fn flag(&self, name: &str) -> Option<&'static Flag> {
-        self.flags.iter().find(|flag| flag.name == name)
+    fn deadline(&self, asked: Option<u64>, default: Duration) -> Duration {
+        CATALOGUE.deadline(self, asked, default)
     }
 }
 
-/// A value's name with any leading dashes taken off.
-///
-/// The usage lines spell a flag `--permanent`, so that is what a caller writing a request from the
-/// catalogue sends it as, and `permanent` is the name the window reads. Both are the same name and
-/// this is where they are made the same name. Only the *leading* dashes go: `from-line` and
-/// `wait-for` have one in the middle and it is part of the name.
-pub fn argument_name(key: &str) -> &str {
-    key.trim_start_matches('-')
-}
-
-/// Convert a caller's spelling of an argument to the kebab-case name in the catalogue.
-///
-/// Leading dashes, underscores, and word-boundary capitals are presentation differences, not
-/// different values. Keeping this conversion here gives the control channel and MCP resolver one
-/// rule to share.
-pub fn canonical_argument_name(key: &str) -> String {
-    let trimmed = argument_name(key);
-    let mut canonical = String::with_capacity(trimmed.len());
-    let mut previous_is_word = false;
-    for character in trimmed.chars() {
-        if character == '_' {
-            canonical.push('-');
-            previous_is_word = false;
-        } else if character.is_ascii_uppercase() {
-            if previous_is_word && !canonical.ends_with('-') {
-                canonical.push('-');
-            }
-            canonical.push(character.to_ascii_lowercase());
-            previous_is_word = true;
-        } else {
-            canonical.push(character);
-            previous_is_word = character.is_ascii_lowercase() || character.is_ascii_digit();
-        }
-    }
-    canonical
-}
-
-/// Every key with its leading dashes taken off.
-///
-/// A key already spelled without them wins, so a request carrying both `permanent` and
-/// `--permanent` keeps the one the window would have read and does not depend on which order a JSON
-/// object happened to be in.
-pub fn normalise_arguments(arguments: Map<String, Value>) -> Map<String, Value> {
-    if arguments.keys().all(|key| canonical_argument_name(key) == *key) {
-        return arguments;
-    }
-    let mut out = Map::new();
-    for (key, value) in &arguments {
-        if canonical_argument_name(key) == *key {
-            out.insert(key.clone(), value.clone());
-        }
-    }
-    for (key, value) in arguments {
-        let name = canonical_argument_name(&key);
-        if !out.contains_key(&name) {
-            out.insert(name, value);
-        }
-    }
-    out
-}
-
-/// Every name this command takes a value under: its positional arguments and its flags.
-///
-/// One list rather than two, because the wire has one object and the window reads a positional and a
-/// flag through the same name — which is what the module's own documentation says the client's job
-/// is.
-pub fn value_names(command: &Command) -> Vec<&'static str> {
-    let mut names: Vec<&'static str> = command.arguments.iter().map(|value| value.name).collect();
-    names.extend(command.flags.iter().map(|flag| flag.name));
-    names
-}
-
-/// The keys in a request that this command has no value called.
-///
-/// A mistyped name is a request that did something other than what it said, and the client already
-/// refuses one on the command line — "a mistyped flag quietly treated as text is a command that did
-/// the wrong thing without saying so". A request that arrives over the wire from an agent has the
-/// same fault and had no such answer, so this is that rule made available to the window and to the
-/// MCP server. Keys are compared after [`normalise_arguments`], so a spelling with dashes is not
-/// what makes one unknown.
-pub fn unknown_arguments(command: &Command, arguments: &Map<String, Value>) -> Vec<String> {
-    let known = value_names(command);
-    arguments
-        .keys()
-        .map(|key| canonical_argument_name(key))
-        .filter(|name| !known.contains(&name.as_str()))
-        .collect()
-}
-
-/// What kind of value this command takes under this name, or `None` when it takes none.
-///
-/// One lookup over the positional arguments and the flags together, because the wire has one object
-/// and the window reads a positional and a flag through the same name.
-pub fn kind_of(command: &Command, name: &str) -> Option<Kind> {
-    let name = canonical_argument_name(name);
-    if let Some(argument) = command.arguments.iter().find(|value| value.name == name) {
-        return Some(argument.kind);
-    }
-    command.flags.iter().find(|flag| flag.name == name).map(|flag| flag.kind)
-}
-
-/// The keys in a request whose value is not the number the catalogue says that key holds, with what
-/// arrived under each.
-///
-/// The companion to [`unknown_arguments`], and the same rule: a value that cannot be used is refused
-/// rather than dropped, so a caller is told instead of being told the command worked.
-/// [`crate::protocol::Request::number`] answers `None` for both an absent key and an unusable one,
-/// so `window size --width nonsense` set no width and reported success — `task-1804`'s rule about a
-/// mistyped name, applied to a value whose name is spelled perfectly well.
-///
-/// **What is accepted here is exactly what `Request::number` reads**, because a declaration and its
-/// reader disagreeing would put a value back in the gap this closes: a number however it was
-/// spelled, including as text, since a person typing `--line 42` and a program sending `42` mean the
-/// same thing. A `null` is an absent value everywhere else on this wire and is one here too.
-///
-/// A fraction where a line belongs is not refused, because `Request::whole` truncates it. A negative
-/// whole number is, other than one in [`SIGNED_WHOLE_NUMBERS`]: `Request::whole` reads a negative as
-/// no value at all, so `editor caret --line -3` was answered as a question about where the caret was.
+/// The values in a request that this command takes as a number and that are not one, each beside what arrived.
 pub fn wrong_numbers(command: &Command, arguments: &Map<String, Value>) -> Vec<(String, String)> {
-    let mut out = Vec::new();
-    for (key, value) in arguments {
-        let name = canonical_argument_name(key);
-        match kind_of(command, &name) {
-            Some(Kind::Whole) | Some(Kind::Number) => {}
-            _ => continue,
-        }
-        // **`is_finite` as well as `is_ok`** (`task-1984` L10). `f64::parse` accepts `nan`, `inf`
-        // and `-inf`, so `input move nan nan` fed a NaN pointer position to egui: nothing is
-        // hovered, nothing is clicked, and nothing anywhere says why.
-        let read = match value {
-            Value::Number(number) => number.as_f64(),
-            Value::String(text) => text.trim().parse::<f64>().ok(),
-            Value::Null => Some(0.0),
-            _ => None,
-        };
-        // **A whole number below nought is refused too**, except for the one that is a direction.
-        // `Request::whole` reads a negative as nothing given, so `editor caret --line -3` read the
-        // caret and answered as though no line had been named.
-        let signed = SIGNED_WHOLE_NUMBERS.contains(&name.as_str());
-        let readable = read.is_some_and(|read| {
-            read.is_finite()
-                && (signed || read >= 0.0 || kind_of(command, &name) != Some(Kind::Whole))
-        });
-        if !readable {
-            out.push((name, as_written(value)));
-        }
-    }
-    out
+    CATALOGUE.wrong_numbers(command, arguments)
 }
-
-/// The whole numbers that may be below nought, because they say which way as well as how far:
-/// `editor lines move --by -1` is up.
-const SIGNED_WHOLE_NUMBERS: [&str; 1] = ["by"];
 
 #[cfg(test)]
 mod not_a_number {
@@ -511,17 +264,6 @@ mod not_a_number {
     }
 }
 
-/// What a refusal quotes back, which is the value as the caller wrote it rather than as JSON.
-///
-/// A string is quoted without its quotation marks, because `nonsense` is what was typed and
-/// `"nonsense"` is what the wire made of it.
-fn as_written(value: &Value) -> String {
-    match value {
-        Value::String(text) => text.clone(),
-        other => other.to_string(),
-    }
-}
-
 /// The command an agent most likely meant when it puts a neighbouring command's value on this one.
 ///
 /// These are intentionally explicit: a generic search would offer several equally plausible
@@ -538,38 +280,19 @@ pub fn argument_hint(command: &Command, name: &str) -> Option<&'static str> {
     }
 }
 
-/// Find a command by what a person typed or by what goes over the wire.
-///
-/// Both spellings are accepted from both sides, so `unluminous-cli tab.open` works and a program that
-/// only has the typed name can send it. An abbreviation is not accepted: `clig.dev` asks for
-/// explicit aliases rather than unique prefixes, because a prefix that is unique today stops being
-/// unique when a command is added and somebody's script quietly starts doing something else.
+/// Find a command by what a person typed or by what goes over the wire. An abbreviation is not accepted.
 pub fn find(name: &str) -> Option<&'static Command> {
-    let wanted = name.trim().replace(' ', ".");
-    let wanted = match wanted.as_str() {
-        "editor.open" => "tab.open",
-        "editor.reload" => "tab.reload",
-        "editor.save" => "tab.save",
-        "editor.close" => "tab.close",
-        _ => wanted.as_str(),
-    };
-    COMMANDS.iter().find(|command| command.wire() == wanted)
+    CATALOGUE.find(name)
 }
 
 /// Every area, in the order the help lists them.
 pub fn areas() -> Vec<&'static str> {
-    let mut out: Vec<&'static str> = Vec::new();
-    for command in COMMANDS {
-        if !command.area.is_empty() && !out.contains(&command.area) {
-            out.push(command.area);
-        }
-    }
-    out
+    CATALOGUE.areas()
 }
 
 /// The commands in one area.
 pub fn in_area(area: &str) -> Vec<&'static Command> {
-    COMMANDS.iter().filter(|command| command.area == area).collect()
+    CATALOGUE.in_area(area)
 }
 
 /// What an area is called where it is given a heading of its own.
@@ -655,41 +378,6 @@ pub fn area_note(area: &'static str) -> &'static str {
     }
 }
 
-const fn argument(name: &'static str, required: bool, help: &'static str) -> Argument {
-    Argument { name, required, rest: false, help, values: NO_VALUES, kind: Kind::Text }
-}
-
-/// An argument that takes the rest of the line, so the text after it needs no quoting.
-const fn rest(name: &'static str, required: bool, help: &'static str) -> Argument {
-    Argument { name, required, rest: true, help, values: NO_VALUES, kind: Kind::Text }
-}
-
-/// An argument that is a whole number: a line, a column, a position, a node's id.
-///
-/// Written this way rather than as [`argument`] so that a word sent where a number belongs is
-/// refused rather than dropped. See [`Kind`].
-const fn whole(name: &'static str, required: bool, help: &'static str) -> Argument {
-    Argument { name, required, rest: false, help, values: NO_VALUES, kind: Kind::Whole }
-}
-
-/// An argument that is a number and may have a fractional part: a size in points, a share, a zoom.
-const fn number(name: &'static str, required: bool, help: &'static str) -> Argument {
-    Argument { name, required, rest: false, help, values: NO_VALUES, kind: Kind::Number }
-}
-
-/// An argument that only ever holds one of a closed set of words, such as `add, remove or list`.
-///
-/// `values` is what the summary already says in prose — this is that same list made data, so
-/// `usage()` can print it and the MCP schema can narrow to an `enum` instead of a free string.
-const fn closed(
-    name: &'static str,
-    required: bool,
-    help: &'static str,
-    values: &'static [&'static str],
-) -> Argument {
-    Argument { name, required, rest: false, help, values, kind: Kind::Text }
-}
-
 /// `--path` on a command that acts on the file that is showing (`task-2314`).
 ///
 /// A job an agent is given names a file, and these commands acted only on the tab that was showing,
@@ -707,28 +395,6 @@ pub const FILE: Flag = option(
 pub fn acts_on_a_named_file(command: &Command) -> bool {
     command.flags.contains(&FILE)
 }
-
-const fn switch(name: &'static str, help: &'static str) -> Flag {
-    Flag { name, value: None, help, kind: Kind::Text }
-}
-
-const fn option(name: &'static str, value: &'static str, help: &'static str) -> Flag {
-    Flag { name, value: Some(value), help, kind: Kind::Text }
-}
-
-/// A `--name` whose value is a whole number: a line, a tab, a count, a number of milliseconds.
-const fn whole_option(name: &'static str, value: &'static str, help: &'static str) -> Flag {
-    Flag { name, value: Some(value), help, kind: Kind::Whole }
-}
-
-/// A `--name` whose value is a number and may have a fractional part.
-const fn number_option(name: &'static str, value: &'static str, help: &'static str) -> Flag {
-    Flag { name, value: Some(value), help, kind: Kind::Number }
-}
-
-const NO_ARGUMENTS: &[Argument] = &[];
-const NO_FLAGS: &[Flag] = &[];
-const NO_VALUES: &[&str] = &[];
 
 /// The one list.
 pub const COMMANDS: &[Command] = &[
@@ -5480,5 +5146,21 @@ mod tests {
         assert_eq!(open.usage(), "unluminous-cli tab open <path> [--transient] [--permanent]");
         let close = find("tab close").expect("tab close");
         assert_eq!(close.usage(), "unluminous-cli tab close [tab] [--discard]");
+    }
+
+    /// The channel's backstop outlasts every command in the catalogue that waits on purpose.
+    ///
+    /// `task-1984` L2. It was 120 seconds with a comment saying it was longer than any command's own wait, while
+    /// `BUILD_WAIT_MS` was five times that, so `debug start --wait-for-pause` on a cold cargo build answered
+    /// `timed-out` while the window was still correctly waiting. It is the catalogue's `longest_wait_ms` and
+    /// [`SLACK_MS`] more now, and this is what keeps that number true.
+    #[test]
+    fn the_longest_wait_is_no_shorter_than_any_commands_own() {
+        let waiting: Vec<u64> = COMMANDS.iter().filter_map(|command| command.waits_for()).collect();
+        assert!(!waiting.is_empty(), "some command in the catalog waits on purpose");
+        for waits in waiting {
+            assert!(CATALOGUE.longest_wait_ms >= waits, "{waits} ms is longer than the longest");
+        }
+        assert!(CATALOGUE.longest_wait_ms >= BUILD_WAIT_MS);
     }
 }

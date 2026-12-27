@@ -2,7 +2,13 @@
 //! on it, one modal and a toast, under a name of its own.
 //!
 //! `cargo run -p unluminous-shell --example blank_window` opens it. `tests/blank_window.rs` takes its picture.
+//! `--agent-control` lets an agent drive it through the five commands in `blank_window/commands.rs`.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
+use unluminous_control::control::{Pending, Server};
+use unluminous_control::screenshot::Shot;
 use unluminous_shell::components::title_bar::{self, MenuPlacement, RightEnd};
 use unluminous_shell::components::toast::{self, Kind, OfferAct, Pressed, Toasts};
 use unluminous_shell::components::{
@@ -16,6 +22,9 @@ use unluminous_shell::services::{disk, windows_focus, windows_resize};
 use unluminous_shell::theme::{self, color, size, Theme};
 use unluminous_shell::window::{self, WindowOptions, SMALLEST_WINDOW};
 use unluminous_shell::{eframe, rux};
+
+#[path = "blank_window/commands.rs"]
+pub mod commands;
 
 /// Which application this is. Nothing in it is Unluminous's but the picture on the menu.
 pub const BLANK: Product = Product {
@@ -39,6 +48,10 @@ pub enum Action {
     OpenTheDialog,
     SayHello,
     Choose(usize),
+    /// Lock the window, or unlock it. A locked one refuses every command but `status`.
+    Lock,
+    /// Open the channel an agent drives the window down, or close it.
+    LetAgentsIn,
     Quit,
 }
 
@@ -64,6 +77,12 @@ pub struct BlankWindow {
     native_resize: bool,
     unlatch: windows_resize::Unlatch,
     edge: Option<resize_edges::EdgeDrag>,
+    /// Shared with the channel, which asks before it hands over a command.
+    locked: Rc<Cell<bool>>,
+    /// `None` while nothing may drive this window.
+    pub channel: Option<Server>,
+    /// The pictures asked for and not yet taken.
+    waiting: Vec<(Pending, Shot)>,
 }
 
 impl BlankWindow {
@@ -87,6 +106,9 @@ impl BlankWindow {
             native_resize: false,
             unlatch: windows_resize::Unlatch::default(),
             edge: None,
+            locked: Rc::default(),
+            channel: None,
+            waiting: Vec::new(),
         }
     }
 
@@ -107,6 +129,10 @@ impl BlankWindow {
                     Entry::item("Say Hello", Action::SayHello),
                     Entry::Separator,
                     Entry::Submenu { name: "Theme".to_owned(), entries: themes.collect() },
+                    Entry::Separator,
+                    Entry::item("Lock", Action::Lock).checked(self.locked.get()),
+                    Entry::item("Let Agents Drive This Window", Action::LetAgentsIn)
+                        .checked(self.channel.is_some()),
                 ],
             },
         ]
@@ -122,6 +148,8 @@ impl BlankWindow {
                 theme::activate(self.themes[index].clone());
                 theme::apply_scaled(ctx, theme::interface_zoom(ctx));
             }
+            Action::Lock => self.locked.set(!self.locked.get()),
+            Action::LetAgentsIn => self.listen(ctx, self.channel.is_none()),
             Action::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
         }
     }
@@ -131,6 +159,7 @@ impl BlankWindow {
         let ctx = ui.ctx().clone();
         theme::keep_egui_on_the_theme(&ctx);
         keyboard::hold_the_keyboard(ui, false);
+        self.answer_the_channel(&ctx);
         let full = ctx.content_rect();
         let menus = self.menus();
         let mut action = action_for_the_keys(&ctx, &menus);
@@ -323,5 +352,10 @@ fn main() -> eframe::Result {
     let mut options = WindowOptions::new(disk::settings_folder(&BLANK));
     options.size = egui::vec2(900.0, 600.0);
     options.background = std::env::args().any(|argument| argument == "--background");
-    window::run(BLANK, options, |cc| Box::new(BlankWindow::new(&cc.egui_ctx)))
+    let agents = std::env::args().any(|argument| argument == "--agent-control");
+    window::run(BLANK, options, move |cc| {
+        let mut window = BlankWindow::new(&cc.egui_ctx);
+        window.listen(&cc.egui_ctx, agents);
+        Box::new(window)
+    })
 }

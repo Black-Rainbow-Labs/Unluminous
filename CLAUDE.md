@@ -426,8 +426,9 @@ publish. Five rules:
 | `unluminous-dap` | The Debug Adapter Protocol: the `Content-Length` framing, the typed messages, the session state machine, and the thread an adapter is spoken to on. | Any user interface dependency, and any knowledge of *which* adapter to start — where `lldb-dap` lives on this machine is knowledge about the machine, and it lives in `unluminous-app`. Its tests run against scripted adapters with no process. |
 | `unluminous-db` | Reading and changing a database: the PostgreSQL v3 wire protocol, SCRAM-SHA-256, SQLite through `rusqlite`, Inillucent through `inillucent-driver`, the vector a search index stores, the values a grid draws, the statements a pending change becomes, and the thread a query runs on. | Any user interface dependency. Its tests run with no window and, for the PostgreSQL half, against a scripted server on `127.0.0.1:0` replaying fixed bytes. |
 | `unluminous-shell` | The window with no editor in it, for Unluminous and for every other application built on it (`task-3834`): the frameless window and what each platform needs for it, the theme, the controls, dialogs, title bar, rail and docking, the text renderer, pictures, the settings folder, the keychain, and the window test harness. | Anything that knows it is an editor, and the word Unluminous: the product name, the settings folder, the environment variable prefix and the update addresses come from a `Product`. |
+| `unluminous-control` | Driving a window from the command line and by an agent, for Unluminous and for every other application (`task-3835`): the wire, the instance files, the parser, the MCP server and tool generator, the installer, and behind its `window` feature the channel, injected input, `window screenshot` and the hosted endpoint. | A command of Unluminous's, the word Unluminous, and `unluminous-shell`: the names come from a `Program` and the commands from its `Catalogue`. |
 | `unluminous-app` | The window: drawing, input, real fonts, the settings on disk, the menus, and the plugin registry. | Editor behavior, terminal emulation or git plumbing. Those belong in the crates above. |
-| `unluminous-cli` | The command line: the catalogue of commands, the wire format, and the client program. It lives in `unluminous-cli/` beside its own documentation rather than under `crates/`, because the two are read together. | Anything that depends on `unluminous-app`. The dependency points one way, so the client stays a small program with no window, no graphics card and no fonts behind it. |
+| `unluminous-cli` | The command line: Unluminous's catalogue of commands, what it adds to `unluminous-control`, and the client program. It lives in `unluminous-cli/` beside its own documentation rather than under `crates/`, because the two are read together. | Anything that depends on `unluminous-app`. The dependency points one way, so the client stays a small program with no window, no graphics card and no fonts behind it. |
 
 ### The shell is shared, and four rules keep it that way (`task-3834`)
 
@@ -443,6 +444,22 @@ publish. Five rules:
   anything that writes to the disk or holds a secret is handed the product, the folder or the service name.
 - **The colors of code are the theme's extension** (`theme::CodeColours`); every other color, git's included, is a
   role in the shell's palette.
+
+### The command channel, the parser and the MCP server are shared too (`task-3835`)
+
+`crates/unluminous-control/README.md` says what is in it. `unluminous_cli::PROGRAM` is the one value that says it is
+Unluminous being driven, and `catalogue::CATALOGUE` is the list with what is known about it.
+
+- **A command is still a row in `unluminous-cli/src/catalogue.rs`** and an arm in `app/cli.rs`. A fact about a command that
+  the generator needs, such as a tool of its own or a wait, is a field of `CATALOGUE` or `mcp::tools::NARROW`.
+- **`unluminous-cli`'s modules keep their old paths as thin bindings** to `PROGRAM`: `mcp::tools::tools(shape)`,
+  `client::choose(..)`, `parse::parse(words)`. Change the machinery in `unluminous-control` and the wording or a rule
+  about Unluminous's commands in `unluminous-cli`, whose tests hold it against the real catalogue. A path in this document
+  such as `services/control.rs` or `mcp/server.rs` is in `unluminous-control` when what it describes is not here.
+- **`Command::usage`, `waits_for`, `answered_later` and `deadline` are the trait `catalogue::UnluminousCommand`.**
+- **A command answered in the MCP server's process** (`batch`, `search`, `git diff`) is an arm of `mcp::driver::AnsweredHere`.
+- **A command a host may refuse is asked about before dispatch** (`Options::refuse`), and again before a held answer is
+  given. Unluminous refuses nothing and its channel is open; another application need not.
 
 `unluminous-app` is laid out in four folders and a new file belongs in one of them:
 

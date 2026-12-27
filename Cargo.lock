@@ -7185,6 +7185,7 @@ dependencies = [
  "unicode-segmentation",
  "unluminous-chat",
  "unluminous-cli",
+ "unluminous-control",
  "unluminous-core",
  "unluminous-dap",
  "unluminous-db",
@@ -7222,6 +7223,19 @@ version = "1.40.1"
 dependencies = [
  "atrius-index",
  "blake3",
+ "libc",
+ "serde_json",
+ "unluminous-control",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "unluminous-control"
+version = "1.40.1"
+dependencies = [
+ "egui",
+ "getrandom 0.3.4",
+ "image",
  "libc",
  "serde_json",
  "windows-sys 0.61.2",
@@ -7321,6 +7335,7 @@ dependencies = [
  "serde_json",
  "tracing-core",
  "unicode-segmentation",
+ "unluminous-control",
  "unluminous-core",
  "vello_cpu",
  "wgpu-hal",

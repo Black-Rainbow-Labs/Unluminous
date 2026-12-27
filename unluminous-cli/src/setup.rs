@@ -572,7 +572,7 @@ fn agent_step(client: Client, options: &Options, machine: &Machine) -> Step {
             Some(program) => install::Agent::At(program.clone()),
             None => install::Agent::Nothing,
         },
-        ..Wanted::default()
+        ..install::wanted()
     };
     let file = client.file(&wanted);
     let detail = json!({

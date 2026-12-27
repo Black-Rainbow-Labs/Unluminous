@@ -220,7 +220,7 @@ fn server_card(
             outcome.changed = true;
         }
         card.row("State", None, |row| {
-            row.status(&running.message());
+            row.status(&running.message(&unluminous_cli::PROGRAM));
         });
     });
 }
@@ -284,5 +284,5 @@ fn shape_name(shape: Shape) -> &'static str {
 /// wants a URL, and it is not what an install button should quietly write: a configuration naming a
 /// port would stop working the moment the tick box above it was cleared.
 fn wanted_from(settings: &Settings, program: &Path) -> Wanted {
-    Wanted { port: settings.mcp_port, program: PathBuf::from(program), ..Wanted::default() }
+    Wanted { port: settings.mcp_port, program: PathBuf::from(program), ..install::wanted() }
 }

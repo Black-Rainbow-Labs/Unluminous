@@ -59,6 +59,8 @@ use crate::components::prompt_dialog::{Prompt, Purpose};
 use crate::components::references::{self, References};
 use crate::components::status_bar;
 use crate::services::browser::BrowserCommand;
+use unluminous_control::screenshot;
+
 use crate::services::control::Pending;
 use crate::services::file_kind;
 use crate::services::run_configurations::{self, Configuration, Origin};
@@ -120,22 +122,11 @@ pub enum GitAnswer {
 
 /// A request that has been accepted and is waiting for something.
 pub enum Waiting {
-    /// A picture of the window, once it has stopped moving and one has been painted.
+    /// A picture of the window, or of one rectangle of it, once it has stopped moving and one has been painted.
     ///
-    /// `settle` counts the frames still to be drawn before the picture is asked for. It exists
-    /// because a screenshot taken on the frame a command lands catches the window **mid animation**:
-    /// egui fades a modal and its backdrop in over about a twelfth of a second, and the first
-    /// picture of a newly opened `Settings` showed the editor's text through it, half faded. That is
-    /// what the window really looked like at that instant, and it is not what anybody wanted to be
-    /// shown. Settling first costs a quarter of a second and makes the picture the answer to "what
-    /// does it look like now" rather than "what did it look like on the way there".
-    /// A picture of the window, or of one rectangle of it.
-    ///
-    /// `crop` is `task-1904`'s: *"see screenshots"* of a browser node means a picture of that node
-    /// rather than of the whole window, and cutting the window's own picture is the honest way to
-    /// take one - a native child view is composited by the operating system, so nothing inside
-    /// Unluminous can render it on its own.
-    Screenshot { path: PathBuf, until: Instant, settled: Instant, asked: bool, crop: Option<Rect> },
+    /// The rectangle is `task-1904`'s: a picture of a browser node is that node cut out of the window's own picture,
+    /// because a native child view is composited by the operating system and nothing inside Unluminous can render it.
+    Screenshot(screenshot::Shot),
     /// Input that has been queued and not yet reached a frame.
     ///
     /// **A count rather than a flag**, which is the shape `DebugState::reads` already has: two `input`
@@ -266,8 +257,8 @@ pub struct CliRename {
 impl Waiting {
     fn until(&self) -> Instant {
         match self {
-            Waiting::Screenshot { until, .. }
-            | Waiting::Input { until, .. }
+            Waiting::Screenshot(shot) => shot.until(),
+            Waiting::Input { until, .. }
             | Waiting::TerminalText { until, .. }
             | Waiting::RunOutput { until, .. }
             | Waiting::ModalResults { until, .. }
@@ -300,82 +291,6 @@ pub(crate) fn ok(request: &Request, message: impl Into<String>, result: Value) -
 /// Refuse it, with a code a caller can match on and a sentence a person can read.
 pub(crate) fn no(request: &Request, code: &str, message: impl Into<String>) -> Outcome {
     Outcome::Reply(Reply::failed(&request.command, code, message))
-}
-
-/// A value the command has no name for is refused, rather than being dropped and the command run as
-/// though it had not been sent.
-///
-/// A caller that misspells a name gets a reply saying so instead of a success that did something
-/// other than what was asked. `run output --tail 40` written with the dashes intact used to return
-/// the whole screen and say it had worked, and `tab open --permanent` used to leave the tab
-/// transient — both of them silently, which is the fault this closes. The dashes themselves are not
-/// what makes a name unknown: they are taken off when the request is read.
-///
-/// A command this version does not have is left alone, because the answer to that is the sentence
-/// naming the command, which the area dispatch below already writes.
-fn unknown_argument_refusal(request: &Request) -> Option<Outcome> {
-    let command = unluminous_cli::catalogue::find(&request.command)?;
-    let unknown = unluminous_cli::catalogue::unknown_arguments(command, &request.arguments);
-    if unknown.is_empty() {
-        return None;
-    }
-    let takes = unluminous_cli::catalogue::value_names(command);
-    let says = match takes.is_empty() {
-        true => format!("{} takes no values.", command.typed()),
-        false => format!("{} takes {}.", command.typed(), takes.join(", ")),
-    };
-    let hints = unknown
-        .iter()
-        .filter_map(|name| unluminous_cli::catalogue::argument_hint(command, name))
-        .map(|hint| format!("Try {hint} for {}.", either(&unknown)))
-        .collect::<Vec<_>>();
-    let hint = if hints.is_empty() { String::new() } else { format!(" {}", hints.join(" ")) };
-    Some(no(
-        request,
-        code::USAGE,
-        format!("{} has no {}.{hint} {says}", command.typed(), either(&unknown)),
-    ))
-}
-
-/// A value of a kind the command cannot use is refused, rather than being dropped and the command
-/// run as though it had not been sent.
-///
-/// The other half of [`unknown_argument_refusal`], and the same fault seen from the other side: that
-/// one is about a name the command does not have, and this is about a name it has whose **value** it
-/// cannot read. `Request::number` answers `None` for an absent key and for an unusable one alike, so
-/// `window size --width nonsense` set no width and reported success, and so did `editor caret --line
-/// nonsense`, `explorer width nonsense` and `explorer tree --limit nonsense`. `task-1922` B13
-/// measured six of them.
-///
-/// Which names hold a number is [`unluminous_cli::catalogue::Kind`], written down beside each
-/// argument and flag, so this refuses every one of them without knowing what any command does — and
-/// a name marked as a number later is covered the day it is marked.
-fn wrong_number_refusal(request: &Request) -> Option<Outcome> {
-    let command = unluminous_cli::catalogue::find(&request.command)?;
-    let wrong = unluminous_cli::catalogue::wrong_numbers(command, &request.arguments);
-    if wrong.is_empty() {
-        return None;
-    }
-    let said: Vec<String> = wrong
-        .iter()
-        .map(|(name, given)| {
-            let kind = unluminous_cli::catalogue::kind_of(command, name)
-                .map(|kind| kind.named())
-                .unwrap_or("a number");
-            format!("{} takes {kind} for {name}, and it was given `{given}`.", command.typed())
-        })
-        .collect();
-    Some(no(request, code::USAGE, said.join(" ")))
-}
-
-/// `a`, `a or b`, `a, b or c` — one name read as a name and three read as a list.
-fn either(names: &[String]) -> String {
-    match names {
-        [] => String::new(),
-        [only] => only.clone(),
-        [first, second] => format!("{first} or {second}"),
-        [rest @ .., last] => format!("{} or {last}", rest.join(", ")),
-    }
 }
 
 /// Nothing but a sentence, which is what most commands that change something answer with.
@@ -550,43 +465,7 @@ impl UnluminousApp {
         picture: Option<&egui::ColorImage>,
     ) -> Option<Reply> {
         match waiting {
-            Waiting::Screenshot { path, settled, asked, crop, .. } => {
-                if !*asked {
-                    if Instant::now() < *settled {
-                        ctx.request_repaint();
-                        return None;
-                    }
-                    ctx.send_viewport_cmd(ViewportCommand::Screenshot(egui::UserData::default()));
-                    ctx.request_repaint();
-                    *asked = true;
-                    return None;
-                }
-                let picture = picture?;
-                let cut;
-                let picture = match crop {
-                    Some(area) => {
-                        cut = cut_out(picture, *area, ctx.pixels_per_point());
-                        &cut
-                    }
-                    None => picture,
-                };
-                Some(match write_png(picture, path) {
-                    Ok(()) => Reply::done(
-                        &request.command,
-                        format!("Wrote {}", path.display()),
-                        json!({
-                            "path": path.to_string_lossy(),
-                            "width": picture.size[0],
-                            "height": picture.size[1],
-                        }),
-                    ),
-                    Err(problem) => Reply::failed(
-                        &request.command,
-                        code::FAILED,
-                        format!("Could not write {}: {problem}", path.display()),
-                    ),
-                })
-            }
+            Waiting::Screenshot(shot) => shot.ready(request, ctx, picture),
             Waiting::Input { target, settle, .. } => {
                 if self.input.fed() < *target {
                     ctx.request_repaint();
@@ -779,13 +658,7 @@ impl UnluminousApp {
     /// What to say when the time ran out.
     fn timed_out(&mut self, waiting: &Waiting) -> Reply {
         let (command, message) = match waiting {
-            Waiting::Screenshot { path, .. } => (
-                "window.screenshot",
-                format!(
-                    "The window did not paint a frame to capture, so nothing was written to {}.",
-                    path.display()
-                ),
-            ),
+            Waiting::Screenshot(shot) => ("window.screenshot", shot.timed_out()),
             Waiting::Input { .. } => (
                 "input",
                 "The window did not draw the frames the input needed, so it may not all have arrived."
@@ -1098,11 +971,9 @@ impl UnluminousApp {
 
     /// Run one command. The single place a command line request turns into a change.
     fn run_cli(&mut self, request: &Request, ctx: &egui::Context) -> Outcome {
-        if let Some(refusal) = unknown_argument_refusal(request) {
-            return refusal;
-        }
-        if let Some(refusal) = wrong_number_refusal(request) {
-            return refusal;
+        let catalogue = &unluminous_cli::catalogue::CATALOGUE;
+        if let Some(refusal) = unluminous_control::dispatch::check(catalogue, request) {
+            return Outcome::Reply(refusal);
         }
         let (area, verb) = match request.command.split_once('.') {
             Some((area, verb)) => (area, verb),
@@ -1266,73 +1137,13 @@ fn split_line(line: &str) -> Vec<String> {
     out
 }
 
-/// The screenshot in this frame's input, if one arrived.
+/// The picture in this frame's input that a command asked for: not one for a modal's backdrop, which it blurs
+/// (`services::backdrop_blur`), nor one for a report.
 fn screenshot_from(ctx: &egui::Context) -> Option<egui::ColorImage> {
-    ctx.input(|input| {
-        input.events.iter().find_map(|event| match event {
-            // Not one a modal's backdrop asked for, which it blurs (`services::backdrop_blur`).
-            egui::Event::Screenshot { image, user_data, .. }
-                if !crate::services::backdrop_blur::is_ours(user_data)
-                    && !crate::app::report::is_a_report_shot(user_data) =>
-            {
-                Some((**image).clone())
-            }
-            _ => None,
-        })
+    screenshot::picture_in(ctx, |user_data| {
+        crate::services::backdrop_blur::is_ours(user_data)
+            || crate::app::report::is_a_report_shot(user_data)
     })
-}
-
-/// Write a captured frame to a PNG.
-/// The part of a picture inside `area`, which is in **points** while a picture is in pixels.
-///
-/// One function rather than the arithmetic at the call site, because the two units are exactly the
-/// thing that is easy to get wrong: a display at two pixels a point makes a 400 point node an 800
-/// pixel picture, and a crop that forgot would cut out its top left quarter.
-pub(crate) fn cut_out(
-    image: &egui::ColorImage,
-    area: Rect,
-    pixels_per_point: f32,
-) -> egui::ColorImage {
-    let scale = pixels_per_point.max(0.01);
-    let left = (area.left() * scale).round().max(0.0) as usize;
-    let top = (area.top() * scale).round().max(0.0) as usize;
-    let right = ((area.right() * scale).round().max(0.0) as usize).min(image.size[0]);
-    let bottom = ((area.bottom() * scale).round().max(0.0) as usize).min(image.size[1]);
-    if right <= left || bottom <= top {
-        return image.clone();
-    }
-    let width = right - left;
-    let height = bottom - top;
-    let mut pixels = Vec::with_capacity(width * height);
-    for row in top..bottom {
-        let from = row * image.size[0] + left;
-        pixels.extend_from_slice(&image.pixels[from..from + width]);
-    }
-    egui::ColorImage {
-        size: [width, height],
-        pixels,
-        source_size: egui::Vec2::new(width as f32, height as f32),
-    }
-}
-
-fn write_png(image: &egui::ColorImage, path: &Path) -> std::io::Result<()> {
-    if let Some(folder) = path.parent() {
-        if !folder.as_os_str().is_empty() {
-            std::fs::create_dir_all(folder)?;
-        }
-    }
-    let width = image.size[0] as u32;
-    let height = image.size[1] as u32;
-    // egui holds colour premultiplied by alpha; a PNG holds it straight. Writing the premultiplied
-    // bytes as though they were straight ones darkens everything the window lets the desktop through,
-    // which is most of it.
-    let mut bytes = Vec::with_capacity(image.pixels.len() * 4);
-    for pixel in &image.pixels {
-        bytes.extend_from_slice(&pixel.to_srgba_unmultiplied());
-    }
-    let buffer = image::RgbaImage::from_raw(width, height, bytes)
-        .ok_or_else(|| std::io::Error::other("the captured frame was the wrong size"))?;
-    buffer.save(path).map_err(|problem| std::io::Error::other(format!("{problem}")))
 }
 
 /// How long a command was told to wait, or the default.

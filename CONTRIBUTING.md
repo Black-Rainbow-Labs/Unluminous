@@ -70,6 +70,7 @@ threshold in milliseconds would be a different number on every machine, so what 
 | PostgreSQL, SQLite, Inillucent, the grid | `unluminous-db` |
 | streaming from a model or an agent program | `unluminous-chat` |
 | the window itself, the theme, the controls, dialogs, docking, fonts | `unluminous-shell` |
+| driving the window from outside it: the channel, the parser, the MCP server | `unluminous-control` |
 | the editor's panes, input, settings, menus, plugins | `unluminous-app` |
 | the command line, the catalogue, the MCP server | `unluminous-cli` |
 

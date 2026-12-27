@@ -14,6 +14,7 @@
 
 use std::path::PathBuf;
 
+use unluminous_cli::catalogue::UnluminousCommand as _;
 use unluminous_cli::catalogue::{self, Command};
 
 const BEGIN: &str = "<!-- begin generated reference -->";

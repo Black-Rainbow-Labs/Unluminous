@@ -58,6 +58,10 @@ import { appendRecord, cargoWithOutput, endRunTemp, readLibtest, recordsFolder, 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const APP = 'unluminous-app';
 const SHELL = 'unluminous-shell';
+const CONTROL = 'unluminous-control';
+// The feature a crate's own tests are run with: `unluminous-shell`'s window test needs its harness, and most of
+// `unluminous-control` is the window's half.
+const FEATURES = { [SHELL]: 'testing', [CONTROL]: 'window' };
 
 // Read by no build and no test. Everything else in the repository is an input of `unluminous-app`.
 // `tools/` is here because no test reads a script; the release scripts call these tools, they do not
@@ -320,7 +324,7 @@ function allUnits(crates, kernelOptional = false) {
     units.push({ kind: 'clippy', crate: crate.name, closure, command: ['--all-targets', '--', '-D', 'warnings'], environment: {} });
     // `unluminous-shell`'s own window test needs its `testing` feature, and is run here rather than by the window
     // suite, which is `unluminous-app`'s binaries.
-    const testing = crate.name === SHELL ? ['--features', 'testing'] : [];
+    const testing = FEATURES[crate.name] ? ['--features', FEATURES[crate.name]] : [];
     const targets = crate.name === APP ? ['--lib', '--bins'] : testing;
     const environment = crate.name === 'unluminous-word' ? { ...testEnvironment, ...wordEnvironment } : testEnvironment;
     units.push({ kind: 'test', crate: crate.name, closure, command: targets, environment });
@@ -350,8 +354,11 @@ function allUnits(crates, kernelOptional = false) {
 function commandsFor(units, manifest) {
   const target = process.env.CARGO_TARGET_DIR || path.join(repo, 'target');
   const packages = (list) => list.flatMap((unit) => ['-p', unit.crate]);
-  // The feature the shell's tests are run with, so the build before them builds the same thing.
-  const shellFeatures = (list) => (list.some((unit) => unit.crate === SHELL) ? ['--features', `${SHELL}/testing`] : []);
+  // The features those crates' tests are run with, so the build before them builds the same thing.
+  const testFeatures = (list) => {
+    const named = Object.entries(FEATURES).filter(([name]) => list.some((unit) => unit.crate === name));
+    return named.flatMap(([name, feature]) => ['--features', `${name}/${feature}`]);
+  };
   const clippy = units.filter((unit) => unit.kind === 'clippy');
   const waiting = units.filter((unit) => unit.kind === 'test' && WAITS_ON_OTHER_PROGRAMS.includes(unit.crate));
   const tests = units.filter((unit) => unit.kind === 'test' && unit.crate !== APP && !waiting.includes(unit));
@@ -394,7 +401,7 @@ function commandsFor(units, manifest) {
     // `unluminous-app`'s target filter cannot be given to the others without dropping their integration
     // tests, so its lib and bins are built by a second `--no-run`.
     const builds = [];
-    if (tests.length > 0) builds.push(['test', '--manifest-path', manifest, ...packages(tests), ...shellFeatures(tests), '--no-run']);
+    if (tests.length > 0) builds.push(['test', '--manifest-path', manifest, ...packages(tests), ...testFeatures(tests), '--no-run']);
     if (app.length > 0) builds.push(['test', '--manifest-path', manifest, '-p', APP, '--lib', '--bins', '--no-run']);
     groups.push({
       name: 'tests',

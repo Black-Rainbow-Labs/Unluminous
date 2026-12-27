@@ -32,7 +32,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use unluminous_cli::catalogue::Command;
+use unluminous_cli::catalogue::{Command, UnluminousCommand as _};
 use unluminous_cli::client::{self, Unreachable, DEFAULT_LAUNCH_TIMEOUT, DEFAULT_TIMEOUT};
 use unluminous_cli::instances::Instance;
 use unluminous_cli::mcp;
@@ -305,7 +305,7 @@ fn locally(command: &'static Command, typed: &Typed) -> i32 {
         // The MCP driver runs these, so the command typed here and the one an agent sends are one thing.
         "batch" | "git.diff" => {
             use unluminous_cli::mcp::server::Driver;
-            let driver = mcp::driver::UnluminousWindows::new(typed.global.instance.clone());
+            let driver = mcp::driver::windows(typed.global.instance.clone());
             match driver.run(command, typed.arguments.clone(), None) {
                 Ok(reply) => report(&reply, &typed.global),
                 Err(failure) => {
@@ -355,7 +355,8 @@ fn serve(typed: &Typed) -> i32 {
         .and_then(Value::as_str)
         .map(str::to_owned)
         .or_else(|| typed.global.instance.clone());
-    let server = mcp::Server::equipped(shape, areas, mcp::UnluminousWindows::new(named));
+    let server =
+        mcp::Server::equipped(&unluminous_cli::PROGRAM, shape, areas, mcp::driver::windows(named));
     match transport {
         mcp::Transport::Stdio => match mcp::stdio::serve(&server) {
             Ok(()) => OK,
@@ -695,7 +696,7 @@ fn asked_for_a_section(command: &Command, typed: &Typed) -> bool {
 /// how long to wait, so `--timeout 500 tab list` fails in half a second — `task-1691` reported that
 /// the floor made failing fast impossible.
 ///
-/// **The rule itself is `Command::deadline`**, in the catalogue, and `mcp::driver::timeout_for`
+/// **The rule itself is `Catalogue::deadline`**, in the catalogue, and `mcp::driver::timeout_for`
 /// calls the same function: `task-1922` B11 found that the flag check was written out twice here and
 /// that neither copy knew what the *window* waits. A `debug start --wait-for-pause` with no
 /// `--timeout` gave up after fifteen seconds while the window was still correctly waiting thirty, or

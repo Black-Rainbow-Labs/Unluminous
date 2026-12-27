@@ -7,6 +7,8 @@ be built on it.
 `cargo run -p unluminous-shell --example blank_window` opens the smallest application there is.
 `examples/blank_window.rs` is the whole of it and is the file to copy.
 
+The example can also be driven by an agent, through `crates/unluminous-control`, which the shell itself does not depend on.
+
 ## Depending on it from another workspace
 
 By git revision, from the Unluminous repository. A release's commit is the one to name.

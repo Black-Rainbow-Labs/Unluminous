@@ -34,6 +34,7 @@ use unluminous_app::app::actions::Action;
 use unluminous_app::app::ViewMode;
 use unluminous_app::settings;
 use unluminous_app::UnluminousApp;
+use unluminous_cli::catalogue::UnluminousCommand as _;
 use unluminous_core::Command;
 
 /// Build a project that initially belongs to an ancestor repository.
@@ -1202,7 +1203,7 @@ fn over_the_wire(
     arguments: serde_json::Value,
 ) -> unluminous_cli::protocol::Reply {
     let ctx = harness.ctx.clone();
-    let request = unluminous_cli::protocol::Request::from_json(&serde_json::json!({
+    let request = unluminous_cli::protocol::request_from_json(&serde_json::json!({
         "token": "",
         "command": command,
         "arguments": arguments,
@@ -2018,7 +2019,7 @@ fn wait_for_the_drives(running: &[(&&str, std::thread::ScopedJoinHandle<'_, Vec<
 /// `task-1804`'s rule -- a key the schema offered but this command does not name is refused rather
 /// than dropped -- asked of every command at once. It is the refusal half of the coverage above for
 /// every one of them, which is why the exclusion list is only about successes: this is decided in
-/// `unknown_argument_refusal`, before anything is dispatched, so it is safe to ask even of `quit`.
+/// `unluminous_control::dispatch::check`, before anything is dispatched, so it is safe to ask even of `quit`.
 ///
 /// The request is built by hand rather than typed as a line, because the client's own parser refuses
 /// an unknown flag before it sends anything -- which is right, and is a different rule tested in

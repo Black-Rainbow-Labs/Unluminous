@@ -62,7 +62,13 @@ name = "blank_window"
 name = "blank_window"
 required-features = ["testing"]
 
+[[test]]
+name = "blank_window_commands"
+required-features = ["testing"]
+
 [dev-dependencies]
+# The example can be driven from the command line and by an agent. The shell itself does not depend on it.
+unluminous-control = { workspace = true, features = ["window"] }
 egui_kittest.workspace = true
 # wgpu's own shader compiler, so a test can validate `services/scene_blur.wgsl` with no graphics card. The
 # version is the one wgpu already builds.

@@ -9,18 +9,6 @@
 
 use super::*;
 
-/// How long a screenshot waits. It is a handful of frames away, so this is only ever the answer when
-/// the window has stopped drawing altogether.
-const SCREENSHOT_WAIT: Duration = Duration::from_millis(5_000);
-/// How long a screenshot lets the window settle before asking for the picture.
-///
-/// A quarter of a second, which is three times egui's own animation time of a twelfth. It is a
-/// **duration rather than a number of frames**, because how many frames a quarter of a second is
-/// depends on the machine: six frames was tried first and left a modal at 97 per cent of its fade,
-/// which is exactly the sort of nearly-right that a picture is supposed to settle. See
-/// [`Waiting::Screenshot`].
-const SETTLE: Duration = Duration::from_millis(250);
-
 impl UnluminousApp {
     /// Click, type, drag and scroll in this window, without it being in front.
     ///
@@ -196,13 +184,11 @@ impl UnluminousApp {
                     return no(request, code::USAGE, "Say where to write the picture.");
                 };
                 ctx.request_repaint();
-                Outcome::Hold(Waiting::Screenshot {
-                    path,
-                    until: waits_for(request, "timeout", SCREENSHOT_WAIT),
-                    settled: Instant::now() + SETTLE,
-                    asked: false,
-                    crop: None,
-                })
+                let wait = waits_for(request, "timeout", screenshot::WAIT);
+                Outcome::Hold(Waiting::Screenshot(screenshot::Shot::new(
+                    Some(path),
+                    wait.saturating_duration_since(Instant::now()),
+                )))
             }
             "focus" => {
                 ctx.send_viewport_cmd(ViewportCommand::Focus);
