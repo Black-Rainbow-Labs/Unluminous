@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/unluminous-core", "crates/unluminous-shell", "crates/unluminous-webview", "crates/unluminous-chat-pane", "crates/unluminous-tasks-pane", "crates/unluminous-chat", "crates/unluminous-db", "crates/unluminous-dap", "crates/unluminous-lsp", "crates/unluminous-git", "crates/unluminous-terminal", "crates/unluminous-jupyter", "crates/unluminous-word", "crates/unluminous-sheet", "crates/unluminous-voice", "crates/unluminous-app", "unluminous-cli"]
+members = ["crates/unluminous-core", "crates/unluminous-shell", "crates/unluminous-control", "crates/unluminous-webview", "crates/unluminous-chat-pane", "crates/unluminous-tasks-pane", "crates/unluminous-chat", "crates/unluminous-db", "crates/unluminous-dap", "crates/unluminous-lsp", "crates/unluminous-git", "crates/unluminous-terminal", "crates/unluminous-jupyter", "crates/unluminous-word", "crates/unluminous-sheet", "crates/unluminous-voice", "crates/unluminous-app", "unluminous-cli"]
 # A crate taken from crates.io and changed here, through `[patch.crates-io]` below. Not a member, so the
 # workspace's lints, tests and formatting leave it as its authors wrote it.
 exclude = ["vendor"]
@@ -16,6 +16,9 @@ unluminous-core = { path = "crates/unluminous-core" }
 # The window, the theme, the widgets and the test harness, with no editor in them, so another application can be
 # built on the same ones. `crates/unluminous-shell/README.md` says how. `task-3834`.
 unluminous-shell = { path = "crates/unluminous-shell" }
+# The command channel, the command line parser and the MCP server, with the program and its commands as
+# parameters, so another application can be driven the same way. `crates/unluminous-control/README.md`. `task-3835`.
+unluminous-control = { path = "crates/unluminous-control" }
 # Web pages and media in a window, for this application and the others built on the shell. `task-3836`.
 unluminous-webview = { path = "crates/unluminous-webview" }
 # The pane a person talks to a model in, for this application and the others built on the shell. `task-3836`.

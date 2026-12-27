@@ -1311,13 +1311,11 @@ impl UnluminousApp {
                 let camera = self.realm.realm.camera;
                 let area = camera.rect_to_screen(self.realm.body.min, found.rect());
                 ctx.request_repaint();
-                Outcome::Hold(crate::app::cli::Waiting::Screenshot {
-                    path,
-                    until: std::time::Instant::now() + std::time::Duration::from_secs(10),
-                    settled: std::time::Instant::now() + std::time::Duration::from_millis(250),
-                    asked: false,
-                    crop: Some(area.intersect(self.realm.body)),
-                })
+                let wait = std::time::Duration::from_secs(10);
+                let shot = unluminous_control::screenshot::Shot::new(Some(path), wait);
+                Outcome::Hold(crate::app::cli::Waiting::Screenshot(
+                    shot.of(area.intersect(self.realm.body)),
+                ))
             }
             other => no(
                 request,

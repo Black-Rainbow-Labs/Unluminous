@@ -21,6 +21,9 @@ name = "unluminous-cli"
 path = "src/main.rs"
 
 [dependencies]
+# The command channel's client half, the parser and the MCP server, given Unluminous's names and catalogue. Without
+# its `window` feature it brings no user interface with it.
+unluminous-control.workspace = true
 serde_json.workspace = true
 # The code index, for `search serve` and for hosting it inside an MCP server
 # (`tasks/task-2138-unluminous-code-index-tdd.md`). It has no user interface dependency, so the client

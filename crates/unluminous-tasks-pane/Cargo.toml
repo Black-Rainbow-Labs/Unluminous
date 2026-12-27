@@ -30,6 +30,7 @@ windows-sys.workspace = true
 unluminous-shell = { workspace = true, features = ["testing"] }
 egui_kittest.workspace = true
 # What the shell's example application, which `examples/tasks_window.rs` puts the board in, is built from.
+unluminous-control = { workspace = true, features = ["window"] }
 unluminous-webview.workspace = true
 unluminous-chat-pane.workspace = true
 unluminous-chat.workspace = true

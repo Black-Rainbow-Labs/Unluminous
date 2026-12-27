@@ -4,9 +4,10 @@
 //! `cargo run -p unluminous-shell --example blank_window` opens it. `-- --player` opens it playing the clip and
 //! `-- --chat` with the chat, which talks to a scripted model in this same program: ask it for a light theme and it
 //! calls the one tool it is offered. `tests/blank_window.rs` takes its picture and holds that conversation, and
-//! `tests/player_live.rs` plays the clip.
+//! `tests/player_live.rs` plays the clip. `-- --agent-control` lets an
+//! agent drive it through the five commands in `blank_window/commands.rs`.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -16,8 +17,8 @@ use unluminous_chat::{Conversation, Provider, Tool};
 use unluminous_chat_pane::chat::{AgentChat, Opening};
 use unluminous_chat_pane::frame::ChatFrame;
 use unluminous_chat_pane::host::{Host, Mention, Mentions, ToolProvider, ToolRequest, ToolStarted};
-use unluminous_shell::services::pane::Request;
-
+use unluminous_control::control::{Pending, Server};
+use unluminous_control::screenshot::Shot;
 use unluminous_shell::components::title_bar::{self, MenuPlacement, RightEnd};
 use unluminous_shell::components::toast::{self, Kind, OfferAct, Pressed, Toasts};
 use unluminous_shell::components::{
@@ -26,6 +27,7 @@ use unluminous_shell::components::{
 use unluminous_shell::egui::{self, CornerRadius, Pos2, Rect};
 use unluminous_shell::menu::{Entry, Menu, Shortcut};
 use unluminous_shell::product::{Product, UpdateUrls};
+use unluminous_shell::services::pane::Request;
 use unluminous_shell::services::text_renderer::TextRenderer;
 use unluminous_shell::services::{disk, windows_focus, windows_resize};
 use unluminous_shell::theme::{self, color, size, Theme};
@@ -43,6 +45,9 @@ use scripted_model::ScriptedModel;
 /// disk. Made with `ffmpeg -f lavfi -i "testsrc2=size=320x180:rate=25:duration=4,noise=alls=6:allf=t:all_seed=38"
 /// -c:v libx264 -pix_fmt yuv420p -crf 28 -g 25 -movflags +faststart -an test-clip.mp4`.
 pub const CLIP: &[u8] = include_bytes!("media/test-clip.mp4");
+
+#[path = "blank_window/commands.rs"]
+pub mod commands;
 
 /// Which application this is. Nothing in it is Unluminous's but the picture on the menu.
 pub const BLANK: Product = Product {
@@ -68,6 +73,10 @@ pub enum Action {
     ShowThePlayer,
     ShowTheChat,
     Choose(usize),
+    /// Lock the window, or unlock it. A locked one refuses every command but `status`.
+    Lock,
+    /// Open the channel an agent drives the window down, or close it.
+    LetAgentsIn,
     Quit,
 }
 
@@ -151,6 +160,12 @@ pub struct BlankWindow {
     native_resize: bool,
     unlatch: windows_resize::Unlatch,
     edge: Option<resize_edges::EdgeDrag>,
+    /// Shared with the channel, which asks before it hands over a command.
+    locked: Rc<Cell<bool>>,
+    /// `None` while nothing may drive this window.
+    pub channel: Option<Server>,
+    /// The pictures asked for and not yet taken.
+    waiting: Vec<(Pending, Shot)>,
     /// The player, once it has been asked for.
     pub player: Option<PlayerView>,
     /// The chat, once it has been asked for.
@@ -181,6 +196,9 @@ impl BlankWindow {
             native_resize: false,
             unlatch: windows_resize::Unlatch::default(),
             edge: None,
+            locked: Rc::default(),
+            channel: None,
+            waiting: Vec::new(),
             player: None,
             chat: None,
             web_folder,
@@ -206,6 +224,10 @@ impl BlankWindow {
                     Entry::item("Show the Chat", Action::ShowTheChat),
                     Entry::Separator,
                     Entry::Submenu { name: "Theme".to_owned(), entries: themes.collect() },
+                    Entry::Separator,
+                    Entry::item("Lock", Action::Lock).checked(self.locked.get()),
+                    Entry::item("Let Agents Drive This Window", Action::LetAgentsIn)
+                        .checked(self.channel.is_some()),
                 ],
             },
         ]
@@ -227,6 +249,8 @@ impl BlankWindow {
                 theme::activate(self.themes[index].clone());
                 theme::apply_scaled(ctx, theme::interface_zoom(ctx));
             }
+            Action::Lock => self.locked.set(!self.locked.get()),
+            Action::LetAgentsIn => self.listen(ctx, self.channel.is_none()),
             Action::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
         }
     }
@@ -294,6 +318,7 @@ impl BlankWindow {
         let ctx = ui.ctx().clone();
         theme::keep_egui_on_the_theme(&ctx);
         keyboard::hold_the_keyboard(ui, false);
+        self.answer_the_channel(&ctx);
         let full = ctx.content_rect();
         let menus = self.menus();
         let mut action = action_for_the_keys(&ctx, &menus);
@@ -539,8 +564,10 @@ fn main() -> eframe::Result {
     let (player, chat) = (given("--player"), given("--chat"));
     options.size = egui::vec2(if chat { 1200.0 } else { 900.0 }, 640.0);
     options.background = given("--background");
+    let agents = given("--agent-control");
     window::run(BLANK, options, move |cc| {
         let mut blank = BlankWindow::new(&cc.egui_ctx, disk::settings_folder(&BLANK).join("web"));
+        blank.listen(&cc.egui_ctx, agents);
         if player {
             blank.run(Action::ShowThePlayer, &cc.egui_ctx);
         }

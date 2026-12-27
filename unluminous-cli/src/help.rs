@@ -8,9 +8,9 @@
 //! the form meant for a program or an agent: it can be read once at the start of a session and
 //! every command written from it without guessing at a spelling.
 
-use serde_json::{json, Value};
+use serde_json::Value;
 
-use crate::catalogue::{self, Command};
+use crate::catalogue::{self, Command, UnluminousCommand as _};
 use crate::parse::GLOBAL_FLAGS;
 
 /// The help for the whole CLI.
@@ -128,42 +128,7 @@ const DRIVES_A_WINDOW_FROM_THE_CLI: [&str; 2] = ["batch", "mcp serve"];
 
 /// Every command as data, or one of them.
 pub fn as_json(only: Option<&str>) -> Value {
-    let chosen: Vec<&'static Command> = match only {
-        Some(name) => catalogue::find(name).into_iter().collect(),
-        None => catalogue::COMMANDS.iter().collect(),
-    };
-    json!({
-        "usage": "unluminous-cli [flags] <area> <verb> [arguments]",
-        "globalFlags": GLOBAL_FLAGS
-            .iter()
-            .map(|(name, value, help)| json!({ "name": name, "value": value, "help": help }))
-            .collect::<Vec<Value>>(),
-        "commands": chosen.iter().map(|command| one(command)).collect::<Vec<Value>>(),
-    })
-}
-
-fn one(command: &Command) -> Value {
-    json!({
-        "name": command.typed(),
-        "wire": command.wire(),
-        "area": command.area,
-        "verb": command.verb,
-        "usage": command.usage(),
-        "summary": command.summary,
-        "local": command.local,
-        "arguments": command.arguments.iter().map(|argument| json!({
-            "name": argument.name,
-            "required": argument.required,
-            "takesTheRestOfTheLine": argument.rest,
-            "help": argument.help,
-        })).collect::<Vec<Value>>(),
-        "flags": command.flags.iter().map(|flag| json!({
-            "name": flag.name,
-            "value": flag.value,
-            "help": flag.help,
-        })).collect::<Vec<Value>>(),
-        "examples": command.examples,
-    })
+    unluminous_control::describe::commands(&crate::PROGRAM, only)
 }
 
 /// One line of a listing: the label indented two spaces and padded to `width`, then the text. A
@@ -185,6 +150,7 @@ fn first_sentence(summary: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn the_help_names_every_area_and_every_command_with_no_area() {

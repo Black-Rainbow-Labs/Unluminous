@@ -800,7 +800,7 @@ impl UnluminousApp {
                 let endpoint = state.port().map(unluminous_cli::mcp::endpoint);
                 ok(
                     request,
-                    state.message(),
+                    state.message(&unluminous_cli::PROGRAM),
                     json!({
                         "state": state.name(),
                         "enabled": self.settings.mcp_enabled,
@@ -1258,7 +1258,7 @@ impl UnluminousApp {
             // Checked here, unlike when it is read off the disk: a person or an agent setting it now
             // can be told, and `Settings::mcp_area_filter` explains why the two differ.
             "mcp.areas" => {
-                unluminous_cli::mcp::tools::Areas::parse(value)
+                unluminous_cli::mcp::tools::areas_named(value)
                     .map_err(|problem| format!("{name}: {problem}"))?;
                 settings.mcp_areas = value.trim().to_owned();
             }
@@ -1564,7 +1564,7 @@ impl UnluminousApp {
                 };
                 // Every refusal happens before anything is changed, so a command line with a good theme
                 // and a bad accent in it leaves the window exactly as it was rather than half applied.
-                // That is the rule `unknown_argument_refusal` keeps for the whole command surface.
+                // That is the rule `unluminous_control::dispatch::check` keeps for the whole command surface.
                 let mut settings = self.settings.clone();
                 // Unluminous's own is remembered as an empty setting rather than as its key, so a settings file
                 // that has never chosen a theme goes on saying nothing — `terminal.shell`'s rule.

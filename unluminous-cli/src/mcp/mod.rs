@@ -43,21 +43,24 @@
 //!
 //! [`install`] writes Unluminous into Claude Code's and Codex's own configuration, which is the same
 //! thing the buttons in `Settings -> Tools -> MCP` do.
+//!
+//! The server itself is `unluminous_control::mcp`, which takes the program and its catalogue as a parameter. What is
+//! here is what is Unluminous's: the text it is described with, the commands answered beside a window, the tools made
+//! from plugins, and the same functions with Unluminous already named.
 
 pub mod ask;
-pub mod base64;
 pub mod driver;
-pub mod http;
 pub mod install;
-pub mod ordered_json;
+mod plugin_tools;
 pub mod server;
 pub mod skill;
-pub mod stdio;
 pub mod tools;
 
-pub use driver::UnluminousWindows;
+pub use plugin_tools::PluginTools;
 pub use server::{Driver, Server};
 pub use tools::Shape;
+pub use unluminous_control::mcp::driver::Windows;
+pub use unluminous_control::mcp::{endpoint, http, ordered_json, stdio, Transport, MIN_PORT};
 
 /// The port an Unluminous hosting the HTTP endpoint listens on unless somebody chose another.
 ///
@@ -66,59 +69,3 @@ pub use tools::Shape;
 /// instance file, and an MCP endpoint has to be written down in an agent's configuration before
 /// either program has started. It is high, and unassigned by IANA.
 pub const DEFAULT_PORT: u16 = 7345;
-
-/// The lowest and highest port the setting will take. Below 1024 needs privileges on macOS and is
-/// never what somebody meant.
-pub const MIN_PORT: u16 = 1024;
-
-/// How a client is told to talk to the server.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Transport {
-    /// The agent launches `unluminous-cli mcp serve` and talks down its pipes. No port.
-    #[default]
-    Stdio,
-    /// The agent posts to `http://127.0.0.1:<port>/mcp`.
-    Http,
-}
-
-impl Transport {
-    pub fn name(self) -> &'static str {
-        match self {
-            Transport::Stdio => "stdio",
-            Transport::Http => "http",
-        }
-    }
-
-    pub fn parse(name: &str) -> Option<Self> {
-        match name.trim().to_lowercase().as_str() {
-            "stdio" | "pipe" | "pipes" => Some(Transport::Stdio),
-            "http" | "streamable-http" | "streamable_http" => Some(Transport::Http),
-            _ => None,
-        }
-    }
-}
-
-/// Where an HTTP client sends its messages.
-pub fn endpoint(port: u16) -> String {
-    format!("http://127.0.0.1:{port}/mcp")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_transport_is_spelled_the_same_everywhere() {
-        assert_eq!(Transport::parse("stdio"), Some(Transport::Stdio));
-        // The specification's own name for the HTTP transport, which is what somebody copying from
-        // a client's documentation will have typed.
-        assert_eq!(Transport::parse("streamable-http"), Some(Transport::Http));
-        assert_eq!(Transport::parse("carrier pigeon"), None);
-        assert_eq!(Transport::default().name(), "stdio");
-    }
-
-    #[test]
-    fn the_endpoint_is_the_loopback_interface_and_says_so() {
-        assert_eq!(endpoint(DEFAULT_PORT), "http://127.0.0.1:7345/mcp");
-    }
-}

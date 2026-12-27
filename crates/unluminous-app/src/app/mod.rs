@@ -1710,11 +1710,8 @@ impl UnluminousApp {
         // The context rather than `thread_waker`, because this is called before the first frame and
         // the window has not yet been given one to wake.
         let context = ctx.clone();
-        self.control = control::Server::start_for_tab(
-            folder,
-            Arc::new(move || context.request_repaint()),
-            tab,
-        );
+        self.control =
+            control::start_for_tab(folder, Arc::new(move || context.request_repaint()), tab);
         if tab != 0 {
             return;
         }
@@ -1728,7 +1725,7 @@ impl UnluminousApp {
         // The MCP endpoint is opened from here for the same reason the command channel is: a test
         // must not open a port or leave a listener behind when it ends. A window that never calls
         // this has no endpoint and is an ordinary window in every other respect.
-        self.mcp = Some(services::mcp::Hosted::new());
+        self.mcp = Some(services::mcp::Hosted::new(&unluminous_cli::PROGRAM));
         self.reconcile_mcp();
     }
 

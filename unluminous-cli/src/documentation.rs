@@ -8,7 +8,7 @@
 //! It fails loudly and says exactly what to add, because the person it is talking to has just
 //! written the command and is about to write the paragraph.
 
-use crate::catalogue::{self, Command};
+use crate::catalogue::{self, Command, UnluminousCommand as _};
 
 /// Read the written reference. It sits beside this crate, so its path is relative to the manifest.
 ///

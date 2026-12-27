@@ -1,0 +1,28 @@
+[package]
+name = "unluminous-control"
+description = "Driving a desktop application from the command line and from an AI agent: the loopback channel, the command line parser and the MCP server."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+readme = "README.md"
+
+[features]
+# The half only a window needs: the listening channel, injected input, the screenshot and the hosted MCP endpoint.
+# A command line client leaves it off, and then has no user interface, picture or random number crate behind it.
+window = ["dep:egui", "dep:image", "dep:getrandom"]
+
+[dependencies]
+serde_json.workspace = true
+egui = { workspace = true, optional = true }
+image = { workspace = true, optional = true }
+# The channel's token, from the operating system's own random source.
+getrandom = { workspace = true, optional = true }
+
+# Asking the operating system whether a process is still running, which is how a window that was killed rather
+# than closed is told from one that is there (`instances::is_running`), and starting a window in a session of its own.
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true

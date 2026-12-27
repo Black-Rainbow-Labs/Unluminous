@@ -11,6 +11,8 @@ be built on it.
 - `unluminous-webview`: web pages in the window, media served to them from memory, and a player.
 - `unluminous-chat-pane`: a conversation with a model.
 
+The example can also be driven by an agent, through `crates/unluminous-control`, which the shell itself does not depend on.
+
 ## Depending on it from another workspace
 
 By git revision, from the Unluminous repository. A release's commit is the one to name.

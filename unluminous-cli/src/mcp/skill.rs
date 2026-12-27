@@ -21,10 +21,8 @@
 //! program writes into the frontmatter. A skill called `unluminous` that somebody wrote themselves is
 //! left alone, which is the rule `mcp install` keeps about an entry that points at another program.
 //! The shared copy is removed only when no agent that reads it still has an `unluminous` entry.
-
-use std::path::{Path, PathBuf};
-
-use super::install::{self, Client, Scope, Wanted};
+//!
+//! Writing it, finding it and taking it out are `unluminous_control::mcp::skill`.
 
 /// The skill, as the agents will read it.
 pub const SKILL: &str = include_str!("../../skills/unluminous/SKILL.md");
@@ -35,79 +33,18 @@ pub const MARK: &str = "installed-by: unluminous-cli";
 /// The skill's folder name, which every agent also requires to be its `name`.
 pub const NAME: &str = "unluminous";
 
-/// The folder an agent's copy of the skill goes in. A project scoped install puts it in the
-/// project's own `.claude/skills` or `.agents/skills`, which the agents read from the folder they
-/// were started in, beside the project's `.mcp.json`.
-pub fn folder(client: Client, wanted: &Wanted) -> PathBuf {
-    let shared = |base: PathBuf| base.join(".agents").join("skills").join(NAME);
-    match (client, wanted.scope) {
-        (Client::Claude, Scope::User) => install::claude_folder().join("skills").join(NAME),
-        (Client::Claude, Scope::Project) => wanted.folder.join(".claude").join("skills").join(NAME),
-        (_, Scope::User) => shared(install::home()),
-        (_, Scope::Project) => shared(wanted.folder.clone()),
-    }
-}
-
 /// The text written: the skill with [`MARK`] added to its frontmatter.
-///
-/// **Whatever line endings the checkout gave the file** (`task-2317`). git on Windows checks `SKILL.md` out
-/// with `\r\n`, so a binary built there began `---\r\n`, the mark was never added, and the skill it installed
-/// was one `mcp install` and `setup` could no longer recognise as their own, update or take out.
 pub fn text() -> String {
-    let skill = SKILL.replace("\r\n", "\n");
-    match skill.strip_prefix("---\n") {
-        Some(rest) => format!("---\n{MARK}\n{rest}"),
-        None => skill,
-    }
-}
-
-/// Whether the file at `path` is one this program wrote.
-fn ours(path: &Path) -> bool {
-    std::fs::read_to_string(path).is_ok_and(|text| text.lines().any(|line| line.trim() == MARK))
-}
-
-/// Write the skill for `client`. Answers with where it went, or `None` when a skill of that name that
-/// somebody else wrote is already there and was left alone.
-pub fn install_for(client: Client, wanted: &Wanted) -> Result<Option<PathBuf>, String> {
-    let file = folder(client, wanted).join("SKILL.md");
-    if file.exists() && !ours(&file) {
-        return Ok(None);
-    }
-    let parent = file.parent().expect("a skill file has a folder");
-    std::fs::create_dir_all(parent)
-        .map_err(|problem| format!("could not make {}: {problem}", parent.display()))?;
-    std::fs::write(&file, text())
-        .map_err(|problem| format!("could not write {}: {problem}", file.display()))?;
-    Ok(Some(file))
-}
-
-/// Take `client`'s copy out, when this program wrote it and no other agent still reads it. Answers
-/// with the file removed, if one was.
-pub fn remove_for(client: Client, wanted: &Wanted) -> Result<Option<PathBuf>, String> {
-    let file = folder(client, wanted).join("SKILL.md");
-    if !file.exists() || !ours(&file) {
-        return Ok(None);
-    }
-    let shared_with: Vec<Client> = [Client::Codex, Client::OpenCode, Client::Pi]
-        .into_iter()
-        .filter(|other| *other != client && folder(*other, wanted) == folder(client, wanted))
-        .filter(|other| install::installed(*other, wanted).is_some())
-        .collect();
-    if !shared_with.is_empty() {
-        return Ok(None);
-    }
-    std::fs::remove_file(&file)
-        .map_err(|problem| format!("could not remove {}: {problem}", file.display()))?;
-    // The folder is this program's too once its one file is gone; anything else left in it is not.
-    let parent = file.parent().expect("a skill file has a folder");
-    let _ = std::fs::remove_dir(parent);
-    Ok(Some(file))
+    unluminous_control::mcp::skill::text(&crate::PROGRAM, SKILL)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::catalogue;
+    use crate::mcp::install::{self, wanted, Client};
+    use crate::PROGRAM;
+    use unluminous_control::mcp::skill::{install_for, ours, remove_for};
 
     #[test]
     fn the_frontmatter_has_what_every_agent_requires() {
@@ -178,24 +115,20 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
         std::env::set_var("UNLUMINOUS_HOME", &home);
 
-        let written = install_for(Client::OpenCode, &Wanted::default()).unwrap().expect("written");
+        let written = install_for(Client::OpenCode, &wanted(), SKILL).unwrap().expect("written");
         assert_eq!(
             written,
             home.join(".agents").join("skills").join("unluminous").join("SKILL.md")
         );
-        assert!(ours(&written));
-        let removed = remove_for(Client::OpenCode, &Wanted::default()).unwrap();
+        assert!(ours(&PROGRAM, &written));
+        let removed = remove_for(Client::OpenCode, &wanted()).unwrap();
         assert_eq!(removed.as_deref(), Some(written.as_path()));
         assert!(!written.exists());
 
         std::fs::create_dir_all(written.parent().unwrap()).unwrap();
         std::fs::write(&written, "---\nname: unluminous\ndescription: mine\n---\n").unwrap();
-        assert_eq!(
-            install_for(Client::OpenCode, &Wanted::default()).unwrap(),
-            None,
-            "not replaced"
-        );
-        assert_eq!(remove_for(Client::OpenCode, &Wanted::default()).unwrap(), None, "not removed");
+        assert_eq!(install_for(Client::OpenCode, &wanted(), SKILL).unwrap(), None, "not replaced");
+        assert_eq!(remove_for(Client::OpenCode, &wanted()).unwrap(), None, "not removed");
         assert!(std::fs::read_to_string(&written).unwrap().contains("mine"));
 
         std::env::remove_var("UNLUMINOUS_HOME");

@@ -1484,7 +1484,7 @@ impl Settings {
     /// startup, may have been written by an older or newer Unluminous, and the rule this file already
     /// keeps for a value it does not recognise is to fall back rather than refuse to start.
     pub fn mcp_area_filter(&self) -> unluminous_cli::mcp::tools::Areas {
-        unluminous_cli::mcp::tools::Areas::parse(&self.mcp_areas).unwrap_or_else(|_| {
+        unluminous_cli::mcp::tools::areas_named(&self.mcp_areas).unwrap_or_else(|_| {
             let kept: Vec<&str> = self
                 .mcp_areas
                 .split(',')
@@ -1495,7 +1495,7 @@ impl Settings {
                         .any(|area| area.eq_ignore_ascii_case(name))
                 })
                 .collect();
-            unluminous_cli::mcp::tools::Areas::parse(&kept.join(",")).unwrap_or_default()
+            unluminous_cli::mcp::tools::areas_named(&kept.join(",")).unwrap_or_default()
         })
     }
 
