@@ -52,7 +52,7 @@ use egui::{Align2, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use rux::icon::{Icon, Mark as RuxMark};
 
 use crate::browser::{BrowserCommand, BrowserPlacement, BrowserTab};
-use unluminous_shell::components::controls::TextBoxes;
+use unluminous_shell::components::controls::{self, TextBoxes};
 use unluminous_shell::theme::crisp::CrispPainter;
 use unluminous_shell::theme::{color, size};
 
@@ -324,11 +324,7 @@ fn address_field(
     let response = inner.text_box(
         egui::TextEdit::singleline(toolbar.typed)
             .id(toolbar.id)
-            .hint_text(unluminous_shell::components::controls::placeholder(
-                "Type an address",
-                &ADDRESS_FONT,
-                color::text_faint(),
-            ))
+            .hint_text(controls::placeholder("Type an address", &ADDRESS_FONT, color::text_faint()))
             .font(ADDRESS_FONT)
             .frame(egui::Frame::NONE)
             .desired_width(text_rect.width())
