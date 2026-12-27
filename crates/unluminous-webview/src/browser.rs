@@ -16,7 +16,10 @@ use egui::Rect;
 use percent_encoding::{percent_decode_str, utf8_percent_encode, AsciiSet, CONTROLS};
 use url::Url;
 
-use crate::services::file_kind;
+use crate::settings::WebSettings;
+use crate::web_options::WebOptions;
+use unluminous_shell::components::keyboard;
+use unluminous_shell::product;
 
 /// The browser engines Unluminous embeds on the platforms it ships.
 pub const SUPPORTED: bool = cfg!(any(windows, target_os = "macos"));
@@ -61,7 +64,8 @@ impl BrowserLocation {
                     Err(()) => Err(format!("{value} does not name a file on this machine.")),
                 },
                 scheme => Err(format!(
-                    "Unluminous opens HTTP and HTTPS addresses, not {scheme} addresses."
+                    "{} opens HTTP and HTTPS addresses, not {scheme} addresses.",
+                    product::current().name
                 )),
             };
         }
@@ -79,20 +83,26 @@ impl BrowserLocation {
         let given = PathBuf::from(value);
         let candidate = if given.is_absolute() { given } else { project.join(given) };
         // **Plain, because `canonicalize` on Windows answers with a verbatim path.** That form is the
-        // one `unluminous_terminal::paths` exists to stop travelling: nothing inside Unluminous
+        // one `unluminous_core::paths` exists to stop travelling: nothing inside Unluminous
         // notices one, so it reaches whatever is handed a path next. `task-2009` measured that at the
         // explorer — the tree's own rows are plain, so a rendered tab's file never matched a row and
         // opening a page selected nothing.
-        let path =
-            candidate.canonicalize().map(|path| unluminous_terminal::paths::plain(&path)).map_err(
-                |problem| format!("Unluminous could not open {}: {problem}", candidate.display()),
-            )?;
-        if !path.is_file() || !file_kind::is_html(&path) {
+        let path = candidate
+            .canonicalize()
+            .map(|path| unluminous_core::paths::plain(&path))
+            .map_err(|problem| {
+                format!(
+                    "{} could not open {}: {problem}",
+                    product::current().name,
+                    candidate.display()
+                )
+            })?;
+        if !path.is_file() || !is_html(&path) {
             return Err(format!("{} is not an HTML file.", path.display()));
         }
         let project = project
             .canonicalize()
-            .map(|path| unluminous_terminal::paths::plain(&path))
+            .map(|path| unluminous_core::paths::plain(&path))
             .unwrap_or_else(|_| project.to_path_buf());
         let root = if path.starts_with(&project) {
             project
@@ -117,6 +127,62 @@ impl BrowserLocation {
             Self::Remote { .. } => None,
         }
     }
+}
+
+/// What a host has to know about a tab to give its page a view: which one it is and where it is.
+///
+/// [`BrowserTab`] is the browser's, with a history and a title. A host with another idea of a tab, such as a
+/// media player, implements this for its own.
+pub trait WebTab {
+    /// The number the tab's view, events and placements are keyed by. Unique in the process.
+    fn id(&self) -> u64;
+
+    /// The address a view made for this tab now goes to.
+    fn address(&self) -> &str;
+}
+
+impl WebTab for BrowserTab {
+    fn id(&self) -> u64 {
+        self.id
+    }
+
+    fn address(&self) -> &str {
+        self.current_url()
+    }
+}
+
+impl<T: WebTab> WebTab for &T {
+    fn id(&self) -> u64 {
+        (**self).id()
+    }
+
+    fn address(&self) -> &str {
+        (**self).address()
+    }
+}
+
+/// Where a menu, a tooltip or a dialog is drawn over the window, read off egui's own layers, for
+/// [`BrowserHost::reconcile`] to cut a page around: a native child paints above everything egui draws. A dialog dims
+/// the whole window, so it covers the whole window.
+pub fn occluding_rects(ctx: &egui::Context) -> Vec<Rect> {
+    if keyboard::a_modal_has_the_keyboard(ctx) {
+        return vec![ctx.content_rect()];
+    }
+    ctx.memory(|memory| {
+        memory
+            .areas()
+            .visible_layer_ids()
+            .into_iter()
+            .filter(|layer| layer.order != egui::Order::Background)
+            .filter_map(|layer| memory.area_rect(layer.id))
+            .filter(|rect| rect.is_positive())
+            .collect()
+    })
+}
+
+/// An id for a tab that is not opened through [`BrowserHost::open_tab`], from the same counter.
+pub fn a_new_tab_id() -> u64 {
+    NEXT_TAB_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 /// State that belongs to a rendered tab rather than to its native child view.
@@ -706,9 +772,9 @@ static NEXT_TAB_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64:
 pub struct BrowserHost {
     profile: Option<PathBuf>,
     /// The session cookies kept beside the profile, read back when a view is made. `task-2203`.
-    session: Option<crate::services::browser_session::SessionCookies>,
+    session: Option<crate::browser_session::SessionCookies>,
     /// What was last written to that file, so a read that found the same cookies writes nothing.
-    cookies_written: Option<Vec<crate::services::browser_session::KeptCookie>>,
+    cookies_written: Option<Vec<crate::browser_session::KeptCookie>>,
     /// When the cookies are read next.
     cookies_due: Option<Instant>,
     /// The tab the picker is open on, shared with the callback that reads its answer.
@@ -737,13 +803,22 @@ pub struct BrowserHost {
     receiver: std::sync::mpsc::Receiver<BrowserEvent>,
     native: native::NativeHost,
     last_resource_check: Instant,
-    /// Which browser pages are told they are talking to. See `settings::BrowserAgent`. `task-2255`.
-    agent: crate::settings::BrowserAgent,
+    /// The `User-Agent` pages are asked for with, `None` for the engine's own. `task-2255`.
+    agent: Option<String>,
+    /// What this host's views may do and reach. See [`WebOptions`].
+    options: Arc<WebOptions>,
 }
 
 impl BrowserHost {
-    /// A lazy host. Constructing an ordinary Unluminous window starts no browser process.
+    /// A lazy host for a browser's pages. Constructing an ordinary window starts no browser process.
     pub fn new() -> Self {
+        Self::with_options(WebOptions::browser())
+    }
+
+    /// A lazy host whose views do and reach what `options` say.
+    /// @param options - what the views may load, keep and run
+    pub fn with_options(options: WebOptions) -> Self {
+        let options = Arc::new(options);
         let (sender, receiver) = std::sync::mpsc::channel();
         Self {
             profile: None,
@@ -760,36 +835,40 @@ impl BrowserHost {
             menus: Arc::new(Mutex::new(HashMap::new())),
             resources: LocalResourceStore::new(),
             showing: 0,
-            one_view: std::env::var("UNLUMINOUS_BROWSER_VIEWS").is_ok_and(|views| views == "one"),
+            one_view: product::variable("BROWSER_VIEWS").is_some_and(|views| views == "one"),
             links_open_new_tabs: true,
             sender,
             receiver,
-            native: native::NativeHost::new(),
+            native: native::NativeHost::new(options.clone()),
             last_resource_check: Instant::now(),
-            agent: crate::settings::BrowserAgent::Default,
+            agent: None,
+            options,
         }
     }
 
-    /// Say which browser pages are told they are talking to.
+    /// Take what the application's settings say about its pages: who they are told they are talking to, and
+    /// where a clicked link opens. Called every frame before a view is made.
+    /// @param settings - the application's settings
+    pub fn follow_the_settings(&mut self, settings: &impl WebSettings) {
+        self.set_user_agent(settings.user_agent());
+        self.set_links_open_new_tabs(settings.links_open_new_tabs());
+    }
+
+    /// Say which browser pages are told they are talking to, `None` for the engine's own `User-Agent`.
     ///
     /// The engine takes its `User-Agent` when a view is made, so a change drops the views, and the next frames
     /// make them again with the new one and put each page back in its own. Comparing the setting is all a frame
     /// that changed nothing costs.
-    pub fn set_agent(&mut self, agent: crate::settings::BrowserAgent) {
+    pub fn set_user_agent(&mut self, agent: Option<String>) {
         if agent == self.agent {
             return;
         }
+        self.native.set_user_agent(agent.clone());
         self.agent = agent;
-        self.native.set_user_agent(agent.header());
         if self.native.has_view() {
             self.native.forget();
             self.showing = 0;
         }
-    }
-
-    /// Which browser pages are told they are talking to.
-    pub fn agent(&self) -> crate::settings::BrowserAgent {
-        self.agent
     }
 
     /// Say whether a link a person clicks opens in a new tab. A view takes it when it is made, so a change
@@ -810,11 +889,15 @@ impl BrowserHost {
         self.one_view
     }
 
-    /// Keep browser cookies and caches in Unluminous's per-user settings folder.
+    /// Keep everything the engine writes in `folder`: WebView2's user data folder. A browser's session cookies
+    /// are kept beside it, unless [`WebOptions::session_cookies`] is off.
+    /// @param folder - the folder, which the engine makes when it is missing
     pub fn set_profile(&mut self, folder: PathBuf) {
         if !self.has_views() {
-            self.session =
-                Some(crate::services::browser_session::SessionCookies::in_profile(&folder));
+            self.session = self
+                .options
+                .session_cookies
+                .then(|| crate::browser_session::SessionCookies::in_profile(&folder));
             self.profile = Some(folder);
         }
     }
@@ -1083,7 +1166,7 @@ impl BrowserHost {
 
     /// Allocate a stable id and register any local root before the page can request an asset.
     pub fn open_tab(&mut self, location: BrowserLocation) -> BrowserTab {
-        let id = NEXT_TAB_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let id = a_new_tab_id();
         if let BrowserLocation::Local { root, .. } = &location {
             self.resources.register(id, root.clone());
         }
@@ -1153,13 +1236,13 @@ impl BrowserHost {
     /// Designer's pages.
     pub fn reconcile(
         &mut self,
-        tabs: &[BrowserTab],
+        tabs: &[impl WebTab],
         placements: &[BrowserPlacement],
         occluders: &[egui::Rect],
         repaint: egui::Context,
         links_stay: &[u64],
     ) -> Settled {
-        let live: HashSet<u64> = tabs.iter().map(|tab| tab.id).collect();
+        let live: HashSet<u64> = tabs.iter().map(WebTab::id).collect();
         self.resources.retain(&live);
         if let Ok(mut menus) = self.menus.lock() {
             menus.retain(|id, _| live.contains(id));
@@ -1191,8 +1274,10 @@ impl BrowserHost {
             self.cookies_written = Some(cookies.clone());
             self.cookies_due = Some(Instant::now() + COOKIES_EVERY);
         }
+        let pages: Vec<(u64, &str)> = tabs.iter().map(|tab| (tab.id(), tab.address())).collect();
         let (problems, made) = self.native.settle(native::Settle {
-            tabs,
+            tabs: &pages,
+            options: self.options.clone(),
             placements: &shown,
             cookies: &cookies,
             menus: self.menus.clone(),
@@ -1585,7 +1670,7 @@ impl MediaStore {
     fn serve(&self, method: &str, uri: &str, range: Option<&str>) -> Option<ResourceReply> {
         let url = Url::parse(uri).ok()?;
         let host = url.host_str()?;
-        if host != "realm" && host != "unluminous.realm" {
+        if host != "realm" && host != format!("{}.realm", own_scheme()) {
             return None;
         }
         if method != "GET" && method != "HEAD" {
@@ -1647,15 +1732,31 @@ pub fn read_a_video_title(title: &str) -> Option<(f32, bool, f32)> {
 /// answer of a few megabytes at a time is what keeps a two gigabyte file from being two gigabytes of memory.
 const MEDIA_CHUNK: u64 = 4 * 1024 * 1024;
 
-/// A media file, or the part of it a `Range` header asks for.
-///
-/// **A `Range` is answered with 206**, which is not optional: without it WebView2 and WKWebView cannot seek,
-/// and WKWebView will not play at all. §5.4.
+/// A media file, or the part of it a `Range` header asks for. See [`ranged_reply`].
 pub fn media_reply(file: &Path, method: &str, range: Option<&str>) -> ResourceReply {
-    use std::io::{Read, Seek, SeekFrom};
-    let Ok(mut opened) = std::fs::File::open(file) else { return ResourceReply::empty(404) };
+    let Ok(opened) = std::fs::File::open(file) else { return ResourceReply::empty(404) };
     let total = opened.metadata().map(|about| about.len()).unwrap_or(0);
     let mime = mime_guess::from_path(file).first_or_octet_stream().essence_str().to_owned();
+    ranged_reply(opened, total, mime, method, range)
+}
+
+/// The bytes `source` holds, or the part of them a `Range` header asks for.
+///
+/// **A `Range` is answered with 206**, which is not optional: without it WebView2 and WKWebView cannot seek,
+/// and WKWebView will not play at all. §5.4. A source that cannot be read answers 500 with no bytes, so a source
+/// that checks what it reads, such as an encrypted file, never has part of a failed read shown.
+/// @param source - where the bytes are read from
+/// @param total - how many there are
+/// @param mime - the type they are served as
+/// @param method - `GET` or `HEAD`
+/// @param range - the `Range` header, when there was one
+pub fn ranged_reply(
+    mut source: impl std::io::Read + std::io::Seek,
+    total: u64,
+    mime: String,
+    method: &str,
+    range: Option<&str>,
+) -> ResourceReply {
     let asked = range.and_then(|range| byte_range(range, total));
     let (start, end, status) = match (range, asked) {
         (Some(_), None) => {
@@ -1672,8 +1773,9 @@ pub fn media_reply(file: &Path, method: &str, range: Option<&str>) -> ResourceRe
     let length = if total == 0 { 0 } else { end - start + 1 };
     let mut bytes = Vec::new();
     if method != "HEAD" && length > 0 {
-        bytes.resize(length as usize, 0);
-        if opened.seek(SeekFrom::Start(start)).is_err() || opened.read_exact(&mut bytes).is_err() {
+        bytes = vec![0; length as usize];
+        let sought = source.seek(std::io::SeekFrom::Start(start));
+        if sought.is_err() || source.read_exact(&mut bytes).is_err() {
             return ResourceReply::empty(500);
         }
     }
@@ -1854,7 +1956,7 @@ pub struct ResourceReply {
 impl ResourceReply {
     /// A response with no body, used for misses and refused methods.
     #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
-    fn empty(status: u16) -> Self {
+    pub fn empty(status: u16) -> Self {
         Self {
             status,
             mime: "text/plain; charset=utf-8".to_owned(),
@@ -1870,7 +1972,7 @@ impl ResourceReply {
 /// `None` for anything else, including the realm's own `unluminous://realm/...` pages, which are not files.
 fn a_local_tab_address(value: &str) -> Option<PathBuf> {
     let url = Url::parse(&canonical(value)).ok()?;
-    if url.scheme() != "unluminous" {
+    if url.scheme() != own_scheme() {
         return None;
     }
     url.host_str()?.strip_prefix("tab-")?.parse::<u64>().ok()?;
@@ -1890,9 +1992,10 @@ fn a_local_tab_address(value: &str) -> Option<PathBuf> {
 /// Every address outside a tab's own origin is returned as it is.
 fn under_tab(url: &str, id: u64) -> String {
     let url = canonical(url);
-    let Some(rest) = url.strip_prefix("unluminous://tab-") else { return url };
+    let scheme = own_scheme();
+    let Some(rest) = url.strip_prefix(&format!("{scheme}://tab-")) else { return url };
     match rest.split_once('/') {
-        Some((old, path)) if old.parse::<u64>().is_ok() => format!("unluminous://tab-{id}/{path}"),
+        Some((old, path)) if old.parse::<u64>().is_ok() => format!("{scheme}://tab-{id}/{path}"),
         _ => url,
     }
 }
@@ -1905,7 +2008,7 @@ fn implied_address(value: &str) -> Option<String> {
         && !host.ends_with('.')
         && !host.contains(' ')
         && !host.contains('\\')
-        && !file_kind::is_html(Path::new(host));
+        && !is_html(Path::new(host));
     let url = looks_like_a_host.then(|| format!("https://{value}"))?;
     Url::parse(&url)
         .ok()
@@ -1939,12 +2042,33 @@ const SEGMENT: &AsciiSet = &CONTROLS
 /// comparing the two as different addresses would count arriving at its own first page as having
 /// gone somewhere new, and would then offer a `Back` to the page it is already on.
 fn canonical(url: &str) -> String {
+    canonical_in(url, own_scheme())
+}
+
+/// [`canonical`] for the scheme `scheme`: `http://<scheme>.<host>/...` read as `<scheme>://<host>/...`.
+/// @param url - the address as the engine reports it
+/// @param scheme - a scheme served by a custom protocol
+pub fn canonical_in(url: &str, scheme: &str) -> String {
     let Ok(parsed) = Url::parse(url) else { return url.to_owned() };
     let Some(host) = parsed.host_str() else { return url.to_owned() };
-    match (parsed.scheme(), host.strip_prefix("unluminous.")) {
-        ("http" | "https", Some(origin)) => format!("unluminous://{origin}{}", parsed.path()),
+    let origin = host.strip_prefix(scheme).and_then(|rest| rest.strip_prefix('.'));
+    match (parsed.scheme(), origin) {
+        ("http" | "https", Some(origin)) => format!("{scheme}://{origin}{}", parsed.path()),
         _ => url.to_owned(),
     }
+}
+
+/// The scheme of the constrained origin local pages are served under, which is the application's own id:
+/// `unluminous` in Unluminous.
+pub fn own_scheme() -> &'static str {
+    product::current().id
+}
+
+/// Whether a path names an HTML file.
+fn is_html(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| matches!(extension.to_ascii_lowercase().as_str(), "html" | "htm"))
 }
 
 /// The name for an address that the engine will actually navigate to.
@@ -1955,13 +2079,15 @@ fn canonical(url: &str) -> String {
 /// scheme is refused in silence — the pane keeps showing the page it was already on while the toolbar
 /// says it is loading the new one, which is what pointing the shared view at another tab looked like
 /// until this existed.
+/// @param url - the address to navigate to
+/// @param scheme - a scheme served by a custom protocol
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
-fn engine_url(url: &str) -> String {
+pub fn engine_url_in(url: &str, scheme: &str) -> String {
     if !cfg!(windows) {
         return url.to_owned();
     }
-    match url.strip_prefix("unluminous://") {
-        Some(rest) => format!("http://unluminous.{rest}"),
+    match url.strip_prefix(scheme).and_then(|rest| rest.strip_prefix("://")) {
+        Some(rest) => format!("http://{scheme}.{rest}"),
         None => url.to_owned(),
     }
 }
@@ -1977,7 +2103,7 @@ fn local_url(id: u64, relative: &Path) -> String {
         .map(|name| utf8_percent_encode(&name.to_string_lossy(), SEGMENT).to_string())
         .collect::<Vec<_>>()
         .join("/");
-    format!("unluminous://tab-{id}/{path}")
+    format!("{}://tab-{id}/{path}", own_scheme())
 }
 
 #[cfg(any(windows, target_os = "macos"))]
@@ -1993,13 +2119,17 @@ mod native {
         NewWindowResponse, PageLoadEvent, PermissionResponse, WebContext, WebView, WebViewBuilder,
     };
 
-    use super::{BrowserEvent, BrowserPlacement, BrowserTab, LocalResourceStore, PageMenu};
-    use crate::services::browser_session::KeptCookie;
+    use super::{BrowserEvent, BrowserPlacement, LocalResourceStore, PageMenu};
+    use crate::browser_session::KeptCookie;
+    use crate::web_options::WebOptions;
+    use unluminous_shell::product;
 
     /// Everything needed to settle the native views for one frame.
     pub struct Settle<'a> {
-        /// Every rendered tab there is. A view whose tab is not among them is dropped.
-        pub tabs: &'a [BrowserTab],
+        /// Every rendered tab there is and its address. A view whose tab is not among them is dropped.
+        pub tabs: &'a [(u64, &'a str)],
+        /// What a view may do and reach.
+        pub options: Arc<WebOptions>,
         /// The pages to show this frame, in the order they were drawn. A view whose tab has no placement here
         /// is hidden, and kept.
         pub placements: &'a [&'a BrowserPlacement],
@@ -2098,6 +2228,8 @@ mod native {
         frame: u64,
         /// The `User-Agent` a view is made with, or `None` for the engine's own.
         user_agent: Option<String>,
+        /// What the views do and reach.
+        options: Arc<WebOptions>,
         /// The session cookies read by [`Self::ask_for_session_cookies`], until they are taken.
         #[cfg(windows)]
         answered: Option<Vec<KeptCookie>>,
@@ -2108,8 +2240,9 @@ mod native {
 
     impl NativeHost {
         /// A host with no browser environment until a tab is first shown.
-        pub fn new() -> Self {
+        pub fn new(options: Arc<WebOptions>) -> Self {
             Self {
+                options,
                 context: None,
                 views: HashMap::new(),
                 parent: None,
@@ -2283,17 +2416,18 @@ mod native {
             self.frame += 1;
             let mut problems = Vec::new();
             let mut made = Vec::new();
-            self.views.retain(|id, _| request.tabs.iter().any(|tab| tab.id == *id));
+            self.views.retain(|id, _| request.tabs.iter().any(|(tab, _)| tab == id));
             for placement in request.placements {
                 if self.views.contains_key(&placement.id) || !made.is_empty() {
                     continue;
                 }
-                let Some(tab) = request.tabs.iter().find(|tab| tab.id == placement.id) else {
+                let Some((id, address)) = request.tabs.iter().find(|(id, _)| *id == placement.id)
+                else {
                     continue;
                 };
-                match self.create(tab, &request) {
-                    Ok(()) => made.push(tab.id),
-                    Err(problem) => problems.push((tab.id, problem)),
+                match self.create(*id, address, &request) {
+                    Ok(()) => made.push(*id),
+                    Err(problem) => problems.push((*id, problem)),
                 }
             }
             let placed: Vec<u64> =
@@ -2353,14 +2487,24 @@ mod native {
             }
         }
 
-        /// Build tab `tab`'s native view, with no host bridge and callbacks that report its browser state.
+        /// Build tab `id`'s native view on `address`, with no host bridge and callbacks that report its browser state.
         ///
         /// Every callback names the tab the view belongs to, because a view never moves to another tab.
-        fn create(&mut self, tab: &BrowserTab, request: &Settle<'_>) -> Result<(), String> {
+        fn create(&mut self, id: u64, address: &str, request: &Settle<'_>) -> Result<(), String> {
             let Some(parent) = &self.parent else {
-                return Err("Unluminous has not finished opening its window yet.".to_owned());
+                return Err(format!(
+                    "{} has not finished opening its window yet.",
+                    product::current().name
+                ));
             };
-            let id = tab.id;
+            let options = request.options.clone();
+            // **An engine given no folder keeps its files beside the program**, so a host that asked for a folder
+            // of its own is refused a view until it has one (`task-3836`).
+            if options.needs_a_folder && request.profile.is_none() {
+                return Err(
+                    "This page needs a folder for the engine's files, and none was set.".to_owned()
+                );
+            }
             let context =
                 self.context.get_or_insert_with(|| WebContext::new(request.profile.clone()));
             let repaint = request.repaint.clone();
@@ -2376,9 +2520,9 @@ mod native {
             // **Built with no address**, so the session cookies can be given to it before its first request
             // goes. Built with the address, the request starts inside `build` and the page arrives signed
             // out. `task-2203`.
-            let first = super::engine_url(tab.current_url());
+            let first = options.engine_url(address);
             let mut builder = WebViewBuilder::new_with_web_context(context);
-            let blank = tab.current_url() == super::BLANK;
+            let blank = address == super::BLANK;
             if blank {
                 builder = builder.with_background_color(editor_ground());
             }
@@ -2387,23 +2531,39 @@ mod native {
             }
             // **A link a person clicks opens a new tab** (`task-2270`), unless the setting says otherwise or the
             // page is a design. See [`super::LINKS_IN_NEW_TABS`].
-            if request.links_open_new_tabs && !request.links_stay.contains(&id) {
-                builder = builder.with_initialization_script(super::LINKS_IN_NEW_TABS);
+            if options.page_scripts {
+                if request.links_open_new_tabs && !request.links_stay.contains(&id) {
+                    builder = builder.with_initialization_script(super::LINKS_IN_NEW_TABS);
+                }
+                builder = builder.with_initialization_script(super::ZOOM_GESTURES);
             }
-            builder = builder.with_initialization_script(super::ZOOM_GESTURES);
+            builder = the_reach_of(builder, &options);
+            for (scheme, protocol) in &options.protocols {
+                let protocol = protocol.clone();
+                builder = builder.with_custom_protocol(scheme.clone(), move |_, request| {
+                    answer(asked_of(&*protocol, &request))
+                });
+            }
+            let navigation = options.clone();
+            let own_scheme = super::own_scheme();
+            if options.serves_local_pages {
+                builder = builder.with_custom_protocol(own_scheme.to_owned(), move |_, request| {
+                    protocol_response(&resources, id, request)
+                });
+            }
             let webview = builder
                 // **Each view its own id**, because wry's macOS half keeps a view's state in a map keyed by it,
                 // and two views with one id overwrite each other's custom protocol. `task-2270`.
-                .with_id(&format!("unluminous-browser-{id}"))
+                .with_id(&format!("{own_scheme}-browser-{id}"))
                 .with_visible(false)
-                .with_clipboard(true)
+                .with_clipboard(options.page_scripts)
                 // `Ctrl`/`Cmd` with the wheel or with plus and minus zooms the page while the page has the
                 // keyboard, as in any browser. `wry` turns the engine's own zoom keys off unless asked. `task-2255`.
                 .with_hotkeys_zoom(true)
                 .with_background_throttling(wry::BackgroundThrottlingPolicy::Throttle)
                 .with_permission_handler(|_| PermissionResponse::Deny)
                 .with_download_started_handler(|_, _| false)
-                .with_navigation_handler(allowed_navigation)
+                .with_navigation_handler(move |url| navigation.allows(&url))
                 // The page's modifier wheel and zoom keys, which [`super::ZOOM_GESTURES`] posts. `task-2336`.
                 .with_ipc_handler(move |message| {
                     if let Some(steps) = super::zoom_message(message.body()) {
@@ -2428,11 +2588,10 @@ mod native {
                     let _ = load_sender.send(event);
                     load_repaint.request_repaint();
                 })
-                .with_custom_protocol("unluminous".to_owned(), move |_, request| {
-                    protocol_response(&resources, id, request)
-                })
                 .build_as_child(parent)
-                .map_err(|problem| format!("Unluminous could not start the browser: {problem}"))?;
+                .map_err(|problem| {
+                    format!("{} could not start the browser: {problem}", product::current().name)
+                })?;
             #[cfg(windows)]
             for cookie in request.cookies {
                 let _ = webview.set_cookie(&engine_cookie(cookie));
@@ -2489,7 +2648,7 @@ mod native {
                 let _ = view.webview.set_background_color((255, 255, 255, 255));
             }
             view.webview
-                .load_url(&super::engine_url(url))
+                .load_url(&self.options.engine_url(url))
                 .map_err(|problem| format!("The browser could not navigate: {problem}"))
         }
 
@@ -2671,7 +2830,7 @@ mod native {
         use objc2_web_kit::WKHTTPCookieStore;
         use wry::{WebView, WebViewExtMacOS as _};
 
-        use crate::services::browser_session::KeptCookie;
+        use crate::browser_session::KeptCookie;
 
         /// How long a new view's first page waits for WebKit to say the cookies are stored. Storing fifteen
         /// takes a few milliseconds; a WebKit that never answers costs a page that loads signed out.
@@ -2961,17 +3120,33 @@ mod native {
 
     /// The editing area's ground, opaque, in the form the engine takes a background colour in.
     fn editor_ground() -> wry::RGBA {
-        let ground = crate::theme::color::editor().to_opaque();
+        let ground = unluminous_shell::theme::color::editor().to_opaque();
         (ground.r(), ground.g(), ground.b(), 255)
     }
 
-    /// Allow ordinary web navigation and Unluminous's one local resource origin.
-    fn allowed_navigation(url: String) -> bool {
-        // The one page of the `about` scheme that is allowed is the empty one a new tab starts on (`task-2270`).
-        url == super::BLANK
-            || Url::parse(&url)
-                .ok()
-                .is_some_and(|url| matches!(url.scheme(), "http" | "https" | "unluminous"))
+    /// Apply what `options` say about the disk and the network to a view about to be made.
+    ///
+    /// **WebView2's whole environment takes these**, so they are the same for every view sharing the host's folder.
+    fn the_reach_of<'a>(builder: WebViewBuilder<'a>, options: &WebOptions) -> WebViewBuilder<'a> {
+        let builder = builder.with_incognito(options.private);
+        #[cfg(windows)]
+        let builder = match options.browser_arguments() {
+            Some(arguments) => {
+                use wry::WebViewBuilderExtWindows;
+                builder.with_additional_browser_args(arguments)
+            }
+            None => builder,
+        };
+        builder
+    }
+
+    /// Hand a request the engine made to the host's own protocol.
+    fn asked_of(
+        protocol: &dyn crate::media::Protocol,
+        request: &wry::http::Request<Vec<u8>>,
+    ) -> super::ResourceReply {
+        let range = request.headers().get("range").and_then(|value| value.to_str().ok());
+        protocol.answer(request.method().as_str(), &request.uri().to_string(), range)
     }
 
     /// Convert a constrained resource reply into the response Wry expects.
@@ -2981,8 +3156,11 @@ mod native {
         request: wry::http::Request<Vec<u8>>,
     ) -> wry::http::Response<Cow<'static, [u8]>> {
         let range = request.headers().get("range").and_then(|value| value.to_str().ok());
-        let reply =
-            resources.serve(tab, request.method().as_str(), &request.uri().to_string(), range);
+        answer(resources.serve(tab, request.method().as_str(), &request.uri().to_string(), range))
+    }
+
+    /// A reply as wry's response. **Always `no-store`**, so the engine keeps no copy of what it was handed.
+    fn answer(reply: super::ResourceReply) -> wry::http::Response<Cow<'static, [u8]>> {
         let mut response = wry::http::Response::builder()
             .status(reply.status)
             .header("Content-Type", reply.mime)
@@ -3599,8 +3777,6 @@ mod native {
             .into(),
         }
     }
-
-    use url::Url;
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
@@ -3608,12 +3784,15 @@ mod native {
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
 
-    use super::{BrowserEvent, BrowserPlacement, BrowserTab, LocalResourceStore, PageMenu};
-    use crate::services::browser_session::KeptCookie;
+    use super::{BrowserEvent, BrowserPlacement, LocalResourceStore, PageMenu};
+    use crate::browser_session::KeptCookie;
+    use crate::web_options::WebOptions;
+    use unluminous_shell::product;
 
     /// The same input on a platform without an embedded engine.
     pub struct Settle<'a> {
-        pub tabs: &'a [BrowserTab],
+        pub tabs: &'a [(u64, &'a str)],
+        pub options: Arc<WebOptions>,
         pub placements: &'a [&'a BrowserPlacement],
         pub cookies: &'a [KeptCookie],
         pub menus: Arc<Mutex<HashMap<u64, PageMenu>>>,
@@ -3635,7 +3814,7 @@ mod native {
 
     impl NativeHost {
         /// Construct the no-engine placeholder used on unsupported platforms.
-        pub fn new() -> Self {
+        pub fn new(_options: Arc<WebOptions>) -> Self {
             Self
         }
         /// A placeholder never owns a native view.
@@ -3678,6 +3857,7 @@ mod native {
         pub fn settle(&mut self, request: Settle<'_>) -> (Vec<(u64, String)>, Vec<u64>) {
             let _ = (
                 request.tabs,
+                request.options,
                 request.cookies,
                 request.menus,
                 request.occluders,
@@ -4381,10 +4561,13 @@ mod tests {
         assert_eq!(canonical("https://example.com/a"), "https://example.com/a");
         // And back again, which is the name the engine is given when a tab is sent to its page.
         if cfg!(windows) {
-            assert_eq!(engine_url(&asked_for), "http://unluminous.tab-1/index.html");
-            assert_eq!(canonical(&engine_url(&asked_for)), asked_for);
+            assert_eq!(
+                engine_url_in(&asked_for, own_scheme()),
+                "http://unluminous.tab-1/index.html"
+            );
+            assert_eq!(canonical(&engine_url_in(&asked_for, own_scheme())), asked_for);
         }
-        assert_eq!(engine_url("https://example.com/a"), "https://example.com/a");
+        assert_eq!(engine_url_in("https://example.com/a", own_scheme()), "https://example.com/a");
     }
 
     /// `task-1756`: the engine's own back gesture inside the page is read as a step, not a new page.

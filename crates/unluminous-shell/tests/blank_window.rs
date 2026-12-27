@@ -26,7 +26,7 @@ fn window() -> Harness<'static, BlankWindow> {
     unluminous_shell::product::install(BLANK);
     let mut harness = builder()
         .with_size(egui::vec2(900.0, 600.0))
-        .build_eframe(|cc| BlankWindow::new(&cc.egui_ctx));
+        .build_eframe(|cc| BlankWindow::new(&cc.egui_ctx, std::env::temp_dir().join("blank-web")));
     steady(&mut harness);
     harness
 }

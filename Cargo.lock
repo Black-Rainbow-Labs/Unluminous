@@ -7195,6 +7195,7 @@ dependencies = [
  "unluminous-shell",
  "unluminous-terminal",
  "unluminous-voice",
+ "unluminous-webview",
  "unluminous-word",
  "ureq",
  "url",
@@ -7322,6 +7323,7 @@ dependencies = [
  "tracing-core",
  "unicode-segmentation",
  "unluminous-core",
+ "unluminous-webview",
  "vello_cpu",
  "wgpu-hal",
  "windows-sys 0.61.2",
@@ -7338,6 +7340,7 @@ dependencies = [
  "termoil-pty",
  "termoil-vt",
  "unicode-width",
+ "unluminous-core",
  "windows-sys 0.61.2",
 ]
 
@@ -7356,6 +7359,34 @@ dependencies = [
  "tract-onnx",
  "ureq",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "unluminous-webview"
+version = "1.40.1"
+dependencies = [
+ "block2 0.6.2",
+ "eframe",
+ "egui",
+ "mime_guess",
+ "objc2 0.6.4",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-foundation 0.3.2",
+ "objc2-quartz-core 0.3.2",
+ "objc2-web-kit",
+ "percent-encoding",
+ "rux",
+ "serde_json",
+ "unluminous-core",
+ "unluminous-shell",
+ "url",
+ "webview2-com",
+ "windows 0.61.3",
+ "windows-core 0.61.2",
+ "windows-sys 0.61.2",
+ "wry",
 ]
 
 [[package]]

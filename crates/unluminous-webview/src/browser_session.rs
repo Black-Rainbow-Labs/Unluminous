@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
+use unluminous_shell::product;
 
 /// One cookie as it is kept on disk: everything the engine needs to put it back, and no expiry, because
 /// only the cookies with none are kept.
@@ -116,11 +117,12 @@ fn from_json(text: &str) -> Vec<KeptCookie> {
 fn write_aside_and_rename(file: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(folder) = file.parent() {
         std::fs::create_dir_all(folder).map_err(|problem| {
-            format!("Unluminous could not make {}: {problem}", folder.display())
+            format!("{} could not make {}: {problem}", product::current().name, folder.display())
         })?;
     }
-    crate::services::store::write_atomically_private(file, bytes)
-        .map_err(|problem| format!("Unluminous could not write {}: {problem}", file.display()))
+    unluminous_shell::services::disk::write_atomically_private(file, bytes).map_err(|problem| {
+        format!("{} could not write {}: {problem}", product::current().name, file.display())
+    })
 }
 
 /// Encrypt for the current Windows user with `CryptProtectData`, which is what Chromium does with its own
@@ -301,7 +303,7 @@ impl Visits {
     fn write(&self) {
         let Some(file) = &self.file else { return };
         let mut text = String::from(
-            "# Unluminous: the addresses visited in its browser tabs and nodes, in every project.\n",
+            "# The addresses visited in this application's browser tabs and nodes, in every project.\n",
         );
         for visit in &self.visits {
             text.push_str(&format!(
@@ -323,10 +325,10 @@ impl Visits {
     }
 }
 
-/// Whether an address belongs in the list: an ordinary web address, not one of Unluminous's own pages.
+/// Whether an address belongs in the list: an ordinary web address, not one of the application's own pages.
 fn is_worth_keeping(url: &str) -> bool {
     (url.starts_with("https://") || url.starts_with("http://"))
-        && !url.starts_with("http://unluminous.")
+        && !url.starts_with(&format!("http://{}.", product::current().id))
 }
 
 /// A title with its tabs and line breaks turned into spaces.
@@ -454,14 +456,12 @@ mod tests {
     /// The list never grows past [`MOST_VISITS`], dropping the oldest.
     #[test]
     fn the_list_stops_at_its_limit() {
-        let folder = a_folder("limit");
-        let mut visits = Visits::in_folder(&folder);
+        let mut visits = Visits::in_memory();
         for at in 0..(MOST_VISITS + 20) {
             visits.visited(&format!("https://e.test/{at}"), 0);
         }
         visits.visited("https://e.test/last", 1);
         assert_eq!(visits.all().len(), MOST_VISITS);
         assert_eq!(visits.all()[0].url, "https://e.test/last");
-        let _ = std::fs::remove_dir_all(&folder);
     }
 }

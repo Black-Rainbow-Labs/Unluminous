@@ -51,10 +51,10 @@
 use egui::{Align2, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use rux::icon::{Icon, Mark as RuxMark};
 
-use crate::components::controls::TextBoxes;
-use crate::services::browser::{BrowserCommand, BrowserPlacement, BrowserTab};
-use crate::theme::crisp::CrispPainter;
-use crate::theme::{color, size};
+use crate::browser::{BrowserCommand, BrowserPlacement, BrowserTab};
+use unluminous_shell::components::controls::TextBoxes;
+use unluminous_shell::theme::crisp::CrispPainter;
+use unluminous_shell::theme::{color, size};
 
 const TOOLBAR_HEIGHT: f32 = 46.0;
 const BUTTON_SIZE: f32 = 32.0;
@@ -155,16 +155,16 @@ pub fn show(
 ) -> (Outcome, Option<BrowserPlacement>) {
     let strip = Rect::from_min_size(area.min, Vec2::new(area.width(), TOOLBAR_HEIGHT));
     let browser = Rect::from_min_max(Pos2::new(area.left(), strip.bottom()), area.max);
-    let chat = crate::components::chrome_kit::chat();
+    let chat = unluminous_shell::components::chrome_kit::chat();
     ui.painter().rect_filled(strip, CornerRadius::ZERO, chat.ground);
-    crate::components::chrome_kit::groove(
+    unluminous_shell::components::chrome_kit::groove(
         ui.painter(),
         Pos2::new(strip.left(), strip.bottom() - 1.0),
         Pos2::new(strip.right(), strip.bottom() - 1.0),
     );
     let mut outcome = Outcome::default();
     let salt = ("browser-toolbar", toolbar.id);
-    crate::components::chrome_kit::layer(ui, salt, strip, 12.0, |rux| {
+    unluminous_shell::components::chrome_kit::layer(ui, salt, strip, 12.0, |rux| {
         let mut left = strip.left() + 8.0;
         for button in [
             Button {
@@ -290,7 +290,7 @@ fn address_field(
     // `appearance.ui.font.size` at 24 the strip was 28 points tall inside a 22 point field, egui laid the
     // 12 point text out at the top of it, and the address sat above centre with its top clipped by the
     // field's own border. See `controls::field_text_rect_at`.
-    let text_rect = crate::components::controls::field_takes_the_whole_rectangle_at(
+    let text_rect = unluminous_shell::components::controls::field_takes_the_whole_rectangle_at(
         ui,
         field,
         0.0,
@@ -324,7 +324,7 @@ fn address_field(
     let response = inner.text_box(
         egui::TextEdit::singleline(toolbar.typed)
             .id(toolbar.id)
-            .hint_text(crate::components::controls::placeholder(
+            .hint_text(unluminous_shell::components::controls::placeholder(
                 "Type an address",
                 &ADDRESS_FONT,
                 color::text_faint(),
@@ -548,7 +548,7 @@ fn picker_buttons(
         strip,
         Button {
             name: if picking { "Stop Selecting" } else { "Select Element" },
-            mark: Mark::Drawn(crate::theme::icon::crosshair),
+            mark: Mark::Drawn(unluminous_shell::theme::icon::crosshair),
             enabled: has_a_page,
             command: if picking { BrowserCommand::CancelPick } else { BrowserCommand::Pick },
         },
@@ -558,7 +558,7 @@ fn picker_buttons(
     if picking {
         let chat = rux.theme().chat;
         rux.chrome.surface(area, area.height() / 2.0, chat.well, chat.carved_sm());
-        crate::theme::icon::crosshair(rux.painter(), area.center(), chat.sky);
+        unluminous_shell::theme::icon::crosshair(rux.painter(), area.center(), chat.sky);
     }
     if toolbar.pinned {
         draw_button(
@@ -567,7 +567,7 @@ fn picker_buttons(
             strip,
             Button {
                 name: "Show Whole Page",
-                mark: Mark::Drawn(crate::theme::icon::whole_page),
+                mark: Mark::Drawn(unluminous_shell::theme::icon::whole_page),
                 enabled: has_a_page,
                 command: BrowserCommand::Unpin,
             },

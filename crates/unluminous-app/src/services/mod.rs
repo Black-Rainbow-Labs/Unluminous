@@ -17,8 +17,7 @@ pub use unluminous_shell::services::allocation_trace;
 pub use unluminous_shell::services::backdrop_blur;
 pub mod backgrounds;
 pub mod breakpoint_store;
-pub mod browser;
-pub mod browser_session;
+pub use unluminous_webview::{browser, browser_session};
 pub mod claude_allow;
 // The time of day on this machine's clock, for saying when a notebook cell finished.
 pub mod clock;

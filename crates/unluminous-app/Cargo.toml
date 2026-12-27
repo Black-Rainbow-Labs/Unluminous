@@ -27,6 +27,7 @@ path = "src/main.rs"
 [dependencies]
 # The window, the theme and the widgets, shared with other applications.
 unluminous-shell.workspace = true
+unluminous-webview.workspace = true
 unluminous-core.workspace = true
 unluminous-dap.workspace = true
 unluminous-lsp.workspace = true

@@ -868,19 +868,7 @@ impl UnluminousApp {
     /// A modal is the one whole-window answer that stays: `egui::Modal` dims everything behind it, so
     /// there is nowhere on the screen a page could honestly be drawn.
     pub(crate) fn occluding_rects(&self, ctx: &egui::Context) -> Vec<Rect> {
-        if a_modal_has_the_keyboard(ctx) {
-            return vec![ctx.content_rect()];
-        }
-        ctx.memory(|memory| {
-            memory
-                .areas()
-                .visible_layer_ids()
-                .into_iter()
-                .filter(|layer| layer.order != egui::Order::Background)
-                .filter_map(|layer| memory.area_rect(layer.id))
-                .filter(|rect| rect.is_positive())
-                .collect()
-        })
+        crate::services::browser::occluding_rects(ctx)
     }
 }
 

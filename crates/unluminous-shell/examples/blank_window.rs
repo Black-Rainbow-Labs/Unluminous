@@ -1,7 +1,10 @@
-//! A window of another application, built on this crate alone: a title bar with a menu, a page with the three themes
-//! on it, one modal and a toast, under a name of its own.
+//! A window of another application, built on this crate and the two built on it: a title bar with a menu, a page with
+//! the three themes on it, one modal and a toast, under a name of its own, and from its menu a player.
 //!
-//! `cargo run -p unluminous-shell --example blank_window` opens it. `tests/blank_window.rs` takes its picture.
+//! `cargo run -p unluminous-shell --example blank_window` opens it, and `-- --player` opens it playing the clip.
+//! `tests/blank_window.rs` takes its picture and `tests/player_live.rs` plays the clip in it.
+
+use std::path::PathBuf;
 
 use unluminous_shell::components::title_bar::{self, MenuPlacement, RightEnd};
 use unluminous_shell::components::toast::{self, Kind, OfferAct, Pressed, Toasts};
@@ -16,6 +19,14 @@ use unluminous_shell::services::{disk, windows_focus, windows_resize};
 use unluminous_shell::theme::{self, color, size, Theme};
 use unluminous_shell::window::{self, WindowOptions, SMALLEST_WINDOW};
 use unluminous_shell::{eframe, rux};
+use unluminous_webview::media::{MediaServer, MediaSource};
+use unluminous_webview::player::PlayerOptions;
+use unluminous_webview::player_view::PlayerView;
+
+/// Four seconds of a test pattern at 25 frames a second with no sound, held in the program and never written to a
+/// disk. Made with `ffmpeg -f lavfi -i "testsrc2=size=320x180:rate=25:duration=4,noise=alls=6:allf=t:all_seed=38"
+/// -c:v libx264 -pix_fmt yuv420p -crf 28 -g 25 -movflags +faststart -an test-clip.mp4`.
+pub const CLIP: &[u8] = include_bytes!("media/test-clip.mp4");
 
 /// Which application this is. Nothing in it is Unluminous's but the picture on the menu.
 pub const BLANK: Product = Product {
@@ -38,6 +49,7 @@ pub const BLANK: Product = Product {
 pub enum Action {
     OpenTheDialog,
     SayHello,
+    ShowThePlayer,
     Choose(usize),
     Quit,
 }
@@ -64,11 +76,16 @@ pub struct BlankWindow {
     native_resize: bool,
     unlatch: windows_resize::Unlatch,
     edge: Option<resize_edges::EdgeDrag>,
+    /// The player, once it has been asked for.
+    pub player: Option<PlayerView>,
+    /// Where the web view's engine keeps its files. An application that keeps nothing names a folder in memory.
+    web_folder: PathBuf,
 }
 
 impl BlankWindow {
     /// Make the application and give egui its theme and fonts, which has to happen before the first frame.
-    pub fn new(ctx: &egui::Context) -> Self {
+    /// @param web_folder - where the web view's engine may write, once the player is opened
+    pub fn new(ctx: &egui::Context, web_folder: PathBuf) -> Self {
         let themes = Theme::built_in().to_vec();
         theme::activate(themes[0].clone());
         theme::apply(ctx);
@@ -87,6 +104,8 @@ impl BlankWindow {
             native_resize: false,
             unlatch: windows_resize::Unlatch::default(),
             edge: None,
+            player: None,
+            web_folder,
         }
     }
 
@@ -105,6 +124,7 @@ impl BlankWindow {
                 entries: vec![
                     Entry::with_shortcut("Open the Dialog", Action::OpenTheDialog, dialog),
                     Entry::item("Say Hello", Action::SayHello),
+                    Entry::item("Show the Player", Action::ShowThePlayer),
                     Entry::Separator,
                     Entry::Submenu { name: "Theme".to_owned(), entries: themes.collect() },
                 ],
@@ -117,6 +137,7 @@ impl BlankWindow {
         match action {
             Action::OpenTheDialog => self.dialog = true,
             Action::SayHello => self.toasts.say("Hello from another application.", Kind::Done),
+            Action::ShowThePlayer => self.show_the_player(),
             Action::Choose(index) => {
                 self.chosen = index;
                 theme::activate(self.themes[index].clone());
@@ -124,6 +145,20 @@ impl BlankWindow {
             }
             Action::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
         }
+    }
+
+    /// Open the clip in a player, served from memory under this application's own scheme.
+    fn show_the_player(&mut self) {
+        let media = MediaServer::new("blank");
+        let options = PlayerOptions { autoplay: true, ..PlayerOptions::default() };
+        let served = media.serve("clip", MediaSource::in_memory(CLIP, "video/mp4"), options);
+        if let Err(problem) = served {
+            self.toasts.say(problem, Kind::Problem);
+            return;
+        }
+        let mut player = PlayerView::new(media, self.web_folder.clone());
+        player.open("clip");
+        self.player = Some(player);
     }
 
     /// Draw one frame. The order matters: egui gives a pointer to the last widget that asked for the point.
@@ -147,6 +182,7 @@ impl BlankWindow {
 
         let page = Rect::from_min_max(Pos2::new(full.left(), bar.bottom()), full.max).shrink(28.0);
         action = action.or(self.page(ui, page));
+        self.place_the_player(ui, page);
         self.show_the_dialog(&ctx);
         self.show_the_notices(ui, full);
         self.show_the_grips(ui, full);
@@ -190,6 +226,28 @@ impl BlankWindow {
             });
         });
         action
+    }
+
+    /// The player, to the right of the cards when there is room and under them when there is not.
+    fn place_the_player(&mut self, ui: &mut egui::Ui, page: Rect) {
+        let Some(player) = &mut self.player else { return };
+        let beside = page.width() > 1000.0;
+        let corner = if beside {
+            Pos2::new(page.left() + 660.0, page.top())
+        } else {
+            Pos2::new(page.left(), page.top() + 230.0)
+        };
+        let area = Rect::from_min_max(corner, page.max);
+        ui.painter().rect_filled(area, CornerRadius::same(8), color::code_panel());
+        let words = player.problem().unwrap_or("Opening the player");
+        ui.painter().text(
+            area.center(),
+            egui::Align2::CENTER_CENTER,
+            words,
+            egui::FontId::proportional(13.0),
+            color::text_dim(),
+        );
+        player.show(area);
     }
 
     /// The one modal: a field and two buttons.
@@ -303,6 +361,12 @@ impl eframe::App for BlankWindow {
         [0.0; 4]
     }
 
+    fn raw_input_hook(&mut self, ctx: &egui::Context, _raw_input: &mut egui::RawInput) {
+        if let Some(player) = &mut self.player {
+            player.before_the_frame(ctx);
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         // What a frame asks of the real window: its transparency, the keyboard, and the edges Windows resizes.
         #[cfg(windows)]
@@ -315,13 +379,24 @@ impl eframe::App for BlankWindow {
         let now = ui.ctx().input(|input| input.time);
         windows_resize::settle(frame, &mut self.unlatch, now);
         BlankWindow::ui(self, ui);
+        if let Some(player) = &mut self.player {
+            player.after_the_frame(ui.ctx(), frame);
+        }
     }
 }
 
 #[allow(dead_code)]
 fn main() -> eframe::Result {
+    let given = |name: &str| std::env::args().any(|argument| argument == name);
     let mut options = WindowOptions::new(disk::settings_folder(&BLANK));
-    options.size = egui::vec2(900.0, 600.0);
-    options.background = std::env::args().any(|argument| argument == "--background");
-    window::run(BLANK, options, |cc| Box::new(BlankWindow::new(&cc.egui_ctx)))
+    options.size = egui::vec2(900.0, 640.0);
+    options.background = given("--background");
+    let player = given("--player");
+    window::run(BLANK, options, move |cc| {
+        let mut blank = BlankWindow::new(&cc.egui_ctx, disk::settings_folder(&BLANK).join("web"));
+        if player {
+            blank.run(Action::ShowThePlayer, &cc.egui_ctx);
+        }
+        Box::new(blank)
+    })
 }
